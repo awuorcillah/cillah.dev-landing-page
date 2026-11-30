@@ -1063,7 +1063,7 @@ export default function MarketingInboxView({
               </div>
               <div className="max-w-sm space-y-1">
                 <h3 className="text-sm font-black text-white">
-                  Unified Multi-Platform Social Inbox
+                  Chats
                 </h3>
                 <p className="text-xs text-slate-400 leading-relaxed">
                   Select any conversation on the left to read incoming and outgoing messages across

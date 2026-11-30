@@ -56,6 +56,21 @@ export default function MarketingHub({
   const dropdownRef = useRef<HTMLDivElement>(null)
   const channelDropdownRef = useRef<HTMLDivElement>(null)
 
+  const selectActionTab = useCallback(
+    (nextTab: MarketingActionTab) => {
+      setActiveAction(nextTab)
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, nextTab)
+        } catch {}
+        const url = new URL(window.location.href)
+        url.searchParams.set('marketing_tab', nextTab)
+        window.history.replaceState({}, '', `${url.pathname}${url.search}`)
+      }
+    },
+    [organizationSlug]
+  )
+
   const [selectedChannels, setSelectedChannels] = useState<MarketingChannelId[]>([])
 
   const [posts, setPosts] = useState<MarketingPostRecord[]>([])
@@ -76,19 +91,37 @@ export default function MarketingHub({
   const [loadingConnections, setLoadingConnections] = useState(false)
   const [oauthBanner, setOauthBanner] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
-  // Handle OAuth callback return query params (?marketing_tab=connections&oauth_success=...)
+  // Restore active subpage on mount/refresh (?marketing_tab=... or sessionStorage) & show OAuth banners
   useEffect(() => {
     if (typeof window === 'undefined') return
+    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'insights', 'connections', 'roles']
     const params = new URLSearchParams(window.location.search)
-    const tab = params.get('marketing_tab')
+    const tabParam = params.get('marketing_tab') as MarketingActionTab | null
     const oauthSuccess = params.get('oauth_success')
     const oauthError = params.get('oauth_error')
 
-    if (tab === 'connections') {
-      setActiveAction('connections')
-    } else if (tab === 'inbox') {
-      setActiveAction('inbox')
+    let resolvedTab: MarketingActionTab | null = null
+    if (tabParam && validTabs.includes(tabParam)) {
+      resolvedTab = tabParam
+    } else {
+      try {
+        const stored = window.sessionStorage.getItem(
+          `marketing_tab:${organizationSlug}`
+        ) as MarketingActionTab | null
+        if (stored && validTabs.includes(stored)) {
+          resolvedTab = stored
+        }
+      } catch {}
     }
+
+    if (resolvedTab) {
+      setActiveAction(resolvedTab)
+      try {
+        window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, resolvedTab)
+      } catch {}
+      params.set('marketing_tab', resolvedTab)
+    }
+
     if (oauthSuccess) {
       setOauthBanner({ type: 'success', message: oauthSuccess })
       toast.success(oauthSuccess)
@@ -97,15 +130,16 @@ export default function MarketingHub({
       setOauthBanner({ type: 'error', message: oauthError })
       toast.error(oauthError)
     }
-    if (tab || oauthSuccess || oauthError) {
-      params.delete('marketing_tab')
+
+    // Keep marketing_tab in URL so Chrome Refresh always stays on the current subpage; only clear one-time OAuth banners
+    if (oauthSuccess || oauthError || resolvedTab) {
       params.delete('oauth_success')
       params.delete('oauth_error')
       const cleanQuery = params.toString()
       const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}`
       window.history.replaceState({}, '', nextUrl)
     }
-  }, [])
+  }, [organizationSlug])
 
   // Add / Update Role Form
   const [roleEmail, setRoleEmail] = useState('')
@@ -155,7 +189,7 @@ export default function MarketingHub({
           setMarketingRole(resolvedRole)
           // Automatically direct read-only Analysts to Insights
           if (resolvedRole === 'analyst') {
-            setActiveAction('insights')
+            selectActionTab('insights')
           }
         }
       }
@@ -288,8 +322,8 @@ export default function MarketingHub({
     },
     {
       id: 'inbox',
-      label: 'Unified Chats & Inbox',
-      subtitle: 'Read & reply to Instagram, Facebook, WhatsApp & YouTube in one place',
+      label: 'Chats',
+      subtitle: 'Read & reply to WhatsApp, Email, Instagram, Facebook & YouTube in one place',
       icon: MessageSquare,
     },
     {
@@ -390,7 +424,7 @@ export default function MarketingHub({
                       key={opt.id}
                       type="button"
                       onClick={() => {
-                        setActiveAction(opt.id)
+                        selectActionTab(opt.id)
                         setDropdownOpen(false)
                       }}
                       className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
@@ -480,7 +514,7 @@ export default function MarketingHub({
                       disabled={!permissions.canUploadAndDraft}
                       onClick={() => {
                         toggleChannel(channel.id)
-                        if (activeAction !== 'post') setActiveAction('post')
+                        if (activeAction !== 'post') selectActionTab('post')
                       }}
                       className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                         isSelected
@@ -592,7 +626,7 @@ export default function MarketingHub({
           selectedChannels={selectedChannels}
           onToggleChannel={toggleChannel}
           connectedChannels={connectedChannelIds}
-          onOpenConnections={() => setActiveAction('connections')}
+          onOpenConnections={() => selectActionTab('connections')}
           onPostsChanged={fetchPostsAndContext}
         />
       )}
@@ -602,7 +636,7 @@ export default function MarketingHub({
           organizationSlug={organizationSlug}
           permissions={permissions}
           selectedAgentFilter={selectedMemberFilter}
-          onOpenConnections={() => setActiveAction('connections')}
+          onOpenConnections={() => selectActionTab('connections')}
         />
       )}
 
