@@ -18,7 +18,9 @@ function redirectBack(
 ) {
   const safePath = returnTo.startsWith('/') ? returnTo : '/user/dashboard'
   const url = new URL(safePath, origin)
-  url.searchParams.set('marketing_tab', 'connections')
+  if (!url.searchParams.has('marketing_tab')) {
+    url.searchParams.set('marketing_tab', 'connections')
+  }
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v)
   }
@@ -148,10 +150,57 @@ export async function GET(
         })
       }
 
+      // Inspect exact granted scopes so messaging/comments permissions are accurately stored
+      const grantedScopesRes = await fetch(
+        `https://graph.facebook.com/v21.0/me/permissions?access_token=${encodeURIComponent(
+          userAccessToken
+        )}`
+      ).catch(() => null)
+      const grantedScopesJson = grantedScopesRes
+        ? await grantedScopesRes.json().catch(() => ({}))
+        : {}
+      const grantedSet = new Set<string>(
+        Array.isArray(grantedScopesJson.data)
+          ? grantedScopesJson.data
+              .filter((p: any) => p.status === 'granted')
+              .map((p: any) => String(p.permission))
+          : []
+      )
+
+      const fbScopes = [
+        'pages_show_list',
+        'pages_manage_posts',
+        'pages_read_engagement',
+        ...(grantedSet.has('pages_messaging') ? ['pages_messaging'] : []),
+      ]
+      const igScopes = [
+        'instagram_basic',
+        'instagram_content_publish',
+        'instagram_manage_insights',
+        ...(grantedSet.has('instagram_manage_messages') ? ['instagram_manage_messages'] : []),
+        ...(grantedSet.has('instagram_manage_comments') ? ['instagram_manage_comments'] : []),
+      ]
+
       let connectedCount = 0
       const dbErrors: string[] = []
       for (const page of pages) {
         const pageToken = page.access_token || userAccessToken
+
+        // Subscribe this Page to our Meta App's webhook for real-time DMs, echoes & comments (best-effort)
+        fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(
+            String(page.id)
+          )}/subscribed_apps`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              subscribed_fields: 'messages,messaging_postbacks,message_echoes,feed',
+              access_token: pageToken,
+            }),
+          }
+        ).catch(() => null)
+
         const { error: fbErr } = await db
           .from('marketing_social_connections')
           .upsert(
@@ -165,7 +214,7 @@ export async function GET(
               account_avatar_url: page.picture?.data?.url || null,
               access_token_enc: encryptToken(pageToken),
               token_expires_at: expiresAt,
-              scopes: ['pages_show_list', 'pages_manage_posts', 'pages_read_engagement'],
+              scopes: fbScopes,
               metadata: { fb_page_id: String(page.id) },
               connected_by: state.email,
               status: 'connected',
@@ -196,12 +245,12 @@ export async function GET(
                 account_avatar_url: ig.profile_picture_url || null,
                 access_token_enc: encryptToken(pageToken),
                 token_expires_at: expiresAt,
-                scopes: [
-                  'instagram_basic',
-                  'instagram_content_publish',
-                  'instagram_manage_insights',
-                ],
-                metadata: { ig_user_id: String(ig.id), linked_fb_page_id: String(page.id) },
+                scopes: igScopes,
+                metadata: {
+                  ig_user_id: String(ig.id),
+                  linked_fb_page_id: String(page.id),
+                  page_id: String(page.id),
+                },
                 connected_by: state.email,
                 status: 'connected',
                 last_error: null,

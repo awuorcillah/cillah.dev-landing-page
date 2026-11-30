@@ -199,42 +199,49 @@ export default function MarketingInboxView({
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
-  const fetchThreads = useCallback(async () => {
-    setLoadingThreads(true)
-    try {
-      const params = new URLSearchParams({
-        org: organizationSlug,
-        channel: channelFilter,
-        status: statusFilter,
-        handler: handlerFilter,
-        agent: selectedAgentFilter || 'all',
-      })
-      if (searchQuery.trim()) params.set('q', searchQuery.trim())
+  const fetchThreads = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingThreads(true)
+      try {
+        const params = new URLSearchParams({
+          org: organizationSlug,
+          channel: channelFilter,
+          status: statusFilter,
+          handler: handlerFilter,
+          agent: selectedAgentFilter || 'all',
+        })
+        if (searchQuery.trim()) params.set('q', searchQuery.trim())
 
-      const res = await fetch(`/api/marketing/inbox?${params.toString()}`, {
-        cache: 'no-store',
-      })
-      const json = await res.json()
-      if (res.ok) {
-        setThreads(json.threads || [])
-        setChannelCounts(
-          json.channelCounts || { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 }
-        )
-        setHandlerCounts(
-          json.handlerCounts || { all: 0, ai: 0, request_human: 0, human: 0 }
-        )
-        setConnectedChannels(json.connectedChannels || [])
-        setSchemaPending(Boolean(json.schema_pending))
+        const res = await fetch(`/api/marketing/inbox?${params.toString()}`, {
+          cache: 'no-store',
+        })
+        const json = await res.json()
+        if (res.ok) {
+          setThreads(json.threads || [])
+          setChannelCounts(
+            json.channelCounts || { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 }
+          )
+          setHandlerCounts(
+            json.handlerCounts || { all: 0, ai: 0, request_human: 0, human: 0 }
+          )
+          setConnectedChannels(json.connectedChannels || [])
+          setSchemaPending(Boolean(json.schema_pending))
+        }
+      } catch {
+        if (!silent) toast.error('Could not load unified inbox.')
+      } finally {
+        if (!silent) setLoadingThreads(false)
       }
-    } catch {
-      toast.error('Could not load unified inbox.')
-    } finally {
-      setLoadingThreads(false)
-    }
-  }, [organizationSlug, channelFilter, statusFilter, handlerFilter, selectedAgentFilter, searchQuery])
+    },
+    [organizationSlug, channelFilter, statusFilter, handlerFilter, selectedAgentFilter, searchQuery]
+  )
 
   useEffect(() => {
-    fetchThreads()
+    fetchThreads(false)
+    const timer = setInterval(() => {
+      fetchThreads(true)
+    }, 10000)
+    return () => clearInterval(timer)
   }, [fetchThreads])
 
   const openThread = useCallback(

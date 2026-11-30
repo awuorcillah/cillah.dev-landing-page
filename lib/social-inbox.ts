@@ -372,43 +372,59 @@ export async function syncOrganizationInbox(
         throw new Error('Reconnect Instagram in Connected Accounts to refresh access token.')
       }
       const igId = igConn.account_id
-      const linkedPageId =
-        String((igConn.metadata as any)?.page_id || fbConn?.account_id || '').trim()
+      const linkedPageId = String(
+        (igConn.metadata as any)?.linked_fb_page_id ||
+          (igConn.metadata as any)?.page_id ||
+          fbConn?.account_id ||
+          ''
+      ).trim()
+      const dmToken = fbConn?.access_token_enc
+        ? decryptToken(fbConn.access_token_enc) || token
+        : token
 
-      // 2a. Instagram DMs via linked Facebook Page
+      // 2a. Instagram DMs via linked Facebook Page (includes BOTH incoming and outgoing messages!)
       if (linkedPageId) {
         const igDmRes = await fetch(
           `https://graph.facebook.com/v21.0/${encodeURIComponent(
             linkedPageId
-          )}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(15){id,message,from,created_time}&limit=15&access_token=${encodeURIComponent(
-            token
+          )}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(20){id,message,from,to,created_time}&limit=20&access_token=${encodeURIComponent(
+            dmToken
           )}`,
           { cache: 'no-store' }
         )
         const igDmJson = await igDmRes.json().catch(() => ({}))
         if (igDmRes.ok && Array.isArray(igDmJson.data)) {
+          const ownHandle = (igConn.account_handle || '').replace(/^@/, '').toLowerCase()
           for (const conv of igDmJson.data) {
             const participants: any[] = conv?.participants?.data || []
             const other =
               participants.find(
-                (p) => String(p.id) !== String(igId) && String(p.id) !== String(linkedPageId)
+                (p) =>
+                  String(p.id) !== String(igId) &&
+                  String(p.id) !== String(linkedPageId) &&
+                  (!ownHandle || String(p.username || '').toLowerCase() !== ownHandle)
               ) || participants[0]
             const rawMsgs: any[] = conv?.messages?.data || []
             const parsedMsgs = rawMsgs
               .filter((m) => Boolean(m.message))
-              .map((m) => ({
-                external_message_id: String(m.id),
-                direction: (String(m?.from?.id) === String(igId) ||
-                String(m?.from?.id) === String(linkedPageId)
-                  ? 'outbound'
-                  : 'inbound') as 'inbound' | 'outbound',
-                sender_name: String(
-                  m?.from?.username || m?.from?.name || other?.username || 'Instagram User'
-                ),
-                sender_id: m?.from?.id ? String(m.from.id) : null,
-                body: String(m.message),
-                sent_at: m.created_time || conv.updated_time || new Date().toISOString(),
-              }))
+              .map((m) => {
+                const fromId = String(m?.from?.id || '')
+                const fromUser = String(m?.from?.username || '').toLowerCase()
+                const isOutbound =
+                  fromId === String(igId) ||
+                  fromId === String(linkedPageId) ||
+                  (Boolean(ownHandle) && fromUser === ownHandle)
+                return {
+                  external_message_id: String(m.id),
+                  direction: (isOutbound ? 'outbound' : 'inbound') as 'inbound' | 'outbound',
+                  sender_name: String(
+                    m?.from?.username || m?.from?.name || other?.username || 'Instagram User'
+                  ),
+                  sender_id: fromId || null,
+                  body: String(m.message),
+                  sent_at: m.created_time || conv.updated_time || new Date().toISOString(),
+                }
+              })
 
             if (parsedMsgs.length > 0) {
               const res = await upsertThreadWithMessages(
@@ -417,12 +433,17 @@ export async function syncOrganizationInbox(
                   organization_slug: orgSlug,
                   channel: 'instagram',
                   thread_type: 'dm',
-                  external_thread_id: `ig-dm-${conv.id}`,
+                  external_thread_id: `ig-dm-${other?.id || conv.id}`,
                   external_account_id: igId,
                   contact_id: other?.id ? String(other.id) : null,
                   contact_name: String(other?.name || other?.username || 'Instagram Contact'),
                   contact_handle: other?.username ? `@${other.username}` : null,
-                  metadata: { conversation_id: conv.id, ig_id: igId, page_id: linkedPageId },
+                  metadata: {
+                    conversation_id: conv.id,
+                    ig_id: igId,
+                    page_id: linkedPageId,
+                    linked_fb_page_id: linkedPageId,
+                  },
                 },
                 parsedMsgs
               )
@@ -433,7 +454,7 @@ export async function syncOrganizationInbox(
             }
           }
         } else if (igDmJson?.error?.message) {
-          notes.push('Instagram DMs activate once instagram_manage_messages is approved in Meta')
+          notes.push(`Click "Connect IG & FB DMs" to unlock Instagram DMs (${igDmJson.error.message})`)
         }
       }
 
@@ -774,11 +795,17 @@ export async function dispatchInboxReply(
       }
     }
 
-    if (thread.contact_id && thread.metadata?.page_id) {
+    const replyPageId = String(
+      thread.metadata?.page_id ||
+        thread.metadata?.linked_fb_page_id ||
+        (socialConn.metadata as any)?.linked_fb_page_id ||
+        (socialConn.metadata as any)?.page_id ||
+        ''
+    ).trim()
+
+    if (thread.contact_id && replyPageId) {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(
-          String(thread.metadata.page_id)
-        )}/messages`,
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(replyPageId)}/messages`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
