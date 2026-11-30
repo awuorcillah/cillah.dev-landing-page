@@ -237,6 +237,44 @@ export default function ServicesPage() {
   const [extraScenesReady, setExtraScenesReady] = useState<boolean>(false)
   const [selectedService, setSelectedService] = useState<PyramidServiceNode | null>(null)
 
+  const openServiceDetail = (service: PyramidServiceNode) => {
+    setSelectedService(service)
+    if (typeof window !== "undefined" && window.location.hash !== `#service-${service.id}`) {
+      window.history.pushState(
+        { serviceId: service.id },
+        "",
+        `${window.location.pathname}${window.location.search}#service-${service.id}`
+      )
+    }
+  }
+
+  const closeServiceDetail = () => {
+    if (typeof window !== "undefined" && window.location.hash.startsWith("#service-")) {
+      window.history.back()
+      return
+    }
+    setSelectedService(null)
+  }
+
+  // Pressing phone Back button while reading a service placecard closes it back to the pyramid
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const syncFromHash = () => {
+      const hash = window.location.hash
+      if (hash.startsWith("#service-")) {
+        const id = hash.replace("#service-", "") as keyof typeof PYRAMID_SERVICES
+        if (PYRAMID_SERVICES[id]) {
+          setSelectedService(PYRAMID_SERVICES[id])
+          return
+        }
+      }
+      setSelectedService(null)
+    }
+    syncFromHash()
+    window.addEventListener("popstate", syncFromHash)
+    return () => window.removeEventListener("popstate", syncFromHash)
+  }, [])
+
   useEffect(() => {
     const t = window.setTimeout(() => setExtraScenesReady(true), 350)
     return () => window.clearTimeout(t)
@@ -246,7 +284,7 @@ export default function ServicesPage() {
   useEffect(() => {
     if (!selectedService) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedService(null)
+      if (e.key === "Escape") closeServiceDetail()
     }
     document.body.style.overflow = "hidden"
     window.addEventListener("keydown", onKeyDown)
@@ -470,11 +508,11 @@ export default function ServicesPage() {
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelectedService(PYRAMID_SERVICES.website)}
+                onClick={() => openServiceDetail(PYRAMID_SERVICES.website)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault()
-                    setSelectedService(PYRAMID_SERVICES.website)
+                    openServiceDetail(PYRAMID_SERVICES.website)
                   }
                 }}
                 className="group relative rounded-[26px] bg-gradient-to-b from-[#17161D] to-[#0D0F18] border border-[#C9A66B]/55 p-6 sm:p-7 shadow-[0_18px_50px_rgba(201,166,107,0.14)] hover:border-[#E5C687] hover:shadow-[0_20px_60px_rgba(201,166,107,0.24)] transition-all duration-300 cursor-pointer text-center"
@@ -538,11 +576,11 @@ export default function ServicesPage() {
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => setSelectedService(PYRAMID_SERVICES.backend)}
+                onClick={() => openServiceDetail(PYRAMID_SERVICES.backend)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault()
-                    setSelectedService(PYRAMID_SERVICES.backend)
+                    openServiceDetail(PYRAMID_SERVICES.backend)
                   }
                 }}
                 className="group relative rounded-[26px] bg-[#0D0F18]/95 border border-[#C9A66B]/35 p-6 sm:p-8 shadow-2xl hover:border-[#C9A66B]/70 transition-all duration-300 cursor-pointer"
@@ -626,11 +664,11 @@ export default function ServicesPage() {
                   transition={{ duration: 0.45, delay: index * 0.08 }}
                   role="button"
                   tabIndex={0}
-                  onClick={() => setSelectedService(dept)}
+                  onClick={() => openServiceDetail(dept)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault()
-                      setSelectedService(dept)
+                      openServiceDetail(dept)
                     }
                   }}
                   className="group relative rounded-[24px] bg-[#0D0F18]/90 border border-white/12 p-6 sm:p-7 shadow-xl hover:border-[#C9A66B]/60 hover:bg-[#101320] transition-all duration-300 cursor-pointer flex flex-col justify-between gap-5"
@@ -870,7 +908,7 @@ export default function ServicesPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-6"
-            onClick={() => setSelectedService(null)}
+            onClick={closeServiceDetail}
           >
             <motion.div
               initial={{ opacity: 0, y: 32, scale: 0.98 }}
@@ -893,7 +931,7 @@ export default function ServicesPage() {
 
                 <button
                   type="button"
-                  onClick={() => setSelectedService(null)}
+                  onClick={closeServiceDetail}
                   aria-label="Close service details"
                   className="h-10 w-10 rounded-xl bg-white/[0.06] border border-white/10 text-slate-300 hover:text-white hover:border-[#C9A66B]/50 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >

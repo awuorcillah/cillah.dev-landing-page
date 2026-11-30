@@ -315,8 +315,20 @@ export default function MarketingInboxView({
   }, [fetchThreads, runBackgroundSync])
 
   const openThread = useCallback(
-    async (thread: InboxThreadRecord) => {
+    async (thread: InboxThreadRecord, pushHistory = true) => {
       setActiveThread(thread)
+      if (pushHistory && typeof window !== 'undefined') {
+        const url = new URL(window.location.href)
+        if (url.searchParams.get('thread') !== thread.id) {
+          url.searchParams.set('marketing_tab', 'inbox')
+          url.searchParams.set('thread', thread.id)
+          window.history.pushState(
+            { marketing_tab: 'inbox', thread: thread.id },
+            '',
+            `${url.pathname}${url.search}`
+          )
+        }
+      }
       setLoadingMessages(true)
       try {
         const res = await fetch(
@@ -341,6 +353,31 @@ export default function MarketingInboxView({
     },
     [organizationSlug]
   )
+
+  const closeActiveThread = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('thread')) {
+        window.history.back()
+        return
+      }
+    }
+    setActiveThread(null)
+  }, [])
+
+  // Pressing phone Back button while reading a chat returns cleanly to the Chats list!
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      const threadId = params.get('thread')
+      if (!threadId) {
+        setActiveThread(null)
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -1078,7 +1115,7 @@ export default function MarketingInboxView({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setActiveThread(null)}
+                    onClick={closeActiveThread}
                     className="lg:hidden p-1.5 rounded-lg bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />

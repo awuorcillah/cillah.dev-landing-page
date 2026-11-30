@@ -58,18 +58,46 @@ export default function MarketingHub({
 
   const selectActionTab = useCallback(
     (nextTab: MarketingActionTab) => {
-      setActiveAction(nextTab)
-      if (typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, nextTab)
-        } catch {}
-        const url = new URL(window.location.href)
-        url.searchParams.set('marketing_tab', nextTab)
-        window.history.replaceState({}, '', `${url.pathname}${url.search}`)
-      }
+      setActiveAction((prev) => {
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, nextTab)
+          } catch {}
+          const url = new URL(window.location.href)
+          url.searchParams.set('marketing_tab', nextTab)
+          if (nextTab !== 'inbox') {
+            url.searchParams.delete('thread')
+          }
+          const nextUrl = `${url.pathname}${url.search}`
+          if (prev !== nextTab && `${window.location.pathname}${window.location.search}` !== nextUrl) {
+            window.history.pushState({ marketing_tab: nextTab }, '', nextUrl)
+          } else {
+            window.history.replaceState({ marketing_tab: nextTab }, '', nextUrl)
+          }
+        }
+        return nextTab
+      })
     },
     [organizationSlug]
   )
+
+  // Keep phone Back button synced with Marketing Hub subpages (Chats, Connected Accounts, Insights, Post, Roles)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'insights', 'connections', 'roles']
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      const tabParam = params.get('marketing_tab') as MarketingActionTab | null
+      const resolved: MarketingActionTab =
+        tabParam && validTabs.includes(tabParam) ? tabParam : 'post'
+      setActiveAction(resolved)
+      try {
+        window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, resolved)
+      } catch {}
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [organizationSlug])
 
   const [selectedChannels, setSelectedChannels] = useState<MarketingChannelId[]>([])
 

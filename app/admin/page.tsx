@@ -285,12 +285,12 @@ function AdminWorkspaceLauncherInner() {
 
   const handleChooseOrg = (slug: string) => {
     setSelectedOrgSlug(slug)
-    router.replace(`/admin?org=${encodeURIComponent(slug)}`, { scroll: false })
+    router.push(`/admin?org=${encodeURIComponent(slug)}`, { scroll: false })
   }
 
   const handleBackToOrgs = () => {
     setSelectedOrgSlug(null)
-    router.replace('/admin', { scroll: false })
+    router.push('/admin', { scroll: false })
   }
 
   if (loading) {

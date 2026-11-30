@@ -225,9 +225,12 @@ export default function UserDashboardPage() {
       const urlParams =
         typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
       const returningFromMarketingOAuth = Boolean(urlParams?.get('marketing_tab'))
+      const urlDept = urlParams?.get('dept') as ActiveView | null
 
       if (returningFromMarketingOAuth && workspaces.includes('marketing')) {
         setActiveView('marketing')
+      } else if (urlDept && (urlDept === 'home' || workspaces.includes(urlDept))) {
+        setActiveView(urlDept)
       } else {
         const savedTab =
           typeof window !== 'undefined'
@@ -268,7 +271,32 @@ export default function UserDashboardPage() {
     }
   }, [supabase])
 
+  // Keep Android / phone Back button synced with department navigation inside /user/dashboard
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      const dept = params.get('dept') as ActiveView | null
+      if (dept && (dept === 'home' || assignedWorkspaces.includes(dept))) {
+        setActiveView(dept)
+        try {
+          sessionStorage.setItem('cillah_active_workspace_tab', dept)
+        } catch {}
+      } else if (params.get('marketing_tab') && assignedWorkspaces.includes('marketing')) {
+        setActiveView('marketing')
+      } else {
+        setActiveView('home')
+        try {
+          sessionStorage.setItem('cillah_active_workspace_tab', 'home')
+        } catch {}
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [assignedWorkspaces])
+
   const selectView = (view: ActiveView) => {
+    const changed = view !== activeView
     setActiveView(view)
     setDeptMenuOpen(false)
     setProfileMenuOpen(false)
@@ -276,6 +304,21 @@ export default function UserDashboardPage() {
       try {
         sessionStorage.setItem('cillah_active_workspace_tab', view)
       } catch {}
+      if (changed) {
+        const url = new URL(window.location.href)
+        if (view === 'home') {
+          url.searchParams.delete('dept')
+          url.searchParams.delete('marketing_tab')
+          url.searchParams.delete('thread')
+        } else {
+          url.searchParams.set('dept', view)
+          if (view !== 'marketing') {
+            url.searchParams.delete('marketing_tab')
+            url.searchParams.delete('thread')
+          }
+        }
+        window.history.pushState({ dept: view }, '', `${url.pathname}${url.search}`)
+      }
     }
   }
 
