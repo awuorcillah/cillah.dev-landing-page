@@ -88,58 +88,65 @@ export function Navbar() {
       ref={menuRef}
       className="fixed top-0 left-0 right-0 z-50 bg-[#141418]/90 backdrop-blur-md border-b border-[#F4E7E7]/10"
     >
-      <div className="container mx-auto max-w-7xl px-4 sm:px-6 md:px-10 h-16 sm:h-20 flex items-center justify-between gap-3">
-        {/* Spacer on desktop to keep the 3 core page links visually centered */}
+      <div className="container mx-auto max-w-7xl px-3 sm:px-6 md:px-10 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-3">
+        {/* Spacer on desktop to keep primary links visually centered */}
         <div className="hidden sm:block w-10 shrink-0" aria-hidden="true" />
 
-        {/* CLEAN 3-PAGE PRIMARY NAVIGATION */}
-        <nav
-          aria-label="Primary navigation"
-          className="flex items-center justify-center gap-2 sm:gap-6 md:gap-8"
-        >
-          {primaryItems.map((item) => {
-            const active = isActive(item.href)
-            if (item.highlight) {
+        {/* SWIPEABLE PRIMARY NAVIGATION ON MOBILE (so 3-line menu ALWAYS stays visible!) */}
+        <div className="relative flex-1 min-w-0 flex items-center sm:justify-center">
+          <nav
+            aria-label="Primary navigation"
+            className="flex items-center justify-start sm:justify-center gap-1.5 sm:gap-6 md:gap-8 overflow-x-auto overscroll-x-contain py-1 pr-5 sm:pr-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {primaryItems.map((item) => {
+              const active = isActive(item.href)
+              if (item.highlight) {
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    prefetch={true}
+                    className={`inline-flex items-center justify-center shrink-0 font-heading font-semibold rounded-[12px] px-3 sm:px-5 py-1.5 sm:py-2 text-[12px] sm:text-[14px] tracking-wide whitespace-nowrap transition-all duration-200 ${
+                      active
+                        ? "bg-[#d6b67d] text-[#141418] ring-2 ring-[#C9A66B]/60 shadow-[0_0_24px_rgba(201,166,107,0.5)]"
+                        : "bg-[#C9A66B] text-[#141418] hover:bg-[#d6b67d] shadow-[0_0_16px_rgba(201,166,107,0.28)] hover:shadow-[0_0_22px_rgba(201,166,107,0.45)]"
+                    }`}
+                  >
+                    {item.name}
+                  </Link>
+                )
+              }
+
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   prefetch={true}
-                  className={`inline-flex items-center justify-center font-heading font-semibold rounded-[12px] px-3.5 sm:px-5 py-1.5 sm:py-2 text-[13px] sm:text-[14px] tracking-wide whitespace-nowrap transition-all duration-200 ${
+                  className={`relative shrink-0 px-2 sm:px-3 py-1.5 text-[12px] sm:text-[14px] font-heading font-medium tracking-wide whitespace-nowrap transition-colors duration-200 ${
                     active
-                      ? "bg-[#d6b67d] text-[#141418] ring-2 ring-[#C9A66B]/60 shadow-[0_0_24px_rgba(201,166,107,0.5)]"
-                      : "bg-[#C9A66B] text-[#141418] hover:bg-[#d6b67d] shadow-[0_0_16px_rgba(201,166,107,0.28)] hover:shadow-[0_0_22px_rgba(201,166,107,0.45)]"
+                      ? "text-[#C9A66B]"
+                      : "text-[#F9F7F6]/80 hover:text-[#F9F7F6]"
                   }`}
                 >
                   {item.name}
+                  {active && (
+                    <span className="absolute left-2 right-2 -bottom-0.5 h-[2px] rounded-full bg-[#C9A66B]" />
+                  )}
                 </Link>
               )
-            }
+            })}
+          </nav>
+          {/* Subtle right fade cue on mobile showing the bar is swipeable */}
+          <div
+            className="pointer-events-none absolute right-0 top-0 bottom-0 w-6 bg-gradient-to-l from-[#141418] to-transparent sm:hidden"
+            aria-hidden="true"
+          />
+        </div>
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                prefetch={true}
-                className={`relative px-2.5 sm:px-3 py-1.5 text-[13px] sm:text-[14px] font-heading font-medium tracking-wide whitespace-nowrap transition-colors duration-200 ${
-                  active
-                    ? "text-[#C9A66B]"
-                    : "text-[#F9F7F6]/80 hover:text-[#F9F7F6]"
-                }`}
-              >
-                {item.name}
-                {active && (
-                  <span className="absolute left-2.5 right-2.5 -bottom-0.5 h-[2px] rounded-full bg-[#C9A66B]" />
-                )}
-              </Link>
-            )
-          })}
-        </nav>
-
-        {/* UNIVERSAL THREE-LINE MENU BUTTON (Desktop & Mobile) */}
+        {/* UNIVERSAL THREE-LINE MENU BUTTON (Pinned permanently on right for Retainers to Log In!) */}
         <button
           type="button"
-          className="inline-flex items-center justify-center h-10 w-10 rounded-xl border border-white/10 bg-white/[0.03] text-[#F9F7F6] hover:border-[#C9A66B]/50 hover:text-[#C9A66B] transition-colors cursor-pointer shrink-0"
+          className="inline-flex items-center justify-center h-10 w-10 rounded-xl border border-[#C9A66B]/40 bg-white/[0.04] text-[#F9F7F6] hover:border-[#C9A66B] hover:text-[#C9A66B] transition-colors cursor-pointer shrink-0"
           onClick={() => setIsOpen((prev) => !prev)}
           aria-expanded={isOpen}
           aria-label="Toggle navigation menu"
