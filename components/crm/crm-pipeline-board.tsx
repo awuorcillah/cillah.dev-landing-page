@@ -90,10 +90,8 @@ export interface Organization {
 
 const STAGES = [
   { id: 'due_followup', name: 'Due Follow-Ups', color: 'bg-rose-500/15 border-rose-500/50 text-rose-300', badge: 'bg-rose-500' },
-  { id: 'new_lead', name: 'New Inquiry', color: 'bg-sky-500/10 border-sky-500/30 text-sky-400', badge: 'bg-sky-500' },
-  { id: 'repeat_lead', name: 'Repeat Inquiries', color: 'bg-violet-500/10 border-violet-500/30 text-violet-400', badge: 'bg-violet-500' },
-  { id: 'hot_lead', name: 'Hot Lead', color: 'bg-amber-500/10 border-amber-500/30 text-amber-400', badge: 'bg-amber-500' },
   { id: 'warm_lead', name: 'Nurture', color: 'bg-yellow-500/10 border-yellow-500/30 text-yellow-400', badge: 'bg-yellow-500' },
+  { id: 'repeat_lead', name: 'Repeat Inquiries', color: 'bg-violet-500/10 border-violet-500/30 text-violet-400', badge: 'bg-violet-500' },
   { id: 'cold_lead', name: 'Cold Lead', color: 'bg-slate-500/10 border-slate-500/30 text-slate-400', badge: 'bg-slate-500' },
   { id: 'spam', name: 'Spam', color: 'bg-red-500/10 border-red-500/30 text-red-400', badge: 'bg-red-500' },
   { id: 'viewing', name: 'Booked Consultations', color: 'bg-purple-500/10 border-purple-500/30 text-purple-400', badge: 'bg-purple-500' },
@@ -386,7 +384,7 @@ export default function CRMPipelineBoard({
   const [addPhone, setAddPhone] = useState('')
   const [addCompany, setAddCompany] = useState('')
   const [addSource, setAddSource] = useState('email_campaign')
-  const [addStage, setAddStage] = useState('new_lead')
+  const [addStage, setAddStage] = useState('warm_lead')
   const [addAssignedAgentEmail, setAddAssignedAgentEmail] = useState(currentUserEmail)
   const [addEstimatedValue, setAddEstimatedValue] = useState('')
   const [addInitialNote, setAddInitialNote] = useState('')
@@ -442,7 +440,11 @@ export default function CRMPipelineBoard({
       setEditPhone(selectedLead.phone_number || '')
       setEditCompany(selectedLead.company_name || '')
       setEditEstimatedValue(selectedLead.estimated_value ? String(selectedLead.estimated_value) : '0')
-      setEditStage(selectedLead.stage || 'new_lead')
+      setEditStage(
+        !selectedLead.stage || selectedLead.stage === 'new_lead' || selectedLead.stage === 'hot_lead'
+          ? 'warm_lead'
+          : selectedLead.stage
+      )
       setEditAssignedAgentEmail(selectedLead.assigned_agent_email || currentUserEmail)
       setTargetAgentEmail(selectedLead.assigned_agent_email || '')
       setIsEditingContact(false)
@@ -792,8 +794,11 @@ export default function CRMPipelineBoard({
     return new Date(dt).getTime() <= Date.now()
   }
 
+  const normalizeLegacyStage = (stage?: string | null) =>
+    !stage || stage === 'new_lead' || stage === 'hot_lead' ? 'warm_lead' : stage
+
   const getEffectiveStage = (lead: SalesLead) =>
-    isLeadDueFollowup(lead) ? 'due_followup' : lead.stage
+    isLeadDueFollowup(lead) ? 'due_followup' : normalizeLegacyStage(lead.stage)
 
   // Filtered Leads Calculation (Excludes Recycle Bin leads)
   const filteredLeads = useMemo(() => {
@@ -1668,7 +1673,7 @@ export default function CRMPipelineBoard({
             <button
               type="button"
               onClick={() => {
-                setAddStage('new_lead')
+                setAddStage('warm_lead')
                 setAddAssignedAgentEmail(currentUserEmail)
                 setShowAddLeadModal(true)
               }}

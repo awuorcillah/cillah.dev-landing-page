@@ -16,7 +16,7 @@ export async function POST(request: Request) {
       phone_number,
       company_name,
       source = 'email_campaign',
-      stage = 'new_lead',
+      stage = 'warm_lead',
       assigned_agent_email,
       initial_note,
       estimated_value = 0,
