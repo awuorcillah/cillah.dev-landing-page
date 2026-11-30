@@ -248,6 +248,33 @@ export default function BookConsultationPage() {
   const [pendingBookingId, setPendingBookingId] = useState<string | null>(null)
   const [checkingManual, setCheckingManual] = useState(false)
   const pollIntervalRef = useRef<number | null>(null)
+
+  // Pre-fill Step 2 intake fields when arriving from the 60-second /audit qualification funnel
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const pName = params.get("name")?.trim()
+    const pEmail = params.get("email")?.trim()
+    const pPhone = params.get("phone")?.trim()
+    const pCode = params.get("code")?.trim()
+    const pCompany = params.get("company")?.trim()
+    const pWebsite = params.get("website")?.trim()
+    const pBottlenecks = params.get("bottlenecks")?.trim()
+
+    if (pName) setFullName((prev) => prev || pName)
+    if (pEmail) setEmail((prev) => prev || pEmail)
+    if (pCode) setCountryCode(pCode)
+    if (pPhone) {
+      setPhoneNumber((prev) => prev || pPhone)
+      setMpesaPhone((prev) => prev || pPhone)
+    }
+    if (pCompany) setAgencyName((prev) => prev || pCompany)
+    if (pWebsite) {
+      setWebsiteUrl((prev) => prev || pWebsite)
+      setHasNoWebsite(false)
+    }
+    if (pBottlenecks) setBottlenecks((prev) => prev || pBottlenecks)
+  }, [])
   const pollAttemptsRef = useRef<number>(0)
 
   // Step 4: Final Confirmed Booking (ONLY unlocked after Safaricom callback verifies payment)

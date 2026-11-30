@@ -190,6 +190,25 @@ function SignUpOnboardingInner() {
       // Ignore malformed draft
     }
 
+    // 1b. Apply query pre-fill from /audit funnel (?org=...&website=...&depts=sales,marketing)
+    const qOrg = searchParams.get('org')?.trim()
+    const qWebsite = searchParams.get('website')?.trim()
+    const qDepts = searchParams.get('depts')?.trim()
+    if (qOrg) {
+      restoredOrgName = qOrg
+      setOrganizationName(qOrg)
+    }
+    if (qWebsite) setWebsite(qWebsite)
+    if (qDepts) {
+      const valid = qDepts
+        .split(',')
+        .map((d) => d.trim().toLowerCase())
+        .filter((d): d is OnboardingDepartmentId =>
+          ['sales', 'marketing', 'finance'].includes(d)
+        )
+      if (valid.length > 0) setSelectedDepartments(valid)
+    }
+
     // 2. Check Supabase auth session
     async function loadSession() {
       try {

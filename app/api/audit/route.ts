@@ -1,0 +1,211 @@
+import { NextResponse } from 'next/server'
+import { createClient } from '@supabase/supabase-js'
+import {
+  evaluateAuditSubmission,
+  AUDIT_INDUSTRIES,
+  AUDIT_TEAM_SIZES,
+  AUDIT_BOTTLENECKS,
+  AUDIT_BUDGET_TIERS,
+  type AuditSubmissionInput,
+} from '@/lib/audit-scoring'
+
+const CILLAH_ORG_ID = 'a1b2c3d4-e5f6-7890-abcd-222222222222'
+
+function getServiceSupabase() {
+  const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
+    .replace(/\/rest\/v1\/?$/, '')
+    .replace(/\/$/, '')
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+  return createClient(supabaseUrl, serviceKey)
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as Partial<AuditSubmissionInput>
+
+    const fullName = String(body.fullName || '').trim()
+    const email = String(body.email || '').toLowerCase().trim()
+    const phonePrefix = String(body.phonePrefix || '+254').trim()
+    const rawPhone = String(body.phone || '').trim()
+    const fullPhone = rawPhone
+      ? rawPhone.startsWith('+')
+        ? rawPhone
+        : `${phonePrefix} ${rawPhone}`
+      : ''
+    const companyName = String(body.companyName || '').trim()
+    const website = String(body.website || '').trim()
+    const primaryGoal = String(body.primaryGoal || '').trim()
+    const sourceChannel = String(body.sourceChannel || 'linkedin_audit').trim().toLowerCase()
+
+    if (!fullName || !email) {
+      return NextResponse.json(
+        { error: 'Please enter your full name and email address to unlock your audit report.' },
+        { status: 400 }
+      )
+    }
+
+    const cleanInput: AuditSubmissionInput = {
+      industry: String(body.industry || 'other'),
+      teamSize: (body.teamSize as any) || 'small_2_10',
+      bottlenecks: Array.isArray(body.bottlenecks) ? (body.bottlenecks as any) : [],
+      budgetTier: (body.budgetTier as any) || 'exploring',
+      fullName,
+      email,
+      phonePrefix,
+      phone: rawPhone,
+      companyName,
+      website,
+      primaryGoal,
+      sourceChannel,
+    }
+
+    const evaluation = evaluateAuditSubmission(cleanInput)
+
+    // Human-readable audit summary for Sales CRM & pre-filled consultation notes
+    const industryLabel =
+      AUDIT_INDUSTRIES.find((i) => i.id === cleanInput.industry)?.label || cleanInput.industry
+    const teamLabel =
+      AUDIT_TEAM_SIZES.find((t) => t.id === cleanInput.teamSize)?.label || cleanInput.teamSize
+    const budgetLabel =
+      AUDIT_BUDGET_TIERS.find((b) => b.id === cleanInput.budgetTier)?.label || cleanInput.budgetTier
+    const bottleneckLabels = cleanInput.bottlenecks
+      .map((id) => AUDIT_BOTTLENECKS.find((b) => b.id === id)?.label || id)
+      .join(', ')
+
+    const crmNoteLines = [
+      `[${evaluation.tier.toUpperCase()} — SCORE ${evaluation.score}/100] AI Business Audit via ${sourceChannel}`,
+      `Industry: ${industryLabel}`,
+      `Team Size: ${teamLabel}`,
+      `Bottlenecks: ${bottleneckLabels || 'General AI Automation'}`,
+      `Budget Readiness: ${budgetLabel}`,
+      `Recommended Depts: ${evaluation.recommendedDepartments.join(', ')}`,
+      website ? `Website: ${website}` : null,
+      primaryGoal ? `90-Day Goal: ${primaryGoal}` : null,
+    ].filter(Boolean)
+    const crmNote = crmNoteLines.join('\n')
+
+    // Save automatically into cillah.dev Sales CRM (`public.sales_leads` + `public.lead_notes`)
+    let leadId: string | null = null
+    try {
+      const db = getServiceSupabase()
+
+      // Check for existing lead by email (avoid duplicates, preserve assigned agent)
+      const { data: existingLead } = await db
+        .from('sales_leads')
+        .select('id, assigned_agent_email, assigned_agent_id, phone_number, company_name')
+        .ilike('email', email)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
+      const defaultOwnerEmail = 'awuorcillah@gmail.com'
+      const { data: defaultStaff } = await db
+        .from('staff_members')
+        .select('id, email')
+        .ilike('email', defaultOwnerEmail)
+        .maybeSingle()
+
+      const nowIso = new Date().toISOString()
+
+      if (existingLead?.id) {
+        leadId = existingLead.id
+        const assignedEmail = existingLead.assigned_agent_email || defaultOwnerEmail
+        await db
+          .from('sales_leads')
+          .update({
+            stage: evaluation.isQualified ? 'repeat_lead' : 'new_lead',
+            is_qualified: evaluation.isQualified,
+            estimated_value: evaluation.estimatedValueKes,
+            company_name: companyName || existingLead.company_name || null,
+            phone_number: fullPhone || existingLead.phone_number || null,
+            last_interaction_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', existingLead.id)
+
+        await db.from('lead_notes').insert({
+          lead_id: existingLead.id,
+          author_email: assignedEmail,
+          author_name: 'AI Audit Funnel',
+          source: sourceChannel,
+          note_text: crmNote,
+        })
+      } else {
+        const { data: insertedLead } = await db
+          .from('sales_leads')
+          .insert({
+            org_id: CILLAH_ORG_ID,
+            full_name: fullName,
+            email,
+            phone_number: fullPhone || null,
+            company_name: companyName || null,
+            source: sourceChannel,
+            stage: 'new_lead',
+            assigned_agent_email: defaultStaff?.email || defaultOwnerEmail,
+            assigned_agent_id: defaultStaff?.id || null,
+            estimated_value: evaluation.estimatedValueKes,
+            is_qualified: evaluation.isQualified,
+            initial_note: crmNote,
+          })
+          .select('id')
+          .single()
+
+        if (insertedLead?.id) {
+          leadId = insertedLead.id
+          await db.from('lead_notes').insert({
+            lead_id: insertedLead.id,
+            author_email: defaultStaff?.email || defaultOwnerEmail,
+            author_name: 'AI Audit Funnel',
+            source: sourceChannel,
+            note_text: crmNote,
+          })
+        }
+      }
+    } catch (crmErr) {
+      // Never block the user's on-screen audit diagnosis on a transient CRM error
+      console.warn('[Audit API] CRM lead save warning:', crmErr)
+    }
+
+    // Build pre-filled destination URLs for seamless 1-click conversion
+    const consultParams = new URLSearchParams()
+    consultParams.set('name', fullName)
+    consultParams.set('email', email)
+    if (rawPhone) consultParams.set('phone', rawPhone)
+    if (phonePrefix) consultParams.set('code', phonePrefix)
+    if (companyName) consultParams.set('company', companyName)
+    if (website) consultParams.set('website', website)
+    consultParams.set(
+      'bottlenecks',
+      [
+        `Audit Score: ${evaluation.score}/100 (${evaluation.tierLabel})`,
+        `Industry: ${industryLabel} (${teamLabel})`,
+        bottleneckLabels ? `Bottlenecks: ${bottleneckLabels}` : null,
+        primaryGoal ? `Goal: ${primaryGoal}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    )
+    consultParams.set('from', 'audit')
+
+    const signupParams = new URLSearchParams()
+    if (companyName) signupParams.set('org', companyName)
+    if (website) signupParams.set('website', website)
+    if (evaluation.recommendedDepartments.length > 0) {
+      signupParams.set('depts', evaluation.recommendedDepartments.join(','))
+    }
+
+    return NextResponse.json({
+      success: true,
+      leadId,
+      evaluation,
+      consultationUrl: `/book-consultation?${consultParams.toString()}`,
+      signupUrl: `/signup?${signupParams.toString()}`,
+    })
+  } catch (err: any) {
+    console.error('[Audit API] Error:', err)
+    return NextResponse.json(
+      { error: err?.message || 'Could not process your AI Business Audit.' },
+      { status: 500 }
+    )
+  }
+}
