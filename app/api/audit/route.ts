@@ -9,7 +9,7 @@ import {
   type AuditSubmissionInput,
 } from '@/lib/audit-scoring'
 
-const CILLAH_ORG_ID = 'a1b2c3d4-e5f6-7890-abcd-222222222222'
+const DEFAULT_CILLAH_AGENT_EMAIL = 'awuorcillah@gmail.com'
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
@@ -89,39 +89,45 @@ export async function POST(request: Request) {
     try {
       const db = getServiceSupabase()
 
-      // Check for existing lead by email (avoid duplicates, preserve assigned agent)
+      // Check for existing active lead by email (ignore trashed rows; preserve assigned agent)
       const { data: existingLead } = await db
         .from('sales_leads')
         .select('id, assigned_agent_email, assigned_agent_id, phone_number, company_name')
         .ilike('email', email)
+        .neq('stage', 'trash')
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle()
 
-      const defaultOwnerEmail = 'awuorcillah@gmail.com'
       const { data: defaultStaff } = await db
         .from('staff_members')
         .select('id, email')
-        .ilike('email', defaultOwnerEmail)
+        .ilike('email', DEFAULT_CILLAH_AGENT_EMAIL)
         .maybeSingle()
 
       const nowIso = new Date().toISOString()
 
       if (existingLead?.id) {
         leadId = existingLead.id
-        const assignedEmail = existingLead.assigned_agent_email || defaultOwnerEmail
-        await db
+        const assignedEmail = existingLead.assigned_agent_email || DEFAULT_CILLAH_AGENT_EMAIL
+        const { error: updateErr } = await db
           .from('sales_leads')
           .update({
+            full_name: fullName,
             stage: evaluation.isQualified ? 'repeat_lead' : 'new_lead',
             is_qualified: evaluation.isQualified,
             estimated_value: evaluation.estimatedValueKes,
             company_name: companyName || existingLead.company_name || null,
             phone_number: fullPhone || existingLead.phone_number || null,
+            initial_note: crmNote,
             last_interaction_at: nowIso,
             updated_at: nowIso,
           })
           .eq('id', existingLead.id)
+
+        if (updateErr) {
+          console.error('[Audit API] Existing lead update error:', updateErr.message)
+        }
 
         await db.from('lead_notes').insert({
           lead_id: existingLead.id,
@@ -131,30 +137,32 @@ export async function POST(request: Request) {
           note_text: crmNote,
         })
       } else {
-        const { data: insertedLead } = await db
+        const { data: insertedLead, error: insertErr } = await db
           .from('sales_leads')
           .insert({
-            org_id: CILLAH_ORG_ID,
             full_name: fullName,
             email,
             phone_number: fullPhone || null,
             company_name: companyName || null,
             source: sourceChannel,
             stage: 'new_lead',
-            assigned_agent_email: defaultStaff?.email || defaultOwnerEmail,
+            assigned_agent_email: defaultStaff?.email || DEFAULT_CILLAH_AGENT_EMAIL,
             assigned_agent_id: defaultStaff?.id || null,
             estimated_value: evaluation.estimatedValueKes,
             is_qualified: evaluation.isQualified,
             initial_note: crmNote,
+            last_interaction_at: nowIso,
           })
           .select('id')
           .single()
 
-        if (insertedLead?.id) {
+        if (insertErr) {
+          console.error('[Audit API] sales_leads insert error:', insertErr.message)
+        } else if (insertedLead?.id) {
           leadId = insertedLead.id
           await db.from('lead_notes').insert({
             lead_id: insertedLead.id,
-            author_email: defaultStaff?.email || defaultOwnerEmail,
+            author_email: defaultStaff?.email || DEFAULT_CILLAH_AGENT_EMAIL,
             author_name: 'AI Audit Funnel',
             source: sourceChannel,
             note_text: crmNote,

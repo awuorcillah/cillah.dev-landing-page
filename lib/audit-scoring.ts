@@ -68,8 +68,9 @@ export const AUDIT_BOTTLENECKS: Array<{
 }> = [
   {
     id: 'slow_lead_followup',
-    label: 'Slow Lead Follow-up & Lost Deals',
-    subtitle: 'Leads slip through cracks on WhatsApp, LinkedIn, or spreadsheets',
+    label: 'No Central CRM to Nurture & Follow Up Leads',
+    subtitle:
+      'No follow-up reminders — customer data is scattered across different channel inboxes, making it hard to follow up and resell',
     mapsToDept: 'sales',
   },
   {
@@ -168,7 +169,7 @@ export function evaluateAuditSubmission(input: AuditSubmissionInput): AuditEvalu
   const findings: string[] = []
   if (input.bottlenecks.includes('slow_lead_followup')) {
     findings.push(
-      'Unstructured lead follow-up typically leaks 35–55% of warm inquiries. Centralizing leads in an AI-assisted Sales Pipeline stops missed deals immediately.'
+      'Without a central CRM to nurture leads with automatic follow-up reminders, prospects go cold across scattered WhatsApp, Instagram, LinkedIn, and email inboxes. Bringing all customer data into one place makes it far easier to follow up on time, close more deals, and resell to existing customers.'
     )
   }
   if (input.bottlenecks.includes('messy_socials_chats')) {
