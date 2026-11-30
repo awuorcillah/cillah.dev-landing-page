@@ -4,7 +4,11 @@ import {
   evaluateAndHandleInboxWithAI,
   getThreadHandlerInfo,
 } from '@/lib/inbox-ai-handler'
-import type { InboxMessageRecord, InboxThreadRecord } from '@/lib/social-inbox'
+import {
+  findExistingProfileThread,
+  type InboxMessageRecord,
+  type InboxThreadRecord,
+} from '@/lib/social-inbox'
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
@@ -101,15 +105,15 @@ export async function POST(request: NextRequest) {
           ? new Date(Number(ev.timestamp)).toISOString()
           : new Date().toISOString()
         const nowIso = new Date().toISOString()
-        const extThreadId = `${channel === 'instagram' ? 'ig' : 'fb'}-dm-${contactId}`
+        const extThreadId = `${channel === 'instagram' ? 'ig' : 'fb'}-dm-${entryId}-${contactId}`
 
-        const { data: existingThread } = await db
-          .from('marketing_inbox_threads')
-          .select('*')
-          .eq('organization_slug', orgSlug)
-          .eq('channel', channel)
-          .eq('external_thread_id', extThreadId)
-          .maybeSingle()
+        const existingThread = await findExistingProfileThread(db, {
+          organization_slug: orgSlug,
+          channel,
+          external_account_id: entryId,
+          external_thread_id: extThreadId,
+          contact_id: contactId,
+        })
 
         const existingMeta = ((existingThread?.metadata || {}) as Record<string, any>)
         const isBotCommand = isEcho && textBody.toLowerCase().includes('#bot')
@@ -117,6 +121,7 @@ export async function POST(request: NextRequest) {
         // If owner replies from their phone (echo), pause AI and tag human unless they typed #bot!
         const nextMeta: Record<string, any> = {
           ...existingMeta,
+          account_name: conn?.account_handle || conn?.account_name || existingMeta.account_name,
           ...(channel === 'instagram'
             ? { ig_id: entryId, page_id: linkedPageId, linked_fb_page_id: linkedPageId }
             : { page_id: entryId }),
@@ -133,30 +138,49 @@ export async function POST(request: NextRequest) {
             : {}),
         }
 
-        const { data: savedThread } = await db
-          .from('marketing_inbox_threads')
-          .upsert(
-            {
-              organization_slug: orgSlug,
-              channel,
+        let savedThread: any = null
+        if (existingThread?.id) {
+          const { data: updated } = await db
+            .from('marketing_inbox_threads')
+            .update({
               thread_type: 'dm',
-              external_thread_id: extThreadId,
-              external_account_id: entryId,
               contact_id: contactId,
-              contact_name:
-                existingThread?.contact_name ||
-                `${channel === 'instagram' ? 'Instagram' : 'Messenger'} User ${contactId.slice(-4)}`,
               last_message_preview: textBody.slice(0, 280),
               last_message_at: sentAtIso,
-              unread_count: isEcho ? 0 : Number(existingThread?.unread_count || 0) + 1,
+              unread_count: isEcho ? 0 : Number(existingThread.unread_count || 0) + 1,
               status: 'open',
               metadata: nextMeta,
               updated_at: nowIso,
-            },
-            { onConflict: 'organization_slug,channel,external_thread_id' }
-          )
-          .select('*')
-          .single()
+            })
+            .eq('id', existingThread.id)
+            .select('*')
+            .single()
+          savedThread = updated || existingThread
+        } else {
+          const { data: inserted } = await db
+            .from('marketing_inbox_threads')
+            .upsert(
+              {
+                organization_slug: orgSlug,
+                channel,
+                thread_type: 'dm',
+                external_thread_id: extThreadId,
+                external_account_id: entryId,
+                contact_id: contactId,
+                contact_name: `${channel === 'instagram' ? 'Instagram' : 'Messenger'} User ${contactId.slice(-4)}`,
+                last_message_preview: textBody.slice(0, 280),
+                last_message_at: sentAtIso,
+                unread_count: isEcho ? 0 : 1,
+                status: 'open',
+                metadata: nextMeta,
+                updated_at: nowIso,
+              },
+              { onConflict: 'organization_slug,channel,external_thread_id' }
+            )
+            .select('*')
+            .single()
+          savedThread = inserted
+        }
 
         if (savedThread?.id) {
           await db.from('marketing_inbox_messages').upsert(
@@ -213,35 +237,73 @@ export async function POST(request: NextRequest) {
           const isSelf = Boolean(ownHandle) && authorUser.toLowerCase() === ownHandle
           const nowIso = new Date().toISOString()
 
-          const { data: savedThread } = await db
-            .from('marketing_inbox_threads')
-            .upsert(
-              {
-                organization_slug: orgSlug,
-                channel: 'instagram',
-                thread_type: 'comment',
-                external_thread_id: `ig-comment-${commentId}`,
-                external_account_id: entryId,
-                contact_id: authorUser,
-                contact_name: `@${authorUser}`,
-                contact_handle: `@${authorUser}`,
-                post_reference_title: 'Instagram Post',
+          const existingCommentProfile = await findExistingProfileThread(db, {
+            organization_slug: orgSlug,
+            channel: 'instagram',
+            external_account_id: entryId,
+            external_thread_id: `ig-comment-${commentId}`,
+            contact_id: authorUser,
+            contact_handle: `@${authorUser}`,
+            contact_name: `@${authorUser}`,
+          })
+
+          let savedThread: { id: string } | null = null
+          if (existingCommentProfile?.id) {
+            const { data: updated } = await db
+              .from('marketing_inbox_threads')
+              .update({
                 last_message_preview: String(val.text).slice(0, 280),
                 last_message_at: nowIso,
-                unread_count: isSelf ? 0 : 1,
+                unread_count: isSelf
+                  ? Number(existingCommentProfile.unread_count || 0)
+                  : Number(existingCommentProfile.unread_count || 0) + 1,
                 status: 'open',
                 metadata: {
+                  ...(existingCommentProfile.metadata || {}),
                   comment_id: commentId,
                   media_id: val?.media?.id || null,
                   ig_id: entryId,
-                  handler_mode: 'ai',
+                  account_name: conn?.account_handle || conn?.account_name,
                 },
                 updated_at: nowIso,
-              },
-              { onConflict: 'organization_slug,channel,external_thread_id' }
-            )
-            .select('id')
-            .single()
+              })
+              .eq('id', existingCommentProfile.id)
+              .select('id')
+              .single()
+            savedThread = updated || { id: existingCommentProfile.id }
+          } else {
+            const { data: inserted } = await db
+              .from('marketing_inbox_threads')
+              .upsert(
+                {
+                  organization_slug: orgSlug,
+                  channel: 'instagram',
+                  thread_type: 'comment',
+                  external_thread_id: `ig-comment-${commentId}`,
+                  external_account_id: entryId,
+                  contact_id: authorUser,
+                  contact_name: `@${authorUser}`,
+                  contact_handle: `@${authorUser}`,
+                  post_reference_title: 'Instagram Post',
+                  last_message_preview: String(val.text).slice(0, 280),
+                  last_message_at: nowIso,
+                  unread_count: isSelf ? 0 : 1,
+                  status: 'open',
+                  metadata: {
+                    comment_id: commentId,
+                    media_id: val?.media?.id || null,
+                    ig_id: entryId,
+                    account_name: conn?.account_handle || conn?.account_name,
+                    handler_mode: 'ai',
+                  },
+                  updated_at: nowIso,
+                },
+                { onConflict: 'organization_slug,channel,external_thread_id' }
+              )
+              .select('id')
+              .single()
+            savedThread = inserted
+          }
 
           if (savedThread?.id) {
             await db.from('marketing_inbox_messages').upsert(

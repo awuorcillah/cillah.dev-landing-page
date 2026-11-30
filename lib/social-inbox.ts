@@ -62,6 +62,225 @@ export interface ChannelSyncSummary {
   note?: string
 }
 
+export function normalizeProfileKey(value?: string | null): string {
+  return String(value || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+}
+
+function isNumericId(value?: string | null): boolean {
+  return /^\d{6,}$/.test(String(value || '').trim())
+}
+
+function threadTokens(t: {
+  contact_id?: string | null
+  contact_handle?: string | null
+  contact_name?: string | null
+}): string[] {
+  const out = new Set<string>()
+  const cid = normalizeProfileKey(t.contact_id)
+  const handle = normalizeProfileKey(t.contact_handle)
+  const name = normalizeProfileKey(t.contact_name)
+  if (cid) out.add(cid)
+  if (handle) out.add(handle)
+  // Also allow matching bare username stored in contact_name (e.g. "cheryl_cilla" or "@cheryl_cilla")
+  if (name && !name.includes(' ') && name.length >= 3) out.add(name)
+  return Array.from(out)
+}
+
+/**
+ * Finds an existing thread belonging to the SAME profile on the same org + channel + account
+ * so all past and future DMs, comments, and emails for one profile stay inside ONE single thread.
+ */
+export async function findExistingProfileThread(
+  db: SupabaseClient,
+  input: {
+    organization_slug: string
+    channel: InboxChannel
+    external_account_id?: string | null
+    external_thread_id?: string | null
+    contact_id?: string | null
+    contact_handle?: string | null
+    contact_name?: string | null
+  }
+): Promise<InboxThreadRecord | null> {
+  // 1. Exact external_thread_id match first
+  if (input.external_thread_id) {
+    const { data: exact } = await db
+      .from('marketing_inbox_threads')
+      .select('*')
+      .eq('organization_slug', input.organization_slug)
+      .eq('channel', input.channel)
+      .eq('external_thread_id', input.external_thread_id)
+      .maybeSingle()
+    if (exact) return exact as InboxThreadRecord
+  }
+
+  // 2. Same-profile lookup within the same org + channel (+ same page/account when present)
+  let query = db
+    .from('marketing_inbox_threads')
+    .select('*')
+    .eq('organization_slug', input.organization_slug)
+    .eq('channel', input.channel)
+    .order('last_message_at', { ascending: false })
+    .limit(200)
+
+  if (input.external_account_id) {
+    query = query.eq('external_account_id', input.external_account_id)
+  }
+
+  const { data: candidates } = await query
+  const rows = (candidates || []) as InboxThreadRecord[]
+  if (rows.length === 0) return null
+
+  const incomingTokens = new Set(threadTokens(input))
+  if (incomingTokens.size === 0) return null
+
+  const matches = rows.filter((row) => {
+    const rowToks = threadTokens(row)
+    return rowToks.some((tok) => incomingTokens.has(tok))
+  })
+
+  if (matches.length === 0) return null
+  // Prefer an existing DM/email thread over a comment-only thread so replies work seamlessly
+  return (
+    matches.find((m) => m.thread_type === 'dm' || m.thread_type === 'email') || matches[0]
+  )
+}
+
+/**
+ * Automatically merges any legacy duplicate rows belonging to the exact same profile
+ * on the same channel + connected account into ONE unified conversation thread.
+ */
+export async function consolidateDuplicateProfileThreads(
+  db: SupabaseClient,
+  orgSlug: string
+): Promise<number> {
+  const { data: allRows } = await db
+    .from('marketing_inbox_threads')
+    .select('*')
+    .eq('organization_slug', orgSlug)
+    .order('last_message_at', { ascending: false })
+    .limit(300)
+
+  const rows = (allRows || []) as InboxThreadRecord[]
+  if (rows.length < 2) return 0
+
+  // Union-find clustering per (channel, external_account_id) by shared profile tokens
+  const parent = rows.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  const union = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[rb] = ra
+  }
+
+  const tokenOwner = new Map<string, number>()
+  rows.forEach((row, idx) => {
+    const scope = `${row.channel}|${row.external_account_id || ''}`
+    for (const tok of threadTokens(row)) {
+      const key = `${scope}|${tok}`
+      const existingIdx = tokenOwner.get(key)
+      if (existingIdx !== undefined) {
+        union(existingIdx, idx)
+      } else {
+        tokenOwner.set(key, idx)
+      }
+    }
+  })
+
+  const groups = new Map<number, InboxThreadRecord[]>()
+  rows.forEach((row, idx) => {
+    const root = find(idx)
+    const list = groups.get(root) || []
+    list.push(row)
+    groups.set(root, list)
+  })
+
+  let mergedCount = 0
+  for (const group of groups.values()) {
+    if (group.length <= 1) continue
+
+    // Pick canonical winner: prefer dm/email over comment, numeric contact_id, and newest last_message_at
+    const sorted = [...group].sort((a, b) => {
+      const aDm = a.thread_type === 'dm' || a.thread_type === 'email' ? 1 : 0
+      const bDm = b.thread_type === 'dm' || b.thread_type === 'email' ? 1 : 0
+      if (bDm !== aDm) return bDm - aDm
+      const aNum = isNumericId(a.contact_id) ? 1 : 0
+      const bNum = isNumericId(b.contact_id) ? 1 : 0
+      if (bNum !== aNum) return bNum - aNum
+      return new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime()
+    })
+
+    const winner = sorted[0]
+    const duplicates = sorted.slice(1)
+
+    // Combine metadata, keep freshest preview/timestamp, strongest contact fields
+    let mergedMeta: Record<string, any> = {}
+    let newestTime = new Date(winner.last_message_at).getTime()
+    let newestPreview = winner.last_message_preview
+    let newestIso = winner.last_message_at
+    let bestContactId = winner.contact_id
+    let bestContactName = winner.contact_name
+    let bestContactHandle = winner.contact_handle
+    let bestAvatar = winner.contact_avatar_url
+    let totalUnread = Number(winner.unread_count || 0)
+
+    for (const row of [...duplicates].reverse().concat([winner])) {
+      mergedMeta = { ...mergedMeta, ...(row.metadata || {}) }
+      const ts = new Date(row.last_message_at).getTime()
+      if (ts > newestTime) {
+        newestTime = ts
+        newestIso = row.last_message_at
+        newestPreview = row.last_message_preview
+      }
+      if (!isNumericId(bestContactId) && isNumericId(row.contact_id)) {
+        bestContactId = row.contact_id
+      }
+      if (!bestContactHandle && row.contact_handle) bestContactHandle = row.contact_handle
+      if (!bestAvatar && row.contact_avatar_url) bestAvatar = row.contact_avatar_url
+      if (
+        row.contact_name &&
+        !/^(Instagram|Messenger|Facebook)\s+User/i.test(row.contact_name) &&
+        (/^(Instagram|Messenger|Facebook)\s+User/i.test(bestContactName) || !bestContactName)
+      ) {
+        bestContactName = row.contact_name
+      }
+    }
+    for (const dup of duplicates) {
+      totalUnread += Number(dup.unread_count || 0)
+    }
+
+    // Re-point all messages from duplicate threads onto the canonical winner thread
+    const dupIds = duplicates.map((d) => d.id)
+    await db
+      .from('marketing_inbox_messages')
+      .update({ thread_id: winner.id })
+      .in('thread_id', dupIds)
+
+    await db
+      .from('marketing_inbox_threads')
+      .update({
+        contact_id: bestContactId,
+        contact_name: bestContactName,
+        contact_handle: bestContactHandle,
+        contact_avatar_url: bestAvatar,
+        last_message_preview: newestPreview,
+        last_message_at: newestIso,
+        unread_count: totalUnread,
+        metadata: mergedMeta,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', winner.id)
+
+    await db.from('marketing_inbox_threads').delete().in('id', dupIds)
+    mergedCount += dupIds.length
+  }
+
+  return mergedCount
+}
+
 async function upsertThreadWithMessages(
   db: SupabaseClient,
   threadInput: {
@@ -96,18 +315,24 @@ async function upsertThreadWithMessages(
   const latest = sorted[sorted.length - 1]
   const nowIso = new Date().toISOString()
 
-  const { data: existingThread } = await db
-    .from('marketing_inbox_threads')
-    .select('id, unread_count, last_message_at, metadata')
-    .eq('organization_slug', threadInput.organization_slug)
-    .eq('channel', threadInput.channel)
-    .eq('external_thread_id', threadInput.external_thread_id)
-    .maybeSingle()
+  // Match an existing thread for the SAME profile on this account so one person NEVER splits into multiple rows!
+  const existingThread = await findExistingProfileThread(db, {
+    organization_slug: threadInput.organization_slug,
+    channel: threadInput.channel,
+    external_account_id: threadInput.external_account_id || null,
+    external_thread_id: threadInput.external_thread_id,
+    contact_id: threadInput.contact_id || null,
+    contact_handle: threadInput.contact_handle || null,
+    contact_name: threadInput.contact_name,
+  })
+
+  const latestTs = new Date(latest.sent_at).getTime()
+  const existingTs = existingThread ? new Date(existingThread.last_message_at).getTime() : 0
+  const incomingIsNewer = !existingThread || latestTs >= existingTs
 
   const hasNewInbound =
     latest.direction === 'inbound' &&
-    (!existingThread ||
-      new Date(latest.sent_at).getTime() > new Date(existingThread.last_message_at).getTime())
+    (!existingThread || latestTs > existingTs)
 
   const nextUnread = existingThread
     ? hasNewInbound
@@ -122,7 +347,7 @@ async function upsertThreadWithMessages(
   const existingMeta = ((existingThread as any)?.metadata || {}) as Record<string, any>
   const currentHandlerMode = String(existingMeta.handler_mode || 'ai')
   const asksForHuman =
-    latest.direction === 'inbound' &&
+    hasNewInbound &&
     /\b(speak|talk|chat|connect|transfer)\s+(to|with)\s+(a\s+)?(human|person|agent|rep|representative|someone|staff|manager|owner|real\s+person)\b|\b(real\s+person|live\s+agent|human\s+agent|human\s+please|need\s+a\s+human|want\s+a\s+human|customer\s+care|call\s+me|not\s+a\s+bot)\b/i.test(
       latest.body
     )
@@ -141,39 +366,94 @@ async function upsertThreadWithMessages(
       : {}),
   }
 
-  const { data: savedThread, error: threadErr } = await db
-    .from('marketing_inbox_threads')
-    .upsert(
-      {
-        organization_slug: threadInput.organization_slug,
-        channel: threadInput.channel,
-        thread_type: threadInput.thread_type,
-        external_thread_id: threadInput.external_thread_id,
-        external_account_id: threadInput.external_account_id || null,
-        contact_id: threadInput.contact_id || null,
-        contact_name: threadInput.contact_name || 'Social User',
-        contact_handle: threadInput.contact_handle || null,
-        contact_avatar_url: threadInput.contact_avatar_url || null,
-        post_reference_title: threadInput.post_reference_title || null,
-        post_reference_url: threadInput.post_reference_url || null,
-        last_message_preview: latest.body.slice(0, 280),
-        last_message_at: latest.sent_at,
+  // Keep DM/email type and numeric DM contact_id intact when merging a comment from the same profile
+  const resolvedThreadType: 'dm' | 'comment' | 'email' =
+    existingThread?.thread_type === 'dm' || threadInput.thread_type === 'dm'
+      ? 'dm'
+      : existingThread?.thread_type === 'email' || threadInput.thread_type === 'email'
+      ? 'email'
+      : 'comment'
+
+  const resolvedContactId =
+    existingThread && isNumericId(existingThread.contact_id) && !isNumericId(threadInput.contact_id)
+      ? existingThread.contact_id
+      : threadInput.contact_id || existingThread?.contact_id || null
+
+  const resolvedContactName =
+    threadInput.contact_name && !/^(Instagram|Messenger|Facebook)\s+User/i.test(threadInput.contact_name)
+      ? threadInput.contact_name
+      : existingThread?.contact_name || threadInput.contact_name || 'Social User'
+
+  let savedThreadId: string | null = null
+
+  if (existingThread?.id) {
+    const { data: updated, error: updErr } = await db
+      .from('marketing_inbox_threads')
+      .update({
+        thread_type: resolvedThreadType,
+        external_account_id: threadInput.external_account_id || existingThread.external_account_id,
+        contact_id: resolvedContactId,
+        contact_name: resolvedContactName,
+        contact_handle: threadInput.contact_handle || existingThread.contact_handle || null,
+        contact_avatar_url:
+          threadInput.contact_avatar_url || existingThread.contact_avatar_url || null,
+        post_reference_title:
+          threadInput.post_reference_title || existingThread.post_reference_title || null,
+        post_reference_url:
+          threadInput.post_reference_url || existingThread.post_reference_url || null,
+        last_message_preview: incomingIsNewer
+          ? latest.body.slice(0, 280)
+          : existingThread.last_message_preview,
+        last_message_at: incomingIsNewer ? latest.sent_at : existingThread.last_message_at,
         unread_count: nextUnread,
         metadata: mergedMetadata,
         updated_at: nowIso,
-      },
-      { onConflict: 'organization_slug,channel,external_thread_id' }
-    )
-    .select('id')
-    .single()
+      })
+      .eq('id', existingThread.id)
+      .select('id')
+      .single()
 
-  if (threadErr || !savedThread?.id) {
-    console.warn('[Social Inbox] Thread upsert failed:', threadErr?.message)
-    return { threadId: null, insertedMessages: 0 }
+    if (updErr) {
+      console.warn('[Social Inbox] Thread update failed:', updErr.message)
+      return { threadId: null, insertedMessages: 0 }
+    }
+    savedThreadId = updated?.id || existingThread.id
+  } else {
+    const { data: savedThread, error: threadErr } = await db
+      .from('marketing_inbox_threads')
+      .upsert(
+        {
+          organization_slug: threadInput.organization_slug,
+          channel: threadInput.channel,
+          thread_type: resolvedThreadType,
+          external_thread_id: threadInput.external_thread_id,
+          external_account_id: threadInput.external_account_id || null,
+          contact_id: resolvedContactId,
+          contact_name: resolvedContactName,
+          contact_handle: threadInput.contact_handle || null,
+          contact_avatar_url: threadInput.contact_avatar_url || null,
+          post_reference_title: threadInput.post_reference_title || null,
+          post_reference_url: threadInput.post_reference_url || null,
+          last_message_preview: latest.body.slice(0, 280),
+          last_message_at: latest.sent_at,
+          unread_count: nextUnread,
+          metadata: mergedMetadata,
+          updated_at: nowIso,
+        },
+        { onConflict: 'organization_slug,channel,external_thread_id' }
+      )
+      .select('id')
+      .single()
+
+    if (threadErr || !savedThread?.id) {
+      console.warn('[Social Inbox] Thread upsert failed:', threadErr?.message)
+      return { threadId: null, insertedMessages: 0 }
+    }
+    savedThreadId = savedThread.id
   }
 
   const rows = sorted.map((m) => ({
-    thread_id: savedThread.id,
+    thread_id: savedThreadId,
     organization_slug: threadInput.organization_slug,
     channel: threadInput.channel,
     external_message_id: m.external_message_id,
@@ -197,7 +477,7 @@ async function upsertThreadWithMessages(
     console.warn('[Social Inbox] Messages upsert warning:', msgErr.message)
   }
 
-  return { threadId: savedThread.id, insertedMessages: rows.length }
+  return { threadId: savedThreadId, insertedMessages: rows.length }
 }
 
 /**
@@ -920,6 +1200,9 @@ export async function syncOrganizationInbox(
     totalMessages += summary.syncedMessages
     channelResults.push(summary)
   }
+
+  // Consolidate any legacy duplicate rows for the same profile into ONE unified thread
+  await consolidateDuplicateProfileThreads(db, orgSlug).catch(() => 0)
 
   return {
     syncedThreads: totalThreads,
