@@ -68,6 +68,7 @@ export function Navbar() {
   const primaryItems: { name: string; href: string; highlight?: boolean }[] = [
     { name: "Home", href: "/" },
     { name: "Services", href: "/our-services" },
+    { name: "Free AI Audit", href: "/audit" },
     { name: "Consultation", href: "/book-consultation", highlight: true },
   ]
 

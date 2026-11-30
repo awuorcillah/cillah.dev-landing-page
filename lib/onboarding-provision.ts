@@ -230,6 +230,95 @@ export async function finalizeOnboardingSubscription(
     console.error("[Onboarding Provision] Subscription status update warning:", subUpdateErr)
   }
 
+  // 5. Automatically advance/record client in cillah.dev Sales CRM -> 'department_retainer' column!
+  try {
+    const retainerNote = [
+      `PAID DEPARTMENT RETAINER — ${orgName}`,
+      `Departments Unlocked: ${finalDepartments.join(", ").toUpperCase()}`,
+      `Billing Cycle: ${sub.billing_cycle} | Amount Paid: KES ${Number(
+        params.paidAmountKes ?? sub.amount_kes ?? 0
+      ).toLocaleString("en-US")}`,
+      `Payment Method: ${params.paymentProvider} | Receipt: ${params.paymentReference}`,
+      `Active Until: ${periodEnd.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      })}`,
+    ].join("\n")
+
+    const defaultSalesEmail = "awuorcillah@gmail.com"
+    const [{ data: existingLead }, { data: defaultStaff }] = await Promise.all([
+      db
+        .from("sales_leads")
+        .select("id, assigned_agent_email, company_name, phone_number")
+        .ilike("email", ownerEmail)
+        .neq("stage", "trash")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      db
+        .from("staff_members")
+        .select("id, email")
+        .ilike("email", defaultSalesEmail)
+        .maybeSingle(),
+    ])
+
+    let crmLeadId: string | null = null
+    const nowIso = now.toISOString()
+    const amountPaid = Number(params.paidAmountKes ?? sub.amount_kes ?? 0)
+
+    if (existingLead?.id) {
+      crmLeadId = existingLead.id
+      await db
+        .from("sales_leads")
+        .update({
+          full_name: ownerName,
+          company_name: orgName || existingLead.company_name || null,
+          phone_number: ownerPhone || existingLead.phone_number || null,
+          stage: "department_retainer",
+          is_qualified: true,
+          estimated_value: amountPaid,
+          followup_title: `Department Retainer (${finalDepartments.join(", ")})`,
+          last_interaction_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", existingLead.id)
+    } else {
+      const { data: createdLead } = await db
+        .from("sales_leads")
+        .insert({
+          full_name: ownerName,
+          email: ownerEmail,
+          phone_number: ownerPhone,
+          company_name: orgName,
+          source: "website_signup",
+          stage: "department_retainer",
+          assigned_agent_email: defaultStaff?.email || defaultSalesEmail,
+          assigned_agent_id: defaultStaff?.id || null,
+          is_qualified: true,
+          estimated_value: amountPaid,
+          initial_note: retainerNote,
+          followup_title: `Department Retainer (${finalDepartments.join(", ")})`,
+          last_interaction_at: nowIso,
+        })
+        .select("id")
+        .single()
+      crmLeadId = createdLead?.id || null
+    }
+
+    if (crmLeadId) {
+      await db.from("lead_notes").insert({
+        lead_id: crmLeadId,
+        author_email: existingLead?.assigned_agent_email || defaultStaff?.email || defaultSalesEmail,
+        author_name: "Workspace Billing System",
+        source: "website_signup",
+        note_text: retainerNote,
+      })
+    }
+  } catch (crmErr: any) {
+    console.warn("[Onboarding Provision] Sales CRM retainer sync warning:", crmErr?.message)
+  }
+
   return {
     subscriptionId: sub.id,
     organizationId,

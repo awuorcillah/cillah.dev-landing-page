@@ -195,36 +195,76 @@ export async function finalizeConfirmedConsultation(
       })} EAT`,
     ].join("\n")
 
-    const { data: lead, error: leadErr } = await supabase
+    // If this person already submitted /audit (sitting in Nurture), upgrade & move THAT exact lead
+    // into Booked Consultations ('viewing') with the consultation date & time filled in!
+    const { data: existingLead } = await supabase
       .from("sales_leads")
-      .insert({
-        full_name: fullName,
-        email: cleanEmail,
-        phone_number: cleanPhone,
-        company_name: agencyName || null,
-        source: "website_appointment",
-        stage: "viewing",
-        assigned_agent_email: assignedAgentEmail,
-        assigned_agent_id: assignedAgentId,
-        is_qualified: true,
-        estimated_value: claimedRow.amount_kes,
-        initial_note: notesContent,
-        viewing_date: scheduledAt,
-        followup_status: "active",
-        next_followup_at: scheduledAt,
-        followup_title: "Booked Consultation Reminder",
-        created_at: paidAtIso,
-        updated_at: paidAtIso,
-      })
-      .select("id")
-      .single()
+      .select("id, estimated_value, company_name, phone_number, initial_note, assigned_agent_email, assigned_agent_id")
+      .ilike("email", cleanEmail)
+      .neq("stage", "trash")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle()
 
-    if (leadErr) {
-      console.error("[Consultation Confirm] sales_leads insert error:", leadErr)
+    if (existingLead?.id) {
+      const mergedValue = Math.max(
+        Number(existingLead.estimated_value || 0),
+        Number(claimedRow.amount_kes || 0)
+      )
+      const { error: moveErr } = await supabase
+        .from("sales_leads")
+        .update({
+          full_name: fullName,
+          phone_number: cleanPhone || existingLead.phone_number || null,
+          company_name: agencyName || existingLead.company_name || null,
+          stage: "viewing", // Moves straight into Booked Consultations!
+          is_qualified: true,
+          estimated_value: mergedValue,
+          viewing_date: scheduledAt,
+          followup_status: "active",
+          next_followup_at: scheduledAt,
+          followup_title: "Booked 1-on-1 Strategy Call (KES 5,000)",
+          last_interaction_at: paidAtIso,
+          updated_at: paidAtIso,
+        })
+        .eq("id", existingLead.id)
+
+      if (moveErr) {
+        console.error("[Consultation Confirm] Existing lead upgrade error:", moveErr)
+      }
+      leadId = existingLead.id
+    } else {
+      const { data: lead, error: leadErr } = await supabase
+        .from("sales_leads")
+        .insert({
+          full_name: fullName,
+          email: cleanEmail,
+          phone_number: cleanPhone,
+          company_name: agencyName || null,
+          source: "website_appointment",
+          stage: "viewing",
+          assigned_agent_email: assignedAgentEmail,
+          assigned_agent_id: assignedAgentId,
+          is_qualified: true,
+          estimated_value: claimedRow.amount_kes,
+          initial_note: notesContent,
+          viewing_date: scheduledAt,
+          followup_status: "active",
+          next_followup_at: scheduledAt,
+          followup_title: "Booked 1-on-1 Strategy Call (KES 5,000)",
+          created_at: paidAtIso,
+          updated_at: paidAtIso,
+        })
+        .select("id")
+        .single()
+
+      if (leadErr) {
+        console.error("[Consultation Confirm] sales_leads insert error:", leadErr)
+      }
+      if (lead?.id) leadId = lead.id
     }
 
-    if (lead?.id) {
-      leadId = lead.id
+    if (leadId) {
       await Promise.allSettled([
         supabase.from("lead_notes").insert({
           lead_id: leadId,

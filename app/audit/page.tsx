@@ -419,7 +419,7 @@ function AuditFunnelInner() {
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Dr. Chrispus Wachira"
+                    placeholder="e.g. John Doe"
                     className="w-full h-11 px-3.5 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
                   />
                 </div>
@@ -476,7 +476,7 @@ function AuditFunnelInner() {
                     required
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
-                    placeholder="e.g. Almond Estate Ltd"
+                    placeholder="e.g. Acme Enterprises Ltd"
                     className="w-full h-11 px-3.5 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
                   />
                 </div>

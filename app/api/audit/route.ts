@@ -114,7 +114,7 @@ export async function POST(request: Request) {
           .from('sales_leads')
           .update({
             full_name: fullName,
-            stage: evaluation.isQualified ? 'repeat_lead' : 'new_lead',
+            stage: 'warm_lead', // Lands in Nurture column until they book consultation or pay retainer
             is_qualified: evaluation.isQualified,
             estimated_value: evaluation.estimatedValueKes,
             company_name: companyName || existingLead.company_name || null,
@@ -145,7 +145,7 @@ export async function POST(request: Request) {
             phone_number: fullPhone || null,
             company_name: companyName || null,
             source: sourceChannel,
-            stage: 'new_lead',
+            stage: 'warm_lead', // Lands in Nurture column with full score & Q&A notes attached
             assigned_agent_email: defaultStaff?.email || DEFAULT_CILLAH_AGENT_EMAIL,
             assigned_agent_id: defaultStaff?.id || null,
             estimated_value: evaluation.estimatedValueKes,
