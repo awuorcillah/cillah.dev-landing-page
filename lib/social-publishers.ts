@@ -9,8 +9,16 @@ import type {
 export interface SocialConnectionRow {
   id: string
   organization_slug: string
-  provider: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp'
-  channel: 'instagram' | 'facebook' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp_status'
+  provider: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp' | 'gmail' | 'outlook'
+  channel:
+    | 'instagram'
+    | 'facebook'
+    | 'linkedin'
+    | 'youtube'
+    | 'tiktok'
+    | 'whatsapp_status'
+    | 'gmail'
+    | 'outlook'
   account_id: string
   account_name: string
   account_handle?: string | null

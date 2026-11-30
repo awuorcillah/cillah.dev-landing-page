@@ -60,6 +60,28 @@ export async function GET(request: NextRequest) {
       requiredEnv: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET'],
       portalUrl: 'https://developers.tiktok.com/apps/',
     },
+    gmail: {
+      configured: Boolean(
+        (process.env.GMAIL_CLIENT_ID ||
+          process.env.GOOGLE_CLIENT_ID ||
+          process.env.YOUTUBE_CLIENT_ID) &&
+          (process.env.GMAIL_CLIENT_SECRET ||
+            process.env.GOOGLE_CLIENT_SECRET ||
+            process.env.YOUTUBE_CLIENT_SECRET)
+      ),
+      callbackUrl: `${origin}/api/marketing/oauth/gmail/callback`,
+      requiredEnv: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
+      portalUrl: 'https://console.cloud.google.com/apis/credentials',
+    },
+    outlook: {
+      configured: Boolean(
+        (process.env.MICROSOFT_CLIENT_ID || process.env.OUTLOOK_CLIENT_ID) &&
+          (process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET)
+      ),
+      callbackUrl: `${origin}/api/marketing/oauth/outlook/callback`,
+      requiredEnv: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],
+      portalUrl: 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
+    },
   }
 
   const db = getServiceRoleClient() || supabase

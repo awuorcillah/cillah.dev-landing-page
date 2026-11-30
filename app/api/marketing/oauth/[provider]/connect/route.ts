@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { resolveMarketingAuth } from '@/lib/marketing-auth'
 import { generatePkcePair, signOAuthState } from '@/lib/social-crypto'
 
-type SupportedProvider = 'meta' | 'linkedin' | 'youtube' | 'tiktok'
+type SupportedProvider = 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'gmail' | 'outlook'
 
 function resolveOrigin(request: NextRequest): string {
   const forwardedHost = request.headers.get('x-forwarded-host')
@@ -15,7 +15,9 @@ function resolveOrigin(request: NextRequest): string {
 function redirectWithError(origin: string, returnTo: string, message: string) {
   const safePath = returnTo.startsWith('/') ? returnTo : '/user/dashboard'
   const url = new URL(safePath, origin)
-  url.searchParams.set('marketing_tab', 'connections')
+  if (!url.searchParams.has('marketing_tab')) {
+    url.searchParams.set('marketing_tab', 'connections')
+  }
   url.searchParams.set('oauth_error', message)
   return NextResponse.redirect(url.toString())
 }
@@ -30,7 +32,7 @@ export async function GET(
   const org = request.nextUrl.searchParams.get('org') || 'cillah-dev'
   const returnTo = request.nextUrl.searchParams.get('returnTo') || '/user/dashboard'
 
-  if (!['meta', 'linkedin', 'youtube', 'tiktok'].includes(provider)) {
+  if (!['meta', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook'].includes(provider)) {
     return redirectWithError(origin, returnTo, `Unsupported social provider: ${rawProvider}`)
   }
 
@@ -195,6 +197,93 @@ export async function GET(
     authUrl.searchParams.set('state', state)
     authUrl.searchParams.set('code_challenge', codeChallenge)
     authUrl.searchParams.set('code_challenge_method', 'S256')
+
+    return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'gmail') {
+    const clientId =
+      process.env.GMAIL_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID
+    const clientSecret =
+      process.env.GMAIL_CLIENT_SECRET ||
+      process.env.GOOGLE_CLIENT_SECRET ||
+      process.env.YOUTUBE_CLIENT_SECRET
+    if (!clientId || !clientSecret) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (or GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET) in your Vercel Environment Variables first.'
+      )
+    }
+
+    const state = signOAuthState({
+      provider,
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+    })
+
+    const scopes = [
+      'https://www.googleapis.com/auth/gmail.readonly',
+      'https://www.googleapis.com/auth/gmail.send',
+      'https://www.googleapis.com/auth/gmail.modify',
+      'https://www.googleapis.com/auth/userinfo.email',
+      'https://www.googleapis.com/auth/userinfo.profile',
+    ].join(' ')
+
+    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+    authUrl.searchParams.set('client_id', clientId)
+    authUrl.searchParams.set('redirect_uri', callbackUrl)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('scope', scopes)
+    authUrl.searchParams.set('access_type', 'offline')
+    authUrl.searchParams.set('prompt', 'select_account consent')
+    authUrl.searchParams.set('state', state)
+
+    return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'outlook') {
+    const clientId = process.env.MICROSOFT_CLIENT_ID || process.env.OUTLOOK_CLIENT_ID
+    const clientSecret = process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET
+    const tenantId = (process.env.MICROSOFT_TENANT_ID || 'common').trim()
+    if (!clientId || !clientSecret) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        'Add MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in your Vercel Environment Variables to connect Outlook / Microsoft 365.'
+      )
+    }
+
+    const state = signOAuthState({
+      provider,
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+    })
+
+    const scopes = [
+      'openid',
+      'profile',
+      'email',
+      'offline_access',
+      'User.Read',
+      'Mail.ReadWrite',
+      'Mail.Send',
+    ].join(' ')
+
+    const authUrl = new URL(
+      `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/authorize`
+    )
+    authUrl.searchParams.set('client_id', clientId)
+    authUrl.searchParams.set('redirect_uri', callbackUrl)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('response_mode', 'query')
+    authUrl.searchParams.set('scope', scopes)
+    authUrl.searchParams.set('prompt', 'select_account')
+    authUrl.searchParams.set('state', state)
 
     return NextResponse.redirect(authUrl.toString())
   }

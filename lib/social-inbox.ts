@@ -1,15 +1,23 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { decryptToken } from '@/lib/social-crypto'
+import { decryptToken, encryptToken } from '@/lib/social-crypto'
 import { refreshYouTubeAccessToken, type SocialConnectionRow } from '@/lib/social-publishers'
 import { sendWhatsAppTextMessage } from '@/lib/whatsapp'
 
-export type InboxChannel = 'instagram' | 'facebook' | 'whatsapp' | 'youtube' | 'tiktok' | 'linkedin'
+export type InboxChannel =
+  | 'instagram'
+  | 'facebook'
+  | 'whatsapp'
+  | 'youtube'
+  | 'tiktok'
+  | 'linkedin'
+  | 'gmail'
+  | 'outlook'
 
 export interface InboxThreadRecord {
   id: string
   organization_slug: string
   channel: InboxChannel
-  thread_type: 'dm' | 'comment'
+  thread_type: 'dm' | 'comment' | 'email'
   external_thread_id: string
   external_account_id: string | null
   contact_id: string | null
@@ -59,7 +67,7 @@ async function upsertThreadWithMessages(
   threadInput: {
     organization_slug: string
     channel: InboxChannel
-    thread_type: 'dm' | 'comment'
+    thread_type: 'dm' | 'comment' | 'email'
     external_thread_id: string
     external_account_id?: string | null
     contact_id?: string | null
@@ -652,10 +660,457 @@ export async function syncOrganizationInbox(
     channelResults.push(summary)
   }
 
+  // 4. ALL CONNECTED GMAIL / GOOGLE WORKSPACE ACCOUNTS (multi-mailbox safe!)
+  const gmailConns = activeConns.filter((c) => c.channel === 'gmail')
+  for (const gmailConn of gmailConns) {
+    const summary: ChannelSyncSummary = {
+      channel: 'gmail',
+      accountName: gmailConn.account_handle || gmailConn.account_name,
+      syncedThreads: 0,
+      syncedMessages: 0,
+    }
+    try {
+      const accessToken = await refreshGmailAccessToken(gmailConn, db)
+      if (!accessToken) {
+        summary.note = 'Reconnect Gmail via + Connect to refresh access.'
+      } else {
+        const myEmail = String(gmailConn.account_handle || gmailConn.account_id || '')
+          .trim()
+          .toLowerCase()
+        const listRes = await fetch(
+          'https://gmail.googleapis.com/gmail/v1/users/me/threads?maxResults=15&q=-in:spam%20-in:trash',
+          { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+        )
+        const listJson = await listRes.json().catch(() => ({}))
+        if (!listRes.ok) {
+          summary.note = listJson?.error?.message || 'Could not list Gmail threads.'
+        } else {
+          const threadIds: string[] = Array.isArray(listJson.threads)
+            ? listJson.threads.map((t: any) => String(t.id)).filter(Boolean)
+            : []
+
+          for (let i = 0; i < threadIds.length; i += 5) {
+            const batch = threadIds.slice(i, i + 5)
+            const details = await Promise.all(
+              batch.map(async (tid) => {
+                const r = await fetch(
+                  `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
+                    tid
+                  )}?format=full`,
+                  { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+                ).catch(() => null)
+                if (!r || !r.ok) return null
+                return r.json().catch(() => null)
+              })
+            )
+
+            for (const tData of details) {
+              if (!tData?.id || !Array.isArray(tData.messages) || tData.messages.length === 0) {
+                continue
+              }
+              let subject = '(No subject)'
+              let contactName = 'Email Contact'
+              let contactEmail = ''
+              let lastMessageIdHeader = ''
+
+              const parsedMsgs: Array<{
+                external_message_id: string
+                direction: 'inbound' | 'outbound'
+                sender_name: string
+                sender_id?: string | null
+                body: string
+                sent_at: string
+              }> = []
+
+              for (const m of tData.messages) {
+                const headers: any[] = m?.payload?.headers || []
+                const fromRaw = getEmailHeader(headers, 'From')
+                const toRaw = getEmailHeader(headers, 'To')
+                const subjRaw = getEmailHeader(headers, 'Subject')
+                const msgIdHeader = getEmailHeader(headers, 'Message-ID')
+                if (subjRaw && subject === '(No subject)') subject = subjRaw
+                if (msgIdHeader) lastMessageIdHeader = msgIdHeader
+
+                const fromParsed = parseEmailAddress(fromRaw)
+                const toParsed = parseEmailAddress(toRaw)
+                const isOutbound =
+                  Boolean(myEmail) && fromParsed.email.toLowerCase() === myEmail
+
+                if (!isOutbound && fromParsed.email) {
+                  contactName = fromParsed.name || fromParsed.email
+                  contactEmail = fromParsed.email
+                } else if (isOutbound && !contactEmail && toParsed.email) {
+                  contactName = toParsed.name || toParsed.email
+                  contactEmail = toParsed.email
+                }
+
+                const bodyText =
+                  extractGmailBody(m.payload) ||
+                  stripHtmlToText(String(m.snippet || '')) ||
+                  '(Empty email)'
+                const sentAt = m.internalDate
+                  ? new Date(Number(m.internalDate)).toISOString()
+                  : new Date().toISOString()
+
+                parsedMsgs.push({
+                  external_message_id: String(m.id),
+                  direction: isOutbound ? 'outbound' : 'inbound',
+                  sender_name: fromParsed.name || fromParsed.email || 'Sender',
+                  sender_id: fromParsed.email || null,
+                  body: bodyText.slice(0, 6000),
+                  sent_at: sentAt,
+                })
+              }
+
+              if (parsedMsgs.length > 0) {
+                const res = await upsertThreadWithMessages(
+                  db,
+                  {
+                    organization_slug: orgSlug,
+                    channel: 'gmail',
+                    thread_type: 'email',
+                    external_thread_id: `gmail-${gmailConn.account_id}-${tData.id}`,
+                    external_account_id: gmailConn.account_id,
+                    contact_id: contactEmail || null,
+                    contact_name: contactName,
+                    contact_handle: contactEmail || null,
+                    post_reference_title: subject,
+                    metadata: {
+                      gmail_thread_id: String(tData.id),
+                      last_message_id_header: lastMessageIdHeader || null,
+                      subject,
+                      reply_to_email: contactEmail || null,
+                      account_name: gmailConn.account_handle || gmailConn.account_name,
+                    },
+                  },
+                  parsedMsgs
+                )
+                if (res.threadId) {
+                  summary.syncedThreads += 1
+                  summary.syncedMessages += res.insertedMessages
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      summary.note = err?.message || 'Could not sync Gmail inbox.'
+    }
+    totalThreads += summary.syncedThreads
+    totalMessages += summary.syncedMessages
+    channelResults.push(summary)
+  }
+
+  // 5. ALL CONNECTED OUTLOOK / MICROSOFT 365 ACCOUNTS (multi-mailbox safe!)
+  const outlookConns = activeConns.filter((c) => c.channel === 'outlook')
+  for (const outlookConn of outlookConns) {
+    const summary: ChannelSyncSummary = {
+      channel: 'outlook',
+      accountName: outlookConn.account_handle || outlookConn.account_name,
+      syncedThreads: 0,
+      syncedMessages: 0,
+    }
+    try {
+      const accessToken = await refreshOutlookAccessToken(outlookConn, db)
+      if (!accessToken) {
+        summary.note = 'Reconnect Outlook via + Connect to refresh access.'
+      } else {
+        const myEmail = String(outlookConn.account_handle || outlookConn.account_id || '')
+          .trim()
+          .toLowerCase()
+        const msgRes = await fetch(
+          'https://graph.microsoft.com/v1.0/me/messages?$top=30&$orderby=receivedDateTime%20desc&$select=id,conversationId,subject,from,toRecipients,bodyPreview,body,receivedDateTime,sentDateTime,isDraft,internetMessageId',
+          { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+        )
+        const msgJson = await msgRes.json().catch(() => ({}))
+        if (!msgRes.ok) {
+          summary.note = msgJson?.error?.message || 'Could not read Outlook messages.'
+        } else {
+          const rawMessages: any[] = Array.isArray(msgJson.value)
+            ? msgJson.value.filter((m: any) => !m.isDraft)
+            : []
+          const byConversation = new Map<string, any[]>()
+          for (const m of rawMessages) {
+            const convId = String(m.conversationId || m.id)
+            const list = byConversation.get(convId) || []
+            list.push(m)
+            byConversation.set(convId, list)
+          }
+
+          for (const [convId, convMsgs] of byConversation.entries()) {
+            const ordered = [...convMsgs].sort(
+              (a, b) =>
+                new Date(a.receivedDateTime || a.sentDateTime || 0).getTime() -
+                new Date(b.receivedDateTime || b.sentDateTime || 0).getTime()
+            )
+            let subject = '(No subject)'
+            let contactName = 'Outlook Contact'
+            let contactEmail = ''
+            let lastOutlookMessageId = ''
+
+            const parsedMsgs = ordered.map((m) => {
+              if (m.subject && subject === '(No subject)') subject = String(m.subject)
+              lastOutlookMessageId = String(m.id)
+              const fromAddr = String(m?.from?.emailAddress?.address || '').trim()
+              const fromName = String(m?.from?.emailAddress?.name || fromAddr || 'Sender').trim()
+              const firstTo = m?.toRecipients?.[0]?.emailAddress
+              const toAddr = String(firstTo?.address || '').trim()
+              const toName = String(firstTo?.name || toAddr || '').trim()
+
+              const isOutbound = Boolean(myEmail) && fromAddr.toLowerCase() === myEmail
+              if (!isOutbound && fromAddr) {
+                contactName = fromName || fromAddr
+                contactEmail = fromAddr
+              } else if (isOutbound && !contactEmail && toAddr) {
+                contactName = toName || toAddr
+                contactEmail = toAddr
+              }
+
+              const rawBody =
+                m?.body?.contentType === 'text'
+                  ? String(m.body.content || '')
+                  : stripHtmlToText(String(m?.body?.content || m?.bodyPreview || ''))
+
+              return {
+                external_message_id: String(m.id),
+                direction: (isOutbound ? 'outbound' : 'inbound') as 'inbound' | 'outbound',
+                sender_name: fromName || 'Sender',
+                sender_id: fromAddr || null,
+                body: (rawBody || String(m.bodyPreview || '(Empty email)')).slice(0, 6000),
+                sent_at: m.receivedDateTime || m.sentDateTime || new Date().toISOString(),
+              }
+            })
+
+            if (parsedMsgs.length > 0) {
+              const res = await upsertThreadWithMessages(
+                db,
+                {
+                  organization_slug: orgSlug,
+                  channel: 'outlook',
+                  thread_type: 'email',
+                  external_thread_id: `outlook-${outlookConn.account_id}-${convId}`,
+                  external_account_id: outlookConn.account_id,
+                  contact_id: contactEmail || null,
+                  contact_name: contactName,
+                  contact_handle: contactEmail || null,
+                  post_reference_title: subject,
+                  metadata: {
+                    conversation_id: convId,
+                    outlook_last_message_id: lastOutlookMessageId,
+                    subject,
+                    reply_to_email: contactEmail || null,
+                    account_name: outlookConn.account_handle || outlookConn.account_name,
+                  },
+                },
+                parsedMsgs
+              )
+              if (res.threadId) {
+                summary.syncedThreads += 1
+                summary.syncedMessages += res.insertedMessages
+              }
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      summary.note = err?.message || 'Could not sync Outlook inbox.'
+    }
+    totalThreads += summary.syncedThreads
+    totalMessages += summary.syncedMessages
+    channelResults.push(summary)
+  }
+
   return {
     syncedThreads: totalThreads,
     syncedMessages: totalMessages,
     channelResults,
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Email Helpers (Gmail & Outlook OAuth Token Refresh + MIME/HTML Parsing)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function getEmailHeader(headers: Array<{ name?: string; value?: string }>, key: string): string {
+  const found = headers.find((h) => String(h?.name || '').toLowerCase() === key.toLowerCase())
+  return String(found?.value || '').trim()
+}
+
+function parseEmailAddress(raw: string): { name: string; email: string } {
+  const cleaned = String(raw || '').trim()
+  const match = cleaned.match(/^(.*?)\s*<([^>]+)>$/)
+  if (match) {
+    const name = match[1].replace(/^["']|["']$/g, '').trim()
+    const email = match[2].trim()
+    return { name: name || email, email }
+  }
+  const simpleEmail = cleaned.replace(/[<>]/g, '').trim()
+  return { name: simpleEmail || 'Email Contact', email: simpleEmail }
+}
+
+function decodeBase64Url(input: string): string {
+  try {
+    const base64 = input.replace(/-/g, '+').replace(/_/g, '/')
+    return Buffer.from(base64, 'base64').toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
+}
+
+function extractGmailBody(payload: any): string {
+  if (!payload) return ''
+  const findPart = (node: any, mime: string): string => {
+    if (!node) return ''
+    if (String(node.mimeType || '').toLowerCase() === mime && node.body?.data) {
+      return decodeBase64Url(String(node.body.data))
+    }
+    if (Array.isArray(node.parts)) {
+      for (const p of node.parts) {
+        const res = findPart(p, mime)
+        if (res) return res
+      }
+    }
+    return ''
+  }
+  const plain = findPart(payload, 'text/plain').trim()
+  if (plain) return plain
+  const html = findPart(payload, 'text/html').trim()
+  if (html) return stripHtmlToText(html)
+  if (payload.body?.data) {
+    return stripHtmlToText(decodeBase64Url(String(payload.body.data)))
+  }
+  return ''
+}
+
+async function refreshGmailAccessToken(
+  conn: SocialConnectionRow,
+  db: SupabaseClient
+): Promise<string | null> {
+  const current = decryptToken(conn.access_token_enc)
+  const expiresMs = conn.token_expires_at ? new Date(conn.token_expires_at).getTime() : 0
+  if (current && (!expiresMs || expiresMs - Date.now() > 5 * 60 * 1000)) {
+    return current
+  }
+
+  const refreshToken = decryptToken(conn.refresh_token_enc)
+  const clientId =
+    process.env.GMAIL_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID
+  const clientSecret =
+    process.env.GMAIL_CLIENT_SECRET ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.YOUTUBE_CLIENT_SECRET
+
+  if (!refreshToken || !clientId || !clientSecret) {
+    return current
+  }
+
+  try {
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.access_token) return current
+
+    const expiresAt = data.expires_in
+      ? new Date(Date.now() + Number(data.expires_in) * 1000).toISOString()
+      : null
+
+    await db
+      .from('marketing_social_connections')
+      .update({
+        access_token_enc: encryptToken(data.access_token),
+        token_expires_at: expiresAt,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', conn.id)
+
+    return String(data.access_token)
+  } catch {
+    return current
+  }
+}
+
+async function refreshOutlookAccessToken(
+  conn: SocialConnectionRow,
+  db: SupabaseClient
+): Promise<string | null> {
+  const current = decryptToken(conn.access_token_enc)
+  const expiresMs = conn.token_expires_at ? new Date(conn.token_expires_at).getTime() : 0
+  if (current && (!expiresMs || expiresMs - Date.now() > 5 * 60 * 1000)) {
+    return current
+  }
+
+  const refreshToken = decryptToken(conn.refresh_token_enc)
+  const clientId = process.env.MICROSOFT_CLIENT_ID || process.env.OUTLOOK_CLIENT_ID
+  const clientSecret = process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET
+  const tenantId = (process.env.MICROSOFT_TENANT_ID || 'common').trim()
+
+  if (!refreshToken || !clientId || !clientSecret) {
+    return current
+  }
+
+  try {
+    const res = await fetch(
+      `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+          scope: 'openid profile email offline_access User.Read Mail.ReadWrite Mail.Send',
+        }),
+      }
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.access_token) return current
+
+    const expiresAt = data.expires_in
+      ? new Date(Date.now() + Number(data.expires_in) * 1000).toISOString()
+      : null
+
+    await db
+      .from('marketing_social_connections')
+      .update({
+        access_token_enc: encryptToken(data.access_token),
+        ...(data.refresh_token ? { refresh_token_enc: encryptToken(data.refresh_token) } : {}),
+        token_expires_at: expiresAt,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', conn.id)
+
+    return String(data.access_token)
+  } catch {
+    return current
   }
 }
 
@@ -885,6 +1340,148 @@ export async function dispatchInboxReply(
       errorMessage:
         json?.error?.message ||
         'YouTube comment replies require the youtube.force-ssl scope.',
+    }
+  }
+
+  // 5. Gmail Threaded Email Reply
+  if (thread.channel === 'gmail') {
+    const accessToken = await refreshGmailAccessToken(socialConn, db)
+    if (!accessToken) {
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: 'Gmail token expired. Reconnect Gmail via + Connect.',
+      }
+    }
+    const recipient = String(
+      thread.metadata?.reply_to_email || thread.contact_handle || thread.contact_id || ''
+    ).trim()
+    if (!recipient) {
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: 'No recipient email address found on this Gmail thread.',
+      }
+    }
+
+    const rawSubject = String(
+      thread.metadata?.subject || thread.post_reference_title || 'Re: Your message'
+    ).trim()
+    const replySubject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`
+    const headerLines = [
+      `To: ${recipient}`,
+      `Subject: ${replySubject}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset="UTF-8"',
+    ]
+    if (thread.metadata?.last_message_id_header) {
+      headerLines.push(`In-Reply-To: ${String(thread.metadata.last_message_id_header)}`)
+      headerLines.push(`References: ${String(thread.metadata.last_message_id_header)}`)
+    }
+    const rawMime = `${headerLines.join('\r\n')}\r\n\r\n${replyText}`
+    const encoded = Buffer.from(rawMime, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+
+    const sendBody: Record<string, string> = { raw: encoded }
+    if (thread.metadata?.gmail_thread_id) {
+      sendBody.threadId = String(thread.metadata.gmail_thread_id)
+    }
+
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(sendBody),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json.id) {
+      return { externalMessageId: String(json.id), deliveryStatus: 'sent' }
+    }
+    return {
+      externalMessageId: fallbackId,
+      deliveryStatus: 'failed',
+      errorMessage: json?.error?.message || 'Gmail API rejected the email reply.',
+    }
+  }
+
+  // 6. Outlook / Microsoft 365 Threaded Email Reply
+  if (thread.channel === 'outlook') {
+    const accessToken = await refreshOutlookAccessToken(socialConn, db)
+    if (!accessToken) {
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: 'Outlook token expired. Reconnect Outlook via + Connect.',
+      }
+    }
+
+    const lastMessageId = String(thread.metadata?.outlook_last_message_id || '').trim()
+    if (lastMessageId) {
+      const res = await fetch(
+        `https://graph.microsoft.com/v1.0/me/messages/${encodeURIComponent(lastMessageId)}/reply`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ comment: replyText }),
+        }
+      )
+      if (res.ok) {
+        return { externalMessageId: `outlook-reply-${Date.now()}`, deliveryStatus: 'sent' }
+      }
+      const json = await res.json().catch(() => ({}))
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: json?.error?.message || 'Outlook Graph API rejected the reply.',
+      }
+    }
+
+    const recipient = String(
+      thread.metadata?.reply_to_email || thread.contact_handle || thread.contact_id || ''
+    ).trim()
+    if (!recipient) {
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: 'No recipient email address found on this Outlook thread.',
+      }
+    }
+    const rawSubject = String(
+      thread.metadata?.subject || thread.post_reference_title || 'Re: Your message'
+    ).trim()
+    const replySubject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`
+
+    const sendRes = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          subject: replySubject,
+          body: { contentType: 'Text', content: replyText },
+          toRecipients: [{ emailAddress: { address: recipient } }],
+        },
+        saveToSentItems: true,
+      }),
+    })
+    if (sendRes.ok) {
+      return { externalMessageId: `outlook-send-${Date.now()}`, deliveryStatus: 'sent' }
+    }
+    const sendJson = await sendRes.json().catch(() => ({}))
+    return {
+      externalMessageId: fallbackId,
+      deliveryStatus: 'failed',
+      errorMessage: sendJson?.error?.message || 'Outlook Graph API could not send email.',
     }
   }
 

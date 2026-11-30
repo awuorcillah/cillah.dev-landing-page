@@ -24,8 +24,16 @@ import type { RoleTierPermissions } from '@/lib/marketing-config'
 export interface SanitizedSocialConnection {
   id: string
   organization_slug: string
-  provider: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp'
-  channel: 'instagram' | 'facebook' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp_status'
+  provider: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'whatsapp' | 'gmail' | 'outlook'
+  channel:
+    | 'instagram'
+    | 'facebook'
+    | 'linkedin'
+    | 'youtube'
+    | 'tiktok'
+    | 'whatsapp_status'
+    | 'gmail'
+    | 'outlook'
   account_id: string
   account_name: string
   account_handle?: string | null
@@ -43,6 +51,8 @@ export interface ProviderReadinessMap {
   linkedin?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   youtube?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   tiktok?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  gmail?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  outlook?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
 }
 
 interface MarketingConnectionsViewProps {
@@ -103,6 +113,28 @@ const OAUTH_PROVIDERS = [
     scopesSummary: 'user.info.basic, user.info.stats, video.list, video.upload, video.publish',
     portalLabel: 'TikTok for Developers',
   },
+  {
+    id: 'gmail' as const,
+    name: 'Gmail & Google Workspace',
+    channels: ['gmail'],
+    accent: '#EA4335',
+    badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    description:
+      'Connect one or multiple Gmail / Google Workspace mailboxes to read and reply to client emails right inside Unified Chats & Inbox.',
+    scopesSummary: 'gmail.readonly, gmail.send, gmail.modify, userinfo.email',
+    portalLabel: 'Google Cloud Console',
+  },
+  {
+    id: 'outlook' as const,
+    name: 'Outlook & Microsoft 365',
+    channels: ['outlook'],
+    accent: '#0078D4',
+    badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+    description:
+      'Connect personal Outlook / Hotmail or business Microsoft 365 mailboxes to read and reply to emails in Unified Chats & Inbox.',
+    scopesSummary: 'User.Read, Mail.ReadWrite, Mail.Send, offline_access',
+    portalLabel: 'Microsoft Azure Portal',
+  },
 ]
 
 export default function MarketingConnectionsView({
@@ -136,7 +168,9 @@ export default function MarketingConnectionsView({
     setTimeout(() => setCopiedUrl(null), 2000)
   }
 
-  const handleConnectProvider = (providerId: 'meta' | 'linkedin' | 'youtube' | 'tiktok') => {
+  const handleConnectProvider = (
+    providerId: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'gmail' | 'outlook'
+  ) => {
     if (!permissions.canPublishDirectly) {
       toast.error('Only Marketing Admins or Publishers can connect social accounts.')
       return

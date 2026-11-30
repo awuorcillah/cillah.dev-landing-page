@@ -56,7 +56,15 @@ export async function GET(request: NextRequest) {
     if (isMissingTableError(threadsErr)) {
       return NextResponse.json({
         threads: [],
-        channelCounts: { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 },
+        channelCounts: {
+          all: 0,
+          instagram: 0,
+          facebook: 0,
+          whatsapp: 0,
+          youtube: 0,
+          gmail: 0,
+          outlook: 0,
+        },
         handlerCounts: { all: 0, ai: 0, request_human: 0, human: 0 },
         unreadTotal: 0,
         connectedAccounts,
@@ -73,6 +81,8 @@ export async function GET(request: NextRequest) {
     facebook: 0,
     whatsapp: 0,
     youtube: 0,
+    gmail: 0,
+    outlook: 0,
   }
   const accountCounts: Record<string, number> = {}
   const handlerCounts = {

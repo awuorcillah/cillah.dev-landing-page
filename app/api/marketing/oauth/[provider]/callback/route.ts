@@ -479,6 +479,192 @@ export async function GET(
       })
     }
 
+    // ────────────────────────────────────────────────────────────────────────
+    // 5. GMAIL / GOOGLE WORKSPACE (Google OAuth 2.0 + Gmail API)
+    // ────────────────────────────────────────────────────────────────────────
+    if (provider === 'gmail') {
+      const clientId =
+        process.env.GMAIL_CLIENT_ID || process.env.GOOGLE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID!
+      const clientSecret =
+        process.env.GMAIL_CLIENT_SECRET ||
+        process.env.GOOGLE_CLIENT_SECRET ||
+        process.env.YOUTUBE_CLIENT_SECRET!
+
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: callbackUrl,
+          grant_type: 'authorization_code',
+        }),
+      })
+      const tokenData = await tokenRes.json()
+      if (!tokenRes.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || 'Google Gmail token exchange failed.')
+      }
+
+      const [profileRes, userInfoRes] = await Promise.all([
+        fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        }).catch(() => null),
+        fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+          headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        }).catch(() => null),
+      ])
+
+      const gmailProfile = profileRes ? await profileRes.json().catch(() => ({})) : {}
+      const userInfo = userInfoRes ? await userInfoRes.json().catch(() => ({})) : {}
+
+      const emailAddress = String(
+        gmailProfile?.emailAddress || userInfo?.email || ''
+      )
+        .trim()
+        .toLowerCase()
+
+      if (!emailAddress) {
+        throw new Error(
+          gmailProfile?.error?.message ||
+            'Could not read Gmail address. Ensure the Gmail API is enabled in Google Cloud Console.'
+        )
+      }
+
+      const expiresAt = tokenData.expires_in
+        ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+        : null
+
+      const { error: dbErr } = await db
+        .from('marketing_social_connections')
+        .upsert(
+          {
+            organization_slug: state.org,
+            provider: 'gmail',
+            channel: 'gmail',
+            account_id: emailAddress,
+            account_name: userInfo?.name || emailAddress,
+            account_handle: emailAddress,
+            account_avatar_url: userInfo?.picture || null,
+            access_token_enc: encryptToken(tokenData.access_token),
+            refresh_token_enc: tokenData.refresh_token
+              ? encryptToken(tokenData.refresh_token)
+              : null,
+            token_expires_at: expiresAt,
+            scopes: ['gmail.readonly', 'gmail.send', 'gmail.modify'],
+            metadata: { email: emailAddress, provider_name: 'Gmail' },
+            connected_by: state.email,
+            status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          },
+          { onConflict: 'organization_slug,channel,account_id' }
+        )
+
+      if (dbErr) {
+        if (/check constraint/i.test(dbErr.message)) {
+          throw new Error(
+            'Run supabase/marketing_email_channels_migration.sql in Supabase SQL Editor first to enable Gmail & Outlook storage.'
+          )
+        }
+        throw new Error(dbErr.message)
+      }
+
+      return redirectBack(origin, returnTo, {
+        oauth_success: `Gmail connected (${emailAddress})!`,
+      })
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 6. OUTLOOK / MICROSOFT 365 (Microsoft Identity + Graph Mail API)
+    // ────────────────────────────────────────────────────────────────────────
+    if (provider === 'outlook') {
+      const clientId = (process.env.MICROSOFT_CLIENT_ID || process.env.OUTLOOK_CLIENT_ID)!
+      const clientSecret = (process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET)!
+      const tenantId = (process.env.MICROSOFT_TENANT_ID || 'common').trim()
+
+      const tokenRes = await fetch(
+        `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            code,
+            redirect_uri: callbackUrl,
+            grant_type: 'authorization_code',
+            scope: 'openid profile email offline_access User.Read Mail.ReadWrite Mail.Send',
+          }),
+        }
+      )
+      const tokenData = await tokenRes.json()
+      if (!tokenRes.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || 'Microsoft Outlook token exchange failed.')
+      }
+
+      const meRes = await fetch('https://graph.microsoft.com/v1.0/me', {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      })
+      const meData = await meRes.json().catch(() => ({}))
+      const emailAddress = String(meData?.mail || meData?.userPrincipalName || '')
+        .trim()
+        .toLowerCase()
+
+      if (!emailAddress) {
+        throw new Error(
+          meData?.error?.message || 'Could not read Microsoft Outlook email address from Graph API.'
+        )
+      }
+
+      const expiresAt = tokenData.expires_in
+        ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+        : null
+
+      const { error: dbErr } = await db
+        .from('marketing_social_connections')
+        .upsert(
+          {
+            organization_slug: state.org,
+            provider: 'outlook',
+            channel: 'outlook',
+            account_id: emailAddress,
+            account_name: meData?.displayName || emailAddress,
+            account_handle: emailAddress,
+            account_avatar_url: null,
+            access_token_enc: encryptToken(tokenData.access_token),
+            refresh_token_enc: tokenData.refresh_token
+              ? encryptToken(tokenData.refresh_token)
+              : null,
+            token_expires_at: expiresAt,
+            scopes: ['User.Read', 'Mail.ReadWrite', 'Mail.Send'],
+            metadata: {
+              email: emailAddress,
+              microsoft_user_id: meData?.id || null,
+              provider_name: 'Outlook',
+            },
+            connected_by: state.email,
+            status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          },
+          { onConflict: 'organization_slug,channel,account_id' }
+        )
+
+      if (dbErr) {
+        if (/check constraint/i.test(dbErr.message)) {
+          throw new Error(
+            'Run supabase/marketing_email_channels_migration.sql in Supabase SQL Editor first to enable Gmail & Outlook storage.'
+          )
+        }
+        throw new Error(dbErr.message)
+      }
+
+      return redirectBack(origin, returnTo, {
+        oauth_success: `Outlook connected (${emailAddress})!`,
+      })
+    }
+
     return redirectBack(origin, returnTo, { oauth_error: 'Unsupported provider' })
   } catch (err: any) {
     console.error(`[Social OAuth Callback Error - ${provider}]:`, err)

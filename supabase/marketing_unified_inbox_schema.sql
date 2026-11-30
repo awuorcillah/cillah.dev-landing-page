@@ -4,8 +4,8 @@
 CREATE TABLE IF NOT EXISTS public.marketing_inbox_threads (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   organization_slug text NOT NULL,
-  channel text NOT NULL CHECK (channel IN ('instagram', 'facebook', 'whatsapp', 'youtube', 'tiktok', 'linkedin')),
-  thread_type text NOT NULL DEFAULT 'dm' CHECK (thread_type IN ('dm', 'comment')),
+  channel text NOT NULL CHECK (channel IN ('instagram', 'facebook', 'whatsapp', 'youtube', 'tiktok', 'linkedin', 'gmail', 'outlook')),
+  thread_type text NOT NULL DEFAULT 'dm' CHECK (thread_type IN ('dm', 'comment', 'email')),
   external_thread_id text NOT NULL,
   external_account_id text,
   contact_id text,

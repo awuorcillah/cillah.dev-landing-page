@@ -79,6 +79,18 @@ const CHANNEL_META: Record<
     dot: 'bg-red-500',
     badge: 'bg-red-500/15 text-red-300 border-red-500/35',
   },
+  gmail: {
+    label: 'Gmail',
+    shortLabel: 'Gmail',
+    dot: 'bg-rose-500',
+    badge: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+  },
+  outlook: {
+    label: 'Outlook',
+    shortLabel: 'Outlook',
+    dot: 'bg-indigo-500',
+    badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35',
+  },
   tiktok: {
     label: 'TikTok',
     shortLabel: 'TT',
@@ -93,7 +105,7 @@ const CHANNEL_META: Record<
   },
 }
 
-const INBOX_CHANNELS = ['instagram', 'facebook', 'whatsapp', 'youtube'] as const
+const INBOX_CHANNELS = ['instagram', 'facebook', 'whatsapp', 'youtube', 'gmail', 'outlook'] as const
 
 function formatShortTime(iso: string): string {
   const date = new Date(iso)
@@ -172,6 +184,8 @@ export default function MarketingInboxView({
     facebook: 0,
     whatsapp: 0,
     youtube: 0,
+    gmail: 0,
+    outlook: 0,
   })
   const [accountCounts, setAccountCounts] = useState<Record<string, number>>({})
   const [handlerCounts, setHandlerCounts] = useState({
@@ -334,7 +348,7 @@ export default function MarketingInboxView({
     }
   }, [messages])
 
-  const startOAuthConnect = (provider: 'meta' | 'youtube') => {
+  const startOAuthConnect = (provider: 'meta' | 'youtube' | 'gmail' | 'outlook') => {
     setConnectMenuOpen(false)
     const returnTo =
       typeof window !== 'undefined'
@@ -638,17 +652,26 @@ export default function MarketingInboxView({
                     })}
                   </div>
 
-                  {/* Select by Specific Connected Page / Account (Multi-Page Support!) */}
+                  {/* Select by Specific Connected Page / Account (Multi-Page & Multi-Email Support!) */}
                   {connectedAccounts.filter((a) =>
-                    ['instagram', 'facebook', 'whatsapp', 'youtube'].includes(a.channel)
+                    ['instagram', 'facebook', 'whatsapp', 'youtube', 'gmail', 'outlook'].includes(
+                      a.channel
+                    )
                   ).length > 0 && (
                     <div className="space-y-0.5 pt-2 border-t border-white/[0.07]">
                       <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                        Connected Pages &amp; Accounts
+                        Connected Pages &amp; Mailboxes
                       </p>
                       {connectedAccounts
                         .filter((a) =>
-                          ['instagram', 'facebook', 'whatsapp', 'youtube'].includes(a.channel)
+                          [
+                            'instagram',
+                            'facebook',
+                            'whatsapp',
+                            'youtube',
+                            'gmail',
+                            'outlook',
+                          ].includes(a.channel)
                         )
                         .map((acct) => {
                           const meta = CHANNEL_META[acct.channel] || CHANNEL_META.all
@@ -723,12 +746,40 @@ export default function MarketingInboxView({
                 <div className="absolute right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-1">
                   <div className="px-2.5 py-1.5 border-b border-white/[0.07]">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
-                      Connect or Add Another Page
+                      Connect Channel, Page or Email
                     </p>
                     <p className="text-[10px] text-slate-400 mt-0.5">
-                      Add multiple Instagram, Facebook, YouTube, or WhatsApp accounts.
+                      Add multiple IG/FB pages, Gmail, Outlook, YouTube, or WhatsApp accounts.
                     </p>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => startOAuthConnect('gmail')}
+                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-white">Gmail / Google Workspace</p>
+                      <p className="text-[10px] text-slate-400">
+                        Connect one or more Gmail inboxes (read &amp; reply)
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => startOAuthConnect('outlook')}
+                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-white">Outlook / Microsoft 365</p>
+                      <p className="text-[10px] text-slate-400">
+                        Connect Outlook, Hotmail, or Microsoft 365 mailboxes
+                      </p>
+                    </div>
+                  </button>
 
                   <button
                     type="button"
@@ -955,11 +1006,16 @@ export default function MarketingInboxView({
                         <span
                           className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase border ${meta.badge}`}
                         >
-                          {meta.shortLabel} {thread.thread_type === 'comment' ? 'Comment' : 'DM'}
+                          {meta.shortLabel}{' '}
+                          {thread.thread_type === 'email'
+                            ? 'Email'
+                            : thread.thread_type === 'comment'
+                            ? 'Comment'
+                            : 'DM'}
                         </span>
 
                         {pageLabel && (
-                          <span className="text-[10px] text-slate-400 truncate max-w-[100px]">
+                          <span className="text-[10px] text-slate-400 truncate max-w-[115px]">
                             {pageLabel}
                           </span>
                         )}
@@ -972,6 +1028,12 @@ export default function MarketingInboxView({
                           </span>
                         )}
                       </div>
+
+                      {thread.thread_type === 'email' && thread.post_reference_title && (
+                        <p className="text-[11px] font-semibold text-[#E5C687]/90 truncate">
+                          {thread.post_reference_title}
+                        </p>
+                      )}
 
                       <p
                         className={`text-[11px] truncate ${
@@ -1032,14 +1094,19 @@ export default function MarketingInboxView({
                         }`}
                       >
                         {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
-                        {activeThread.thread_type === 'comment' ? 'Comment' : 'DM'}
+                        {activeThread.thread_type === 'email'
+                          ? 'Email'
+                          : activeThread.thread_type === 'comment'
+                          ? 'Comment'
+                          : 'DM'}
                       </span>
                       <HandlerTagBadge thread={activeThread} />
                     </div>
                     {activeThread.post_reference_title && (
                       <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
-                        <span className="truncate max-w-[260px] sm:max-w-[380px]">
-                          On: {activeThread.post_reference_title}
+                        <span className="truncate max-w-[260px] sm:max-w-[420px]">
+                          {activeThread.thread_type === 'email' ? 'Subject: ' : 'On: '}
+                          {activeThread.post_reference_title}
                         </span>
                         {activeThread.post_reference_url && (
                           <a
