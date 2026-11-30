@@ -68,7 +68,7 @@ export async function GET(
       returnTo,
     })
 
-    const includeMessaging = request.nextUrl.searchParams.get('includeMessaging') === 'true'
+    const includeMessaging = request.nextUrl.searchParams.get('includeMessaging') !== 'false'
     const baseScopes = [
       'pages_show_list',
       'pages_read_engagement',
@@ -147,6 +147,7 @@ export async function GET(
     const scopes = [
       'https://www.googleapis.com/auth/youtube.upload',
       'https://www.googleapis.com/auth/youtube.readonly',
+      'https://www.googleapis.com/auth/youtube.force-ssl',
       'https://www.googleapis.com/auth/yt-analytics.readonly',
     ].join(' ')
 

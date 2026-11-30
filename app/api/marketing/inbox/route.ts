@@ -8,11 +8,19 @@ import { getThreadHandlerInfo } from '@/lib/inbox-ai-handler'
 
 export async function GET(request: NextRequest) {
   const orgSlug = request.nextUrl.searchParams.get('org') || 'cillah-dev'
-  const channelFilter = (request.nextUrl.searchParams.get('channel') || 'all').toLowerCase()
+  const channelsParam = (request.nextUrl.searchParams.get('channels') || '').trim().toLowerCase()
+  const accountsParam = (request.nextUrl.searchParams.get('accounts') || '').trim()
   const statusFilter = (request.nextUrl.searchParams.get('status') || 'open').toLowerCase()
   const handlerFilter = (request.nextUrl.searchParams.get('handler') || 'all').toLowerCase()
   const agentFilter = (request.nextUrl.searchParams.get('agent') || 'all').toLowerCase()
   const searchQuery = (request.nextUrl.searchParams.get('q') || '').trim().toLowerCase()
+
+  const selectedChannels = channelsParam
+    ? channelsParam.split(',').map((s) => s.trim()).filter(Boolean)
+    : []
+  const selectedAccounts = accountsParam
+    ? accountsParam.split(',').map((s) => s.trim()).filter(Boolean)
+    : []
 
   const { context, supabase, error, status } = await resolveMarketingAuth(orgSlug)
   if (!context) {
@@ -27,21 +35,31 @@ export async function GET(request: NextRequest) {
       .select('*')
       .eq('organization_slug', orgSlug)
       .order('last_message_at', { ascending: false })
-      .limit(150),
+      .limit(200),
     db
       .from('marketing_social_connections')
-      .select('channel, account_name, status')
+      .select('id, channel, account_id, account_name, account_handle, status')
       .eq('organization_slug', orgSlug)
-      .eq('status', 'connected'),
+      .eq('status', 'connected')
+      .order('channel', { ascending: true }),
   ])
+
+  const connectedAccounts = (connRows || []).map((c: any) => ({
+    id: String(c.id),
+    channel: String(c.channel),
+    account_id: String(c.account_id),
+    account_name: String(c.account_name || c.account_handle || c.account_id),
+    account_handle: c.account_handle ? String(c.account_handle) : null,
+  }))
 
   if (threadsErr) {
     if (isMissingTableError(threadsErr)) {
       return NextResponse.json({
         threads: [],
         channelCounts: { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 },
+        handlerCounts: { all: 0, ai: 0, request_human: 0, human: 0 },
         unreadTotal: 0,
-        connectedChannels: (connRows || []).map((c: any) => c.channel),
+        connectedAccounts,
         schema_pending: true,
       })
     }
@@ -56,6 +74,7 @@ export async function GET(request: NextRequest) {
     whatsapp: 0,
     youtube: 0,
   }
+  const accountCounts: Record<string, number> = {}
   const handlerCounts = {
     all: 0,
     ai: 0,
@@ -71,6 +90,10 @@ export async function GET(request: NextRequest) {
       if (channelCounts[t.channel] !== undefined) {
         channelCounts[t.channel] += 1
       }
+      if (t.external_account_id) {
+        const key = `${t.channel}:${t.external_account_id}`
+        accountCounts[key] = (accountCounts[key] || 0) + 1
+      }
       handlerCounts.all += 1
       handlerCounts[hInfo.mode] += 1
     }
@@ -82,7 +105,19 @@ export async function GET(request: NextRequest) {
   const filtered = rawThreads.filter((t: any) => {
     const hInfo = getThreadHandlerInfo(t)
     if (statusFilter !== 'all' && t.status !== statusFilter) return false
-    if (channelFilter !== 'all' && t.channel !== channelFilter) return false
+
+    if (selectedAccounts.length > 0) {
+      const acctKey = `${t.channel}:${t.external_account_id || ''}`
+      const matchesAccount =
+        selectedAccounts.includes(acctKey) ||
+        (t.external_account_id && selectedAccounts.includes(String(t.external_account_id)))
+      const matchesChannelFallback =
+        selectedChannels.length > 0 && selectedChannels.includes(t.channel)
+      if (!matchesAccount && !matchesChannelFallback) return false
+    } else if (selectedChannels.length > 0 && !selectedChannels.includes(t.channel)) {
+      return false
+    }
+
     if (handlerFilter !== 'all' && hInfo.mode !== handlerFilter) return false
     if (agentFilter !== 'all') {
       const assignedLower = (hInfo.assignedToEmail || '').toLowerCase()
@@ -103,9 +138,10 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     threads: filtered,
     channelCounts,
+    accountCounts,
     handlerCounts,
     unreadTotal,
-    connectedChannels: (connRows || []).map((c: any) => c.channel),
+    connectedAccounts,
     schema_pending: false,
   })
 }

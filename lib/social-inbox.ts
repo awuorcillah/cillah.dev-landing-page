@@ -214,9 +214,9 @@ export async function syncOrganizationInbox(
   let totalThreads = 0
   let totalMessages = 0
 
-  // 1. FACEBOOK PAGE (DMs + Post Comments)
-  const fbConn = activeConns.find((c) => c.channel === 'facebook')
-  if (fbConn) {
+  // 1. ALL CONNECTED FACEBOOK PAGES (supports multiple pages per organization!)
+  const fbConns = activeConns.filter((c) => c.channel === 'facebook')
+  for (const fbConn of fbConns) {
     const summary: ChannelSyncSummary = {
       channel: 'facebook',
       accountName: fbConn.account_name,
@@ -227,7 +227,7 @@ export async function syncOrganizationInbox(
     try {
       const pageToken = decryptToken(fbConn.access_token_enc)
       if (!pageToken) {
-        throw new Error('Reconnect Facebook in Connected Accounts to refresh access token.')
+        throw new Error('Reconnect Facebook in Connect menu to refresh access token.')
       }
       const pageId = fbConn.account_id
 
@@ -235,7 +235,7 @@ export async function syncOrganizationInbox(
       const dmRes = await fetch(
         `https://graph.facebook.com/v21.0/${encodeURIComponent(
           pageId
-        )}/conversations?fields=id,updated_time,participants,messages.limit(15){id,message,from,created_time}&limit=15&access_token=${encodeURIComponent(
+        )}/conversations?fields=id,updated_time,participants,messages.limit(20){id,message,from,created_time}&limit=20&access_token=${encodeURIComponent(
           pageToken
         )}`,
         { cache: 'no-store' }
@@ -266,11 +266,15 @@ export async function syncOrganizationInbox(
                 organization_slug: orgSlug,
                 channel: 'facebook',
                 thread_type: 'dm',
-                external_thread_id: `fb-dm-${conv.id}`,
+                external_thread_id: `fb-dm-${pageId}-${other?.id || conv.id}`,
                 external_account_id: pageId,
                 contact_id: other?.id ? String(other.id) : null,
                 contact_name: String(other?.name || 'Messenger Contact'),
-                metadata: { conversation_id: conv.id, page_id: pageId },
+                metadata: {
+                  conversation_id: conv.id,
+                  page_id: pageId,
+                  account_name: fbConn.account_name,
+                },
               },
               parsedMsgs
             )
@@ -281,10 +285,10 @@ export async function syncOrganizationInbox(
           }
         }
       } else if (dmJson?.error?.message) {
-        notes.push('Messenger DMs need pages_messaging permission in Meta App Review')
+        notes.push('Messenger DMs need pages_messaging permission')
       }
 
-      // 1b. Facebook Page Post Comments (works with pages_read_engagement!)
+      // 1b. Facebook Page Post Comments
       const postsRes = await fetch(
         `https://graph.facebook.com/v21.0/${encodeURIComponent(
           pageId
@@ -336,7 +340,12 @@ export async function syncOrganizationInbox(
                 contact_name: String(comment?.from?.name || 'Facebook Follower'),
                 post_reference_title: String(post.message || 'Facebook Post').slice(0, 120),
                 post_reference_url: post.permalink_url || null,
-                metadata: { comment_id: comment.id, post_id: post.id, page_id: pageId },
+                metadata: {
+                  comment_id: comment.id,
+                  post_id: post.id,
+                  page_id: pageId,
+                  account_name: fbConn.account_name,
+                },
               },
               msgs
             )
@@ -356,12 +365,12 @@ export async function syncOrganizationInbox(
     channelResults.push(summary)
   }
 
-  // 2. INSTAGRAM BUSINESS (DMs + Post/Reel Comments)
-  const igConn = activeConns.find((c) => c.channel === 'instagram')
-  if (igConn) {
+  // 2. ALL CONNECTED INSTAGRAM BUSINESS ACCOUNTS (supports multiple IG pages!)
+  const igConns = activeConns.filter((c) => c.channel === 'instagram')
+  for (const igConn of igConns) {
     const summary: ChannelSyncSummary = {
       channel: 'instagram',
-      accountName: igConn.account_name,
+      accountName: igConn.account_handle || igConn.account_name,
       syncedThreads: 0,
       syncedMessages: 0,
     }
@@ -369,17 +378,18 @@ export async function syncOrganizationInbox(
     try {
       const token = decryptToken(igConn.access_token_enc)
       if (!token) {
-        throw new Error('Reconnect Instagram in Connected Accounts to refresh access token.')
+        throw new Error('Reconnect Instagram via Connect to refresh access token.')
       }
       const igId = igConn.account_id
       const linkedPageId = String(
         (igConn.metadata as any)?.linked_fb_page_id ||
           (igConn.metadata as any)?.page_id ||
-          fbConn?.account_id ||
+          fbConns[0]?.account_id ||
           ''
       ).trim()
-      const dmToken = fbConn?.access_token_enc
-        ? decryptToken(fbConn.access_token_enc) || token
+      const matchedFb = fbConns.find((f) => String(f.account_id) === linkedPageId)
+      const dmToken = matchedFb?.access_token_enc
+        ? decryptToken(matchedFb.access_token_enc) || token
         : token
 
       // 2a. Instagram DMs via linked Facebook Page (includes BOTH incoming and outgoing messages!)
@@ -433,7 +443,7 @@ export async function syncOrganizationInbox(
                   organization_slug: orgSlug,
                   channel: 'instagram',
                   thread_type: 'dm',
-                  external_thread_id: `ig-dm-${other?.id || conv.id}`,
+                  external_thread_id: `ig-dm-${igId}-${other?.id || conv.id}`,
                   external_account_id: igId,
                   contact_id: other?.id ? String(other.id) : null,
                   contact_name: String(other?.name || other?.username || 'Instagram Contact'),
@@ -443,6 +453,7 @@ export async function syncOrganizationInbox(
                     ig_id: igId,
                     page_id: linkedPageId,
                     linked_fb_page_id: linkedPageId,
+                    account_name: igConn.account_handle || igConn.account_name,
                   },
                 },
                 parsedMsgs
@@ -454,7 +465,7 @@ export async function syncOrganizationInbox(
             }
           }
         } else if (igDmJson?.error?.message) {
-          notes.push(`Click "Connect IG & FB DMs" to unlock Instagram DMs (${igDmJson.error.message})`)
+          notes.push(`Reconnect via Connect menu for IG DMs (${igDmJson.error.message})`)
         }
       }
 
@@ -516,7 +527,12 @@ export async function syncOrganizationInbox(
                 contact_handle: `@${authorUser}`,
                 post_reference_title: String(item.caption || 'Instagram Post').slice(0, 120),
                 post_reference_url: item.permalink || null,
-                metadata: { comment_id: c.id, media_id: item.id, ig_id: igId },
+                metadata: {
+                  comment_id: c.id,
+                  media_id: item.id,
+                  ig_id: igId,
+                  account_name: igConn.account_handle || igConn.account_name,
+                },
               },
               msgs
             )
@@ -538,9 +554,9 @@ export async function syncOrganizationInbox(
     channelResults.push(summary)
   }
 
-  // 3. YOUTUBE CHANNEL VIDEO COMMENTS (Works right away with youtube.readonly!)
-  const ytConn = activeConns.find((c) => c.channel === 'youtube')
-  if (ytConn) {
+  // 3. ALL CONNECTED YOUTUBE CHANNELS (supports multiple YouTube channels!)
+  const ytConns = activeConns.filter((c) => c.channel === 'youtube')
+  for (const ytConn of ytConns) {
     const summary: ChannelSyncSummary = {
       channel: 'youtube',
       accountName: ytConn.account_name,
@@ -550,7 +566,7 @@ export async function syncOrganizationInbox(
     try {
       const accessToken = await refreshYouTubeAccessToken(ytConn, db)
       if (!accessToken) {
-        summary.note = 'Reconnect YouTube in Connected Accounts to refresh token.'
+        summary.note = 'Reconnect YouTube via Connect menu to refresh token.'
       } else {
         const ytUrl = new URL('https://www.googleapis.com/youtube/v3/commentThreads')
         ytUrl.searchParams.set('part', 'snippet,replies')
@@ -614,6 +630,7 @@ export async function syncOrganizationInbox(
                   parent_comment_id: top.id,
                   video_id: videoId,
                   channel_id: ytConn.account_id,
+                  account_name: ytConn.account_handle || ytConn.account_name,
                 },
               },
               msgs
@@ -683,22 +700,26 @@ export async function dispatchInboxReply(
     }
   }
 
-  // Look up active social connection for this org + channel
-  const { data: conn } = await db
+  // Look up the exact active social connection matching this thread's account_id (multi-page safe!)
+  const { data: conns } = await db
     .from('marketing_social_connections')
     .select('*')
     .eq('organization_slug', thread.organization_slug)
     .eq('channel', thread.channel)
     .eq('status', 'connected')
     .order('updated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+
+  const connList = (conns || []) as SocialConnectionRow[]
+  const conn =
+    (thread.external_account_id
+      ? connList.find((c) => String(c.account_id) === String(thread.external_account_id))
+      : null) || connList[0]
 
   if (!conn) {
     return {
       externalMessageId: fallbackId,
       deliveryStatus: 'local_only',
-      errorMessage: `Connect ${thread.channel} in Connected Accounts to send live replies.`,
+      errorMessage: `Connect ${thread.channel} via Connect menu to send live replies.`,
     }
   }
 

@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import {
   MessageSquare,
-  RefreshCw,
   Search,
   Send,
   CheckCircle2,
@@ -13,7 +12,6 @@ import {
   AlertTriangle,
   Loader2,
   ArrowLeft,
-  Link2,
   Inbox,
   Check,
   AlertCircle,
@@ -21,15 +19,24 @@ import {
   User,
   Hand,
   Sparkles,
-  MessagesSquare,
+  ChevronDown,
+  Plus,
+  Filter,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
-  ChannelSyncSummary,
   InboxMessageRecord,
   InboxThreadRecord,
 } from '@/lib/social-inbox'
 import { getThreadHandlerInfo, type InboxHandlerMode } from '@/lib/inbox-ai-handler'
+
+interface ConnectedInboxAccount {
+  id: string
+  channel: string
+  account_id: string
+  account_name: string
+  account_handle: string | null
+}
 
 interface MarketingInboxViewProps {
   organizationSlug: string
@@ -86,6 +93,8 @@ const CHANNEL_META: Record<
   },
 }
 
+const INBOX_CHANNELS = ['instagram', 'facebook', 'whatsapp', 'youtube'] as const
+
 function formatShortTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
@@ -100,12 +109,6 @@ function formatShortTime(iso: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-/**
- * Renders the crisp handler tag on every chat:
- * - AI mode -> Bot symbol only (🤖)
- * - Escalated -> "Request Human" badge
- * - Claimed by a Marketing user -> User's exact name badge
- */
 function HandlerTagBadge({
   thread,
   compact = false,
@@ -139,7 +142,6 @@ function HandlerTagBadge({
     )
   }
 
-  // AI-handled -> clean Bot symbol
   return (
     <span
       className={`inline-flex items-center justify-center rounded-full bg-cyan-500/15 border border-cyan-400/45 text-cyan-300 shrink-0 ${
@@ -171,17 +173,26 @@ export default function MarketingInboxView({
     whatsapp: 0,
     youtube: 0,
   })
+  const [accountCounts, setAccountCounts] = useState<Record<string, number>>({})
   const [handlerCounts, setHandlerCounts] = useState({
     all: 0,
     ai: 0,
     request_human: 0,
     human: 0,
   })
-  const [connectedChannels, setConnectedChannels] = useState<string[]>([])
+  const [connectedAccounts, setConnectedAccounts] = useState<ConnectedInboxAccount[]>([])
   const [schemaPending, setSchemaPending] = useState(false)
   const [loadingThreads, setLoadingThreads] = useState(true)
+  const [autoSyncing, setAutoSyncing] = useState(false)
 
-  const [channelFilter, setChannelFilter] = useState<string>('all')
+  // Multi-select Filter Dropdown (Channels & specific Pages/Accounts)
+  const [selectedChannels, setSelectedChannels] = useState<string[]>([])
+  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false)
+  const [connectMenuOpen, setConnectMenuOpen] = useState(false)
+  const filterMenuRef = useRef<HTMLDivElement>(null)
+  const connectMenuRef = useRef<HTMLDivElement>(null)
+
   const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode>('all')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
   const [searchQuery, setSearchQuery] = useState('')
@@ -194,10 +205,22 @@ export default function MarketingInboxView({
   const [sendingReply, setSendingReply] = useState(false)
   const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
-  const [syncing, setSyncing] = useState(false)
-  const [syncNotes, setSyncNotes] = useState<ChannelSyncSummary[]>([])
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const didInitialAutoSyncRef = useRef(false)
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
+        setFilterDropdownOpen(false)
+      }
+      if (connectMenuRef.current && !connectMenuRef.current.contains(e.target as Node)) {
+        setConnectMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [])
 
   const fetchThreads = useCallback(
     async (silent = false) => {
@@ -205,11 +228,12 @@ export default function MarketingInboxView({
       try {
         const params = new URLSearchParams({
           org: organizationSlug,
-          channel: channelFilter,
           status: statusFilter,
           handler: handlerFilter,
           agent: selectedAgentFilter || 'all',
         })
+        if (selectedChannels.length > 0) params.set('channels', selectedChannels.join(','))
+        if (selectedAccounts.length > 0) params.set('accounts', selectedAccounts.join(','))
         if (searchQuery.trim()) params.set('q', searchQuery.trim())
 
         const res = await fetch(`/api/marketing/inbox?${params.toString()}`, {
@@ -221,10 +245,11 @@ export default function MarketingInboxView({
           setChannelCounts(
             json.channelCounts || { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 }
           )
+          setAccountCounts(json.accountCounts || {})
           setHandlerCounts(
             json.handlerCounts || { all: 0, ai: 0, request_human: 0, human: 0 }
           )
-          setConnectedChannels(json.connectedChannels || [])
+          setConnectedAccounts(json.connectedAccounts || [])
           setSchemaPending(Boolean(json.schema_pending))
         }
       } catch {
@@ -233,16 +258,47 @@ export default function MarketingInboxView({
         if (!silent) setLoadingThreads(false)
       }
     },
-    [organizationSlug, channelFilter, statusFilter, handlerFilter, selectedAgentFilter, searchQuery]
+    [
+      organizationSlug,
+      selectedChannels,
+      selectedAccounts,
+      statusFilter,
+      handlerFilter,
+      selectedAgentFilter,
+      searchQuery,
+    ]
   )
+
+  // Auto-sync live conversations whenever the user opens Unified Chats & Inbox or refreshes Chrome!
+  const runBackgroundSync = useCallback(async () => {
+    setAutoSyncing(true)
+    try {
+      const res = await fetch('/api/marketing/inbox/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ organization_slug: organizationSlug }),
+      })
+      if (res.ok) {
+        await fetchThreads(true)
+      }
+    } catch {
+      // Silent background sync — never interrupt reading
+    } finally {
+      setAutoSyncing(false)
+    }
+  }, [organizationSlug, fetchThreads])
 
   useEffect(() => {
     fetchThreads(false)
-    const timer = setInterval(() => {
+    if (!didInitialAutoSyncRef.current) {
+      didInitialAutoSyncRef.current = true
+      runBackgroundSync()
+    }
+    const pollTimer = setInterval(() => {
       fetchThreads(true)
-    }, 10000)
-    return () => clearInterval(timer)
-  }, [fetchThreads])
+    }, 12000)
+    return () => clearInterval(pollTimer)
+  }, [fetchThreads, runBackgroundSync])
 
   const openThread = useCallback(
     async (thread: InboxThreadRecord) => {
@@ -278,49 +334,48 @@ export default function MarketingInboxView({
     }
   }, [messages])
 
-  const handleConnectMetaDMs = () => {
+  const startOAuthConnect = (provider: 'meta' | 'youtube') => {
+    setConnectMenuOpen(false)
     const returnTo =
       typeof window !== 'undefined'
         ? `${window.location.pathname}?marketing_tab=inbox`
         : '/admin/marketing?marketing_tab=inbox'
-    window.location.href = `/api/marketing/oauth/meta/connect?org=${encodeURIComponent(
+    window.location.href = `/api/marketing/oauth/${provider}/connect?org=${encodeURIComponent(
       organizationSlug
     )}&includeMessaging=true&returnTo=${encodeURIComponent(returnTo)}`
   }
 
-  const handleSyncLive = async () => {
-    setSyncing(true)
-    try {
-      const res = await fetch('/api/marketing/inbox/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organization_slug: organizationSlug }),
-      })
-      const json = await res.json()
-      if (!res.ok) {
-        if (json.schema_pending) setSchemaPending(true)
-        toast.error(json.error || 'Could not sync chats.')
-        return
-      }
-
-      setSyncNotes(json.channelResults || [])
-      if (json.syncedThreads > 0) {
-        toast.success(
-          `Synced ${json.syncedThreads} conversation${json.syncedThreads === 1 ? '' : 's'} across connected platforms.`
-        )
-      } else {
-        toast.success('Sync complete — no new conversations found yet.')
-      }
-      await fetchThreads()
-      if (activeThread) {
-        openThread(activeThread)
-      }
-    } catch {
-      toast.error('Network error while syncing chats.')
-    } finally {
-      setSyncing(false)
-    }
+  const toggleChannelSelection = (ch: string) => {
+    setSelectedChannels((prev) =>
+      prev.includes(ch) ? prev.filter((c) => c !== ch) : [...prev, ch]
+    )
   }
+
+  const toggleAccountSelection = (acctKey: string) => {
+    setSelectedAccounts((prev) =>
+      prev.includes(acctKey) ? prev.filter((a) => a !== acctKey) : [...prev, acctKey]
+    )
+  }
+
+  const clearChannelFilters = () => {
+    setSelectedChannels([])
+    setSelectedAccounts([])
+  }
+
+  const filterSummaryLabel = (() => {
+    const totalPicked = selectedChannels.length + selectedAccounts.length
+    if (totalPicked === 0) return `All Channels (${channelCounts.all || 0})`
+    if (selectedAccounts.length === 1 && selectedChannels.length === 0) {
+      const acct = connectedAccounts.find(
+        (a) => `${a.channel}:${a.account_id}` === selectedAccounts[0]
+      )
+      return acct ? acct.account_handle || acct.account_name : '1 Account'
+    }
+    if (selectedChannels.length === 1 && selectedAccounts.length === 0) {
+      return CHANNEL_META[selectedChannels[0]]?.label || selectedChannels[0]
+    }
+    return `${totalPicked} Selected`
+  })()
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -362,15 +417,11 @@ export default function MarketingInboxView({
 
       const hInfo = getThreadHandlerInfo(updatedThread)
       if (json.deliveryStatus === 'sent') {
-        toast.success(
-          `Reply sent! Chat is now tagged to ${hInfo.assignedToName || 'you'}.`
-        )
+        toast.success(`Reply sent! Chat is now tagged to ${hInfo.assignedToName || 'you'}.`)
       } else if (json.warning) {
-        toast.warning(
-          `${json.warning} (Chat tagged to ${hInfo.assignedToName || 'you'}).`
-        )
+        toast.warning(`${json.warning} (Chat tagged to ${hInfo.assignedToName || 'you'}).`)
       }
-      fetchThreads()
+      fetchThreads(true)
     } catch {
       toast.error('Network error sending reply.')
     } finally {
@@ -402,12 +453,9 @@ export default function MarketingInboxView({
       setThreads((prev) =>
         prev.map((t) => (t.id === activeThread.id ? json.thread : t))
       )
-      if (nextMode === 'ai') {
-        toast.success('Handed back to AI Bot.')
-      } else if (nextMode === 'request_human') {
-        toast.success('Flagged as Request Human.')
-      }
-      fetchThreads()
+      if (nextMode === 'ai') toast.success('Handed back to AI Bot.')
+      else if (nextMode === 'request_human') toast.success('Flagged as Request Human.')
+      fetchThreads(true)
     } catch {
       toast.error('Failed to update chat handler.')
     } finally {
@@ -438,9 +486,7 @@ export default function MarketingInboxView({
           prev.map((t) => (t.id === activeThread.id ? json.thread : t))
         )
       }
-      if (json.message) {
-        setMessages((prev) => [...prev, json.message])
-      }
+      if (json.message) setMessages((prev) => [...prev, json.message])
       if (json.action === 'escalated_human') {
         toast.warning(json.reason || 'AI delegated this chat — tagged Request Human.')
       } else if (json.action === 'replied') {
@@ -448,7 +494,7 @@ export default function MarketingInboxView({
       } else {
         toast.info(json.reason || 'Chat is currently handled by a human.')
       }
-      fetchThreads()
+      fetchThreads(true)
     } catch {
       toast.error('Network error calling AI Bot.')
     } finally {
@@ -480,13 +526,12 @@ export default function MarketingInboxView({
       toast.success(
         nextStatus === 'resolved' ? 'Conversation marked resolved.' : 'Conversation reopened.'
       )
-      fetchThreads()
+      fetchThreads(true)
     } catch {
       toast.error('Failed to update conversation status.')
     }
   }
 
-  const filterChannels = ['all', 'instagram', 'facebook', 'whatsapp', 'youtube']
   const activeHandler = activeThread ? getThreadHandlerInfo(activeThread) : null
 
   return (
@@ -510,67 +555,235 @@ export default function MarketingInboxView({
         </div>
       )}
 
-      {/* Top Controls: Platform Pills + Connect DMs + Sync Live Chats */}
+      {/* CLEAN TOP BAR: [View Channels & Accounts ▾] + [Handler Pills] ... [+ Connect ▾] */}
       <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {filterChannels.map((ch) => {
-              const meta = CHANNEL_META[ch]
-              const selected = channelFilter === ch
-              const count = channelCounts[ch] || 0
-              return (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => setChannelFilter(ch)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                    selected
-                      ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
-                      : 'bg-[#090B12] border-white/10 text-slate-300 hover:border-white/25'
+          {/* Left: Channels & Accounts Multi-Select Filter Dropdown */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative" ref={filterMenuRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterDropdownOpen((o) => !o)
+                  setConnectMenuOpen(false)
+                }}
+                className={`inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                  filterDropdownOpen || selectedChannels.length > 0 || selectedAccounts.length > 0
+                    ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
+                    : 'bg-[#090B12] border-white/10 text-white hover:border-[#C9A66B]/50'
+                }`}
+              >
+                <Filter className="w-3.5 h-3.5 text-[#C9A66B]" />
+                <span>{filterSummaryLabel}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                    filterDropdownOpen ? 'rotate-180 text-[#C9A66B]' : ''
                   }`}
-                >
-                  <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
-                  <span>{meta.label}</span>
-                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/[0.06] text-slate-300">
-                    {count}
-                  </span>
-                </button>
-              )
-            })}
+                />
+              </button>
+
+              {filterDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-2">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.07]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                      View Chats From
+                    </span>
+                    {(selectedChannels.length > 0 || selectedAccounts.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={clearChannelFilters}
+                        className="text-[11px] font-semibold text-[#E5C687] hover:underline cursor-pointer"
+                      >
+                        Show All
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Select by Channel */}
+                  <div className="space-y-0.5">
+                    <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                      Channels
+                    </p>
+                    {INBOX_CHANNELS.map((ch) => {
+                      const meta = CHANNEL_META[ch]
+                      const checked = selectedChannels.includes(ch)
+                      const count = channelCounts[ch] || 0
+                      return (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => toggleChannelSelection(ch)}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                            checked
+                              ? 'bg-[#C9A66B]/15 text-white font-semibold'
+                              : 'text-slate-200 hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <span
+                              className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] ${
+                                checked
+                                  ? 'bg-[#C9A66B] border-[#C9A66B] text-[#090B12] font-black'
+                                  : 'border-slate-600 bg-[#090B12]'
+                              }`}
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
+                            <span>{meta.label}</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400">{count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Select by Specific Connected Page / Account (Multi-Page Support!) */}
+                  {connectedAccounts.filter((a) =>
+                    ['instagram', 'facebook', 'whatsapp', 'youtube'].includes(a.channel)
+                  ).length > 0 && (
+                    <div className="space-y-0.5 pt-2 border-t border-white/[0.07]">
+                      <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                        Connected Pages &amp; Accounts
+                      </p>
+                      {connectedAccounts
+                        .filter((a) =>
+                          ['instagram', 'facebook', 'whatsapp', 'youtube'].includes(a.channel)
+                        )
+                        .map((acct) => {
+                          const meta = CHANNEL_META[acct.channel] || CHANNEL_META.all
+                          const key = `${acct.channel}:${acct.account_id}`
+                          const checked = selectedAccounts.includes(key)
+                          const count = accountCounts[key] || 0
+                          return (
+                            <button
+                              key={acct.id}
+                              type="button"
+                              onClick={() => toggleAccountSelection(key)}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                                checked
+                                  ? 'bg-[#C9A66B]/15 text-white font-semibold'
+                                  : 'text-slate-200 hover:bg-white/[0.05]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
+                                    checked
+                                      ? 'bg-[#C9A66B] border-[#C9A66B] text-[#090B12] font-black'
+                                      : 'border-slate-600 bg-[#090B12]'
+                                  }`}
+                                >
+                                  {checked ? '✓' : ''}
+                                </span>
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
+                                <span className="truncate">
+                                  {acct.account_handle || acct.account_name}
+                                </span>
+                              </span>
+                              <span className="text-[10px] text-slate-400 shrink-0">{count}</span>
+                            </button>
+                          )
+                        })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {autoSyncing && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] text-slate-400">
+                <Loader2 className="w-3 h-3 animate-spin text-[#C9A66B]" />
+                <span>Updating live chats...</span>
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {permissions.canPublishDirectly && (
+          {/* Right: Single Clean "+ Connect ▾" Dropdown (Choose channel & add multiple pages!) */}
+          {permissions.canPublishDirectly && (
+            <div className="relative" ref={connectMenuRef}>
               <button
                 type="button"
-                onClick={handleConnectMetaDMs}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-pink-500/10 hover:bg-pink-500/20 border border-pink-500/35 text-xs font-bold text-pink-200 transition-colors cursor-pointer"
-                title="Authorize Instagram & Facebook Messenger DM permissions"
+                onClick={() => {
+                  setConnectMenuOpen((o) => !o)
+                  setFilterDropdownOpen(false)
+                }}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] text-xs font-black shadow-md shadow-[#C9A66B]/20 transition-all cursor-pointer"
               >
-                <MessagesSquare className="w-3.5 h-3.5 text-pink-400" />
-                <span>Connect IG &amp; FB DMs</span>
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                <span>Connect</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    connectMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
-            )}
-            {onOpenConnections && (
-              <button
-                type="button"
-                onClick={onOpenConnections}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
-              >
-                <Link2 className="w-3.5 h-3.5 text-[#C9A66B]" />
-                <span className="hidden sm:inline">Channels ({connectedChannels.length})</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleSyncLive}
-              disabled={syncing}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] text-xs font-black transition-all shadow-md shadow-[#C9A66B]/15 cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? 'Syncing...' : 'Sync Live Chats'}</span>
-            </button>
-          </div>
+
+              {connectMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-1">
+                  <div className="px-2.5 py-1.5 border-b border-white/[0.07]">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                      Connect or Add Another Page
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Add multiple Instagram, Facebook, YouTube, or WhatsApp accounts.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => startOAuthConnect('meta')}
+                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500 mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        Instagram &amp; Facebook Pages
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        Connect or add more IG &amp; FB pages (DMs + Comments)
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => startOAuthConnect('youtube')}
+                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-white">YouTube Channel</p>
+                      <p className="text-[10px] text-slate-400">
+                        Connect or add a channel for video comments &amp; replies
+                      </p>
+                    </div>
+                  </button>
+
+                  {onOpenConnections && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConnectMenuOpen(false)
+                        onOpenConnections()
+                      }}
+                      className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
+                      <div>
+                        <p className="text-xs font-bold text-white">
+                          WhatsApp &amp; All Connected Accounts
+                        </p>
+                        <p className="text-[10px] text-slate-400">
+                          Manage WhatsApp, TikTok, LinkedIn &amp; remove accounts
+                        </p>
+                      </div>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Handler Queue Filter Strip: All | Bot (AI) | Request Human | Human Agents */}
@@ -633,29 +846,9 @@ export default function MarketingInboxView({
           </div>
 
           <span className="text-[11px] text-slate-500">
-            AI handles first &rarr; escalates to <strong className="text-amber-300">Request Human</strong> &rarr; replying tags you
+            Auto-syncs on load &amp; refresh &bull; AI &rarr; <strong className="text-amber-300">Request Human</strong> &rarr; Human
           </span>
         </div>
-
-        {/* Optional Per-Channel Sync Notes */}
-        {syncNotes.length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-white/[0.06]">
-            {syncNotes.map((s) => {
-              const meta = CHANNEL_META[s.channel] || CHANNEL_META.all
-              return (
-                <div
-                  key={`${s.channel}-${s.accountName}`}
-                  className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#090B12] border border-white/10 text-[11px] text-slate-300"
-                >
-                  <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
-                  <span className="font-bold text-white">{meta.label}:</span>
-                  <span>{s.syncedThreads} synced</span>
-                  {s.note && <span className="text-amber-300/90">&bull; {s.note}</span>}
-                </div>
-              )
-            })}
-          </div>
-        )}
       </div>
 
       {/* Main 2-Pane Unified Inbox */}
@@ -666,7 +859,6 @@ export default function MarketingInboxView({
             activeThread ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          {/* Search & Open/Resolved Filter */}
           <div className="p-3 border-b border-white/[0.08] space-y-2.5 bg-[#090B12]/50">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -697,7 +889,6 @@ export default function MarketingInboxView({
             </div>
           </div>
 
-          {/* Thread List Body */}
           <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06] max-h-[560px]">
             {loadingThreads ? (
               <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
@@ -712,9 +903,8 @@ export default function MarketingInboxView({
                 <div className="space-y-1">
                   <p className="text-xs font-bold text-white">No matching conversations</p>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Click <span className="text-[#E5C687] font-semibold">Sync Live Chats</span> or{' '}
-                    <span className="text-pink-300 font-semibold">Connect IG &amp; FB DMs</span>{' '}
-                    above to pull messages from your connected platforms.
+                    Use <span className="text-[#E5C687] font-semibold">+ Connect</span> above to link
+                    your Instagram, Facebook, YouTube, or WhatsApp accounts — chats load automatically.
                   </p>
                 </div>
               </div>
@@ -723,6 +913,7 @@ export default function MarketingInboxView({
                 const meta = CHANNEL_META[thread.channel] || CHANNEL_META.all
                 const isSelected = activeThread?.id === thread.id
                 const unread = Number(thread.unread_count || 0) > 0
+                const pageLabel = String((thread.metadata as any)?.account_name || '')
                 return (
                   <button
                     key={thread.id}
@@ -767,7 +958,12 @@ export default function MarketingInboxView({
                           {meta.shortLabel} {thread.thread_type === 'comment' ? 'Comment' : 'DM'}
                         </span>
 
-                        {/* Live Bot / Request Human / Assigned Marketing User tag */}
+                        {pageLabel && (
+                          <span className="text-[10px] text-slate-400 truncate max-w-[100px]">
+                            {pageLabel}
+                          </span>
+                        )}
+
                         <HandlerTagBadge thread={thread} compact={true} />
 
                         {unread && (
@@ -808,10 +1004,8 @@ export default function MarketingInboxView({
                   Unified Multi-Platform Social Inbox
                 </h3>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  AI handles incoming chats first (<Bot className="w-3.5 h-3.5 inline text-cyan-400" />
-                  ). When escalated to <strong className="text-amber-300">Request Human</strong> or
-                  when any Marketing user replies, the chat automatically tags that user until
-                  handed back to <Bot className="w-3.5 h-3.5 inline text-cyan-400" />.
+                  Select any conversation on the left to read incoming and outgoing messages across
+                  all your connected pages and reply in one place.
                 </p>
               </div>
             </div>
@@ -862,7 +1056,6 @@ export default function MarketingInboxView({
                   </div>
                 </div>
 
-                {/* Action Buttons: Hand Back to Bot / Let AI Reply / Resolve */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {activeHandler.mode !== 'ai' ? (
                     <button
@@ -918,7 +1111,6 @@ export default function MarketingInboxView({
                 </div>
               </div>
 
-              {/* Escalation Banner when Request Human is active */}
               {activeHandler.mode === 'request_human' && (
                 <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-2 text-xs text-amber-200">
                   <div className="flex items-center gap-2 min-w-0">
