@@ -107,18 +107,46 @@ const CHANNEL_META: Record<
 
 const INBOX_CHANNELS = ['instagram', 'facebook', 'whatsapp', 'youtube', 'gmail', 'outlook'] as const
 
-function formatShortTime(iso: string): string {
+function formatChatDateTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return ''
-  const diffMs = Date.now() - date.getTime()
-  const mins = Math.floor(diffMs / 60000)
-  if (mins < 1) return 'Just now'
-  if (mins < 60) return `${mins}m`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  const now = new Date()
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const datePart = date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })
+  const timePart = date.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+  return `${datePart}, ${timePart}`
+}
+
+function formatDayDivider(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const now = new Date()
+  const isSameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+
+  const formattedDate = date.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+
+  if (isSameDay(date, now)) return `Today • ${formattedDate}`
+  if (isSameDay(date, yesterday)) return `Yesterday • ${formattedDate}`
+  return formattedDate
 }
 
 function HandlerTagBadge({
@@ -1034,8 +1062,8 @@ export default function MarketingInboxView({
                         <p className="text-xs font-bold text-white truncate">
                           {thread.contact_name}
                         </p>
-                        <span className="text-[10px] text-slate-500 shrink-0">
-                          {formatShortTime(thread.last_message_at)}
+                        <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">
+                          {formatChatDateTime(thread.last_message_at)}
                         </span>
                       </div>
 
@@ -1243,54 +1271,65 @@ export default function MarketingInboxView({
                     No messages in this thread yet.
                   </p>
                 ) : (
-                  messages.map((msg) => {
+                  messages.map((msg, idx) => {
                     const isOutbound = msg.direction === 'outbound'
                     const isBotMsg =
                       msg.sender_id === 'ai-bot' || msg.sent_by_email === 'ai-bot@cillah.dev'
+                    const curDay = new Date(msg.sent_at).toDateString()
+                    const prevDay = idx > 0 ? new Date(messages[idx - 1].sent_at).toDateString() : ''
+                    const showDayDivider = idx === 0 || curDay !== prevDay
                     return (
-                      <div
-                        key={msg.id}
-                        className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
-                      >
+                      <div key={msg.id} className="space-y-2.5">
+                        {showDayDivider && (
+                          <div className="flex items-center justify-center py-1">
+                            <span className="px-3 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[10px] font-medium text-slate-400">
+                              {formatDayDivider(msg.sent_at)}
+                            </span>
+                          </div>
+                        )}
                         <div
-                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
-                            isOutbound
-                              ? isBotMsg
-                                ? 'bg-cyan-500/15 border border-cyan-400/40 text-white rounded-br-sm'
-                                : 'bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-white rounded-br-sm'
-                              : 'bg-[#0F1422] border border-white/10 text-slate-100 rounded-bl-sm'
-                          }`}
+                          className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
                         >
-                          <p
-                            className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1 ${
-                              isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
+                          <div
+                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
+                              isOutbound
+                                ? isBotMsg
+                                  ? 'bg-cyan-500/15 border border-cyan-400/40 text-white rounded-br-sm'
+                                  : 'bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-white rounded-br-sm'
+                                : 'bg-[#0F1422] border border-white/10 text-slate-100 rounded-bl-sm'
                             }`}
                           >
-                            {isBotMsg ? <Bot className="w-3 h-3" /> : null}
-                            <span>{msg.sender_name}</span>
-                          </p>
-                          <p className="whitespace-pre-wrap break-words">{msg.body}</p>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-500">
-                          <span>{formatShortTime(msg.sent_at)}</span>
-                          {isOutbound && msg.delivery_status === 'sent' && (
-                            <span className="inline-flex items-center gap-0.5 text-emerald-400">
-                              <Check className="w-3 h-3" /> Sent
-                            </span>
-                          )}
-                          {isOutbound && msg.delivery_status === 'failed' && (
-                            <span
-                              className="inline-flex items-center gap-0.5 text-rose-400"
-                              title={msg.error_message || 'Delivery failed'}
+                            <p
+                              className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1 ${
+                                isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
+                              }`}
                             >
-                              <AlertCircle className="w-3 h-3" />{' '}
-                              {msg.error_message || 'Not delivered'}
-                            </span>
-                          )}
-                          {isOutbound && msg.delivery_status === 'local_only' && (
-                            <span className="text-amber-400">Saved locally</span>
-                          )}
+                              {isBotMsg ? <Bot className="w-3 h-3" /> : null}
+                              <span>{msg.sender_name}</span>
+                            </p>
+                            <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-400">
+                            <span>{formatChatDateTime(msg.sent_at)}</span>
+                            {isOutbound && msg.delivery_status === 'sent' && (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                                <Check className="w-3 h-3" /> Sent
+                              </span>
+                            )}
+                            {isOutbound && msg.delivery_status === 'failed' && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-rose-400"
+                                title={msg.error_message || 'Delivery failed'}
+                              >
+                                <AlertCircle className="w-3 h-3" />{' '}
+                                {msg.error_message || 'Not delivered'}
+                              </span>
+                            )}
+                            {isOutbound && msg.delivery_status === 'local_only' && (
+                              <span className="text-amber-400">Saved locally</span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     )
