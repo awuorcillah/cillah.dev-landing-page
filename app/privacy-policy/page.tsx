@@ -21,8 +21,8 @@ export default function PrivacyPolicy() {
               <h1 className="font-heading font-light text-[36px] md:text-[52px] leading-tight text-[#F9F7F6] mb-4">
                 Privacy Policy
               </h1>
-              <p className="text-sm text-[#F9F7F6]/40 uppercase tracking-widest font-sans font-medium">
-                Last Updated: November 2026 &bull; Cillah AI Automation
+              <p className="text-sm text-[#F9F7F6]/50 uppercase tracking-widest font-sans font-medium">
+                Last Updated: November 30, 2026 &bull; Cillah AI Automation (cillah.dev)
               </p>
             </motion.div>
           </div>
@@ -31,128 +31,249 @@ export default function PrivacyPolicy() {
         {/* POLICY CONTENT */}
         <section className="pb-32 bg-[#1C1C1C]">
           <div className="container mx-auto max-w-3xl px-6">
-            <div className="prose prose-invert max-w-none space-y-12 font-sans font-light text-[17px] leading-relaxed text-[#F9F7F6]/70">
+            <div className="prose prose-invert max-w-none space-y-12 font-sans font-light text-[17px] leading-relaxed text-[#F9F7F6]/75">
               <div>
                 <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  1. Information We Collect
+                  1. Who We Are &amp; Information We Collect
                 </h2>
                 <p>
-                  Cillah AI Automation (&ldquo;Cillah&rdquo;, &ldquo;we&rdquo;, &ldquo;our&rdquo;) provides a multi-tenant SaaS
-                  business operating system for CRM, lead automation, and omnichannel marketing. We collect
-                  account registration information (name, email address, phone number, organization name),
-                  uploaded marketing media and documents, CRM lead records submitted via forms or messaging
-                  channels, and OAuth 2.0 credentials when authorized users explicitly connect third-party
-                  social media or productivity accounts.
+                  Cillah AI Automation (&ldquo;Cillah&rdquo;, &ldquo;cillah.dev&rdquo;, &ldquo;we&rdquo;,
+                  &ldquo;our&rdquo;) provides a multi-tenant software platform for CRM pipeline
+                  management, client booking, omnichannel social media publishing, and unified customer
+                  messaging. When you register or use our platform, we collect:
                 </p>
-              </div>
-
-              <div>
-                <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  2. Connected Social Media &amp; Third-Party OAuth Accounts
-                </h2>
-                <p className="mb-4">
-                  Authorized team members within a Cillah client organization may voluntarily connect their
-                  organization&apos;s third-party accounts through official OAuth 2.0 consent screens, including:
-                </p>
-                <ul className="list-disc pl-6 space-y-2">
+                <ul className="list-disc pl-6 space-y-2 mt-4">
                   <li>
-                    <strong className="text-[#F9F7F6]">Meta (Facebook Pages &amp; Instagram Business/Creator):</strong>{" "}
-                    Used strictly to list pages/accounts you manage, publish posts/media/Reels you author or
-                    schedule, and display campaign performance insights inside your organization&apos;s workspace.
+                    <strong className="text-[#F9F7F6]">Account &amp; Organization Information:</strong>{" "}
+                    Full name, business email address, phone number, organization name, and role
+                    permissions.
                   </li>
                   <li>
-                    <strong className="text-[#F9F7F6]">YouTube &amp; Google Services (Google Calendar, YouTube Data &amp; Analytics API):</strong>{" "}
-                    Used strictly to upload videos/Shorts you submit, display channel performance analytics,
-                    and manage consultation scheduling. Cillah&apos;s use and transfer of information received
-                    from Google APIs adheres to the{" "}
-                    <a
-                      href="https://developers.google.com/terms/api-services-user-data-policy"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#C9A66B] hover:underline"
-                    >
-                      Google API Services User Data Policy
-                    </a>
-                    , including the Limited Use requirements.
+                    <strong className="text-[#F9F7F6]">Workspace &amp; CRM Data:</strong> Customer
+                    inquiry records, consultation bookings, uploaded media/documents, and chat messages
+                    explicitly submitted or synced by authorized team members.
                   </li>
                   <li>
-                    <strong className="text-[#F9F7F6]">LinkedIn:</strong> Used strictly to publish posts and
-                    share links you explicitly submit on your authorized LinkedIn profile or organization page.
-                  </li>
-                  <li>
-                    <strong className="text-[#F9F7F6]">TikTok (Content Posting API):</strong> Used strictly to
-                    upload videos you explicitly submit to your TikTok drafts/inbox or feed.
-                  </li>
-                  <li>
-                    <strong className="text-[#F9F7F6]">WhatsApp Business:</strong> Used strictly for lead
-                    notifications, client messaging workflows, and status sharing configured by your organization.
+                    <strong className="text-[#F9F7F6]">Authorized OAuth 2.0 Credentials &amp; Connected Account Data:</strong>{" "}
+                    Access tokens, refresh tokens, account identifiers, and only the specific channel
+                    data authorized by you via official OAuth consent screens.
                   </li>
                 </ul>
               </div>
 
               <div>
                 <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  3. Data Security &amp; Multi-Tenant Isolation
+                  2. Google User Data &amp; Connected Third-Party Accounts
                 </h2>
-                <p>
-                  All OAuth access tokens and refresh tokens are encrypted at rest using AES-256-GCM encryption
-                  and isolated per organization using PostgreSQL Row Level Security (RLS). We never sell, rent,
-                  or share your social account data, tokens, or audience insights with third-party advertisers,
-                  and we never post to any connected channel without explicit action or scheduling by an
-                  authorized user in your organization.
+                <p className="mb-4">
+                  Authorized administrators within a Cillah client organization may voluntarily connect
+                  third-party accounts through official OAuth 2.0 consent screens. We access and use
+                  connected account data solely to deliver the user-facing features you explicitly
+                  enable:
                 </p>
+                <ul className="list-disc pl-6 space-y-3">
+                  <li>
+                    <strong className="text-[#F9F7F6]">Google &amp; YouTube APIs (YouTube Data API v3, YouTube Analytics API, Google Calendar API, and Gmail API):</strong>{" "}
+                    When you connect a Google account, Cillah accesses only the scopes you explicitly
+                    approve:
+                    <ul className="list-disc pl-6 space-y-1.5 mt-2 text-[15px] text-[#F9F7F6]/70">
+                      <li>
+                        <strong>YouTube:</strong> Upload videos and Shorts you author, display your
+                        channel&apos;s performance metrics inside your private Marketing Analytics view,
+                        and read/reply to comments on your own videos inside your Chats inbox.
+                      </li>
+                      <li>
+                        <strong>Gmail:</strong> Read incoming/outgoing email threads and send threaded
+                        replies you initiate inside your organization&apos;s unified Chats inbox.
+                      </li>
+                      <li>
+                        <strong>Google Calendar:</strong> Check real-time slot availability and create
+                        confirmed consultation events when a client books with you.
+                      </li>
+                    </ul>
+                    <p className="mt-2.5 text-[15px] text-[#F9F7F6]/80">
+                      Cillah&apos;s use and transfer to any other app of information received from Google
+                      APIs strictly adheres to the{" "}
+                      <a
+                        href="https://developers.google.com/terms/api-services-user-data-policy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#C9A66B] hover:underline font-medium"
+                      >
+                        Google API Services User Data Policy
+                      </a>
+                      , including the <strong className="text-[#F9F7F6]">Limited Use</strong>{" "}
+                      requirements. We do <strong className="text-[#F9F7F6]">not</strong> use Google user
+                      data for advertising, do <strong className="text-[#F9F7F6]">not</strong> sell or
+                      transfer Google user data to third-party data brokers, and do{" "}
+                      <strong className="text-[#F9F7F6]">not</strong> use Google Workspace or Google API
+                      data to develop, improve, or train generalized artificial intelligence (AI) or
+                      machine learning (ML) models.
+                    </p>
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Meta (Facebook Pages &amp; Instagram Business/Creator):</strong>{" "}
+                    Used strictly to list Pages/accounts you manage, publish posts/media/Reels you author
+                    or schedule, display performance insights, and read/reply to DMs and post comments in
+                    your organization&apos;s Chats inbox.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Microsoft Outlook / Microsoft 365:</strong> Used
+                    strictly to read email threads and send replies you initiate inside your
+                    organization&apos;s Chats inbox.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">LinkedIn &amp; TikTok:</strong> Used strictly to
+                    publish posts or upload videos you explicitly submit to your authorized account.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">WhatsApp Business:</strong> Used strictly for lead
+                    notifications, client messaging workflows, and customer chat replies configured by
+                    your organization.
+                  </li>
+                </ul>
+              </div>
+
+              <div id="data-protection" className="scroll-mt-32">
+                <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
+                  3. Data Protection Mechanisms for Sensitive &amp; Google User Data
+                </h2>
+                <p className="mb-4">
+                  Comprehensive technical, administrative, and organizational security procedures are in
+                  place to protect the confidentiality, integrity, and availability of your sensitive
+                  data and Google user data:
+                </p>
+                <ul className="list-disc pl-6 space-y-3">
+                  <li>
+                    <strong className="text-[#F9F7F6]">Encryption in Transit (TLS/HTTPS):</strong> All
+                    data transmitted between your browser, Cillah servers, databases, storage buckets,
+                    and Google/third-party APIs is encrypted in transit using HTTPS over TLS 1.2+ (and
+                    TLS 1.3 where supported) with HSTS enforced.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Encryption at Rest (AES-256-GCM &amp; AES-256):</strong>{" "}
+                    We use strong encryption to protect your sensitive information at rest. All Google
+                    and third-party OAuth 2.0 access tokens and refresh tokens are encrypted at the
+                    application layer using authenticated <strong className="text-[#F9F7F6]">AES-256-GCM</strong>{" "}
+                    encryption with unique per-token initialization vectors before storage, in addition
+                    to <strong className="text-[#F9F7F6]">AES-256</strong> full-disk database and object
+                    storage encryption.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Strict Multi-Tenant Isolation &amp; Role-Based Access Control (RBAC):</strong>{" "}
+                    Every organization&apos;s data is isolated in PostgreSQL using Row Level Security
+                    (RLS) policies and server-side authentication verification. Only authenticated users
+                    assigned to a specific organization and department role (e.g., Marketing Admin,
+                    Publisher, Sales Agent) can access authorized features for that organization.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Cryptographic OAuth &amp; Session Protections:</strong>{" "}
+                    Every OAuth 2.0 handshake uses short-lived, HMAC-SHA256 cryptographically signed{" "}
+                    <code>state</code> parameters (and PKCE where applicable) to prevent CSRF and
+                    cross-tenant token injection. Authenticated sessions rely on secure, HTTP-only
+                    cookies.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Isolated Secret Management &amp; Least Privilege:</strong>{" "}
+                    OAuth client secrets, encryption keys, and database service credentials are stored
+                    exclusively in encrypted server-side environment vaults and are never exposed to
+                    client-side code or public repositories. Internal administrative access follows the
+                    principle of least privilege.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Ongoing Security Procedures &amp; Incident Response:</strong>{" "}
+                    We maintain access audit trails, automated OAuth token expiry and secure refresh
+                    handling, routine dependency patching, and incident response procedures to detect,
+                    contain, and remediate unauthorized access. We never post, send emails, or modify
+                    connected accounts without explicit action or configuration by an authorized user.
+                  </li>
+                </ul>
               </div>
 
               <div id="data-deletion" className="scroll-mt-32">
                 <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  4. Revoking Access &amp; Data Deletion Instructions
+                  4. Data Retention, Revoking Access &amp; Deletion Instructions
                 </h2>
                 <p className="mb-4">
-                  You remain in full control of your connected accounts and stored data at all times:
+                  We retain Google user data and workspace records only for as long as necessary to
+                  provide your active workspace services, or until you disconnect an account or request
+                  deletion. You remain in full control of your data at all times:
                 </p>
-                <ul className="list-disc pl-6 space-y-2">
+                <ul className="list-disc pl-6 space-y-2.5">
                   <li>
                     <strong className="text-[#F9F7F6]">Instant In-App Disconnect:</strong> Open{" "}
-                    <em>Marketing → Connected Accounts</em> in your Cillah dashboard and click{" "}
-                    <strong>Disconnect</strong> on any connected Instagram, Facebook, LinkedIn, YouTube,
-                    TikTok, or WhatsApp account. Your encrypted OAuth tokens are permanently deleted immediately.
+                    <em>Marketing &rarr; Connected Accounts</em> in your Cillah dashboard and click{" "}
+                    <strong>Disconnect</strong> on any connected Google, YouTube, Gmail, Outlook,
+                    Instagram, Facebook, LinkedIn, TikTok, or WhatsApp account. Your encrypted OAuth
+                    access and refresh tokens are permanently deleted from our database immediately.
                   </li>
                   <li>
                     <strong className="text-[#F9F7F6]">Provider-Side Revocation:</strong> You may revoke
-                    Cillah&apos;s permissions at any time in your Facebook Business Integrations, Google Account
-                    Security Permissions, LinkedIn Permitted Services, or TikTok App Permissions settings.
+                    Cillah&apos;s access to your Google account at any time via{" "}
+                    <a
+                      href="https://myaccount.google.com/permissions"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#C9A66B] hover:underline"
+                    >
+                      Google Account Security Permissions
+                    </a>
+                    , or revoke Meta, Microsoft, LinkedIn, or TikTok permissions directly in those
+                    platforms&apos; security settings.
                   </li>
                   <li>
-                    <strong className="text-[#F9F7F6]">Full Account &amp; Data Deletion Request:</strong> Email{" "}
+                    <strong className="text-[#F9F7F6]">Full Organization &amp; Data Deletion:</strong>{" "}
+                    Organization Administrators can permanently delete their entire organization and wipe
+                    all associated data directly from <em>Organization Settings &rarr; Delete Organization</em>,
+                    or email{" "}
                     <a href="mailto:atulah@cillah.dev" className="text-[#C9A66B] hover:underline">
                       atulah@cillah.dev
                     </a>{" "}
-                    with the subject <em>&ldquo;Data Deletion Request&rdquo;</em> and your registered account email.
-                    We permanently erase all associated account data, media uploads, and tokens within 48 hours.
+                    with the subject <em>&ldquo;Data Deletion Request&rdquo;</em> and your registered
+                    account email. All associated account records, synced messages, media uploads, and
+                    encrypted tokens are permanently erased within 48 hours.
                   </li>
                 </ul>
               </div>
 
               <div>
                 <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  5. Infrastructure &amp; Sub-Processors
+                  5. Data Sharing &amp; Infrastructure Sub-Processors
                 </h2>
                 <p>
-                  We operate on enterprise cloud providers including Supabase (database &amp; encrypted storage),
-                  Vercel (application hosting), Safaricom Daraja (M-Pesa billing), and Resend (transactional email).
+                  We do not sell, rent, or trade your personal information or Google user data. We share
+                  data strictly with trusted, security-vetted infrastructure sub-processors solely as
+                  necessary to operate and secure the Cillah platform: Supabase (encrypted PostgreSQL
+                  database and authentication), Vercel (application hosting), Cloudflare R2 (encrypted
+                  media storage), Safaricom Daraja and Paystack (payment processing), and Resend
+                  (transactional email delivery). We may also disclose data only if strictly required by
+                  applicable law.
                 </p>
               </div>
 
               <div>
                 <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
-                  6. Contact Us
+                  6. Policy Updates &amp; Contact Us
                 </h2>
+                <p className="mb-4">
+                  We keep this Privacy Policy current. If we make material changes to how we access, use,
+                  store, or protect Google user data or personal information, we will update the
+                  &ldquo;Last Updated&rdquo; date above and notify active users via email or an in-app
+                  notification prior to the changes taking effect.
+                </p>
                 <p>
-                  Cillah AI Automation (Registered in Kenya &bull; BN-5559Q2JL)
+                  <strong className="text-[#F9F7F6]">Cillah AI Automation</strong> (Registered in Kenya
+                  &bull; BN-5559Q2JL)
                   <br />
                   Nairobi, Kenya
                   <br />
-                  <a href="mailto:atulah@cillah.dev" className="text-[#C9A66B] hover:underline mt-2 inline-block">
+                  Website:{" "}
+                  <a href="https://www.cillah.dev" className="text-[#C9A66B] hover:underline">
+                    https://www.cillah.dev
+                  </a>
+                  <br />
+                  Privacy &amp; Security Contact:{" "}
+                  <a href="mailto:atulah@cillah.dev" className="text-[#C9A66B] hover:underline">
                     atulah@cillah.dev
                   </a>
                 </p>
