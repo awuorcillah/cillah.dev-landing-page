@@ -19,7 +19,6 @@ import {
   Hand,
   Sparkles,
   ChevronDown,
-  Plus,
   Filter,
   X,
   Clock,
@@ -329,9 +328,7 @@ export default function MarketingInboxView({
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false)
-  const [connectMenuOpen, setConnectMenuOpen] = useState(false)
   const filterMenuRef = useRef<HTMLDivElement>(null)
-  const connectMenuRef = useRef<HTMLDivElement>(null)
 
   const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode>('all')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
@@ -354,9 +351,6 @@ export default function MarketingInboxView({
     function handleOutside(e: MouseEvent) {
       if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
         setFilterDropdownOpen(false)
-      }
-      if (connectMenuRef.current && !connectMenuRef.current.contains(e.target as Node)) {
-        setConnectMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', handleOutside)
@@ -529,17 +523,6 @@ export default function MarketingInboxView({
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
   }, [messages])
-
-  const startOAuthConnect = (provider: 'meta' | 'youtube' | 'gmail' | 'outlook' | 'linkedin' | 'tiktok') => {
-    setConnectMenuOpen(false)
-    const returnTo =
-      typeof window !== 'undefined'
-        ? `${window.location.pathname}?marketing_tab=inbox`
-        : '/admin/marketing?marketing_tab=inbox'
-    window.location.href = `/api/marketing/oauth/${provider}/connect?org=${encodeURIComponent(
-      organizationSlug
-    )}&includeMessaging=true&returnTo=${encodeURIComponent(returnTo)}`
-  }
 
   const toggleChannelSelection = (ch: string) => {
     setSelectedChannels((prev) =>
@@ -787,10 +770,7 @@ export default function MarketingInboxView({
             <div className="relative" ref={filterMenuRef}>
               <button
                 type="button"
-                onClick={() => {
-                  setFilterDropdownOpen((o) => !o)
-                  setConnectMenuOpen(false)
-                }}
+                onClick={() => setFilterDropdownOpen((o) => !o)}
                 className={`inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
                   filterDropdownOpen || selectedChannels.length > 0 || selectedAccounts.length > 0
                     ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
@@ -954,120 +934,6 @@ export default function MarketingInboxView({
               </span>
             )}
           </div>
-
-          {/* Right: Single Clean "+ Connect ▾" Dropdown */}
-          {permissions.canPublishDirectly && (
-            <div className="relative" ref={connectMenuRef}>
-              <button
-                type="button"
-                onClick={() => {
-                  setConnectMenuOpen((o) => !o)
-                  setFilterDropdownOpen(false)
-                }}
-                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] text-xs font-black shadow-md shadow-[#C9A66B]/20 transition-all cursor-pointer"
-              >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Connect</span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform ${
-                    connectMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              {connectMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-1">
-                  <div className="px-2.5 py-1.5 border-b border-white/[0.07]">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
-                      Connect Channel, Page or Email
-                    </p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      Add multiple IG/FB pages, Gmail, Outlook, YouTube, or WhatsApp accounts.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => startOAuthConnect('gmail')}
-                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 mt-1 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-white">Gmail / Google Workspace</p>
-                      <p className="text-[10px] text-slate-400">
-                        Connect one or more Gmail inboxes (read &amp; reply)
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => startOAuthConnect('outlook')}
-                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 mt-1 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-white">Outlook / Microsoft 365</p>
-                      <p className="text-[10px] text-slate-400">
-                        Connect Outlook, Hotmail, or Microsoft 365 mailboxes
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => startOAuthConnect('meta')}
-                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500 mt-1 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-white">
-                        Instagram &amp; Facebook Pages
-                      </p>
-                      <p className="text-[10px] text-slate-400">
-                        Connect or add more IG &amp; FB pages (DMs + Comments)
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => startOAuthConnect('youtube')}
-                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
-                  >
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 mt-1 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-white">YouTube Channel</p>
-                      <p className="text-[10px] text-slate-400">
-                        Connect or add a channel for video comments &amp; replies
-                      </p>
-                    </div>
-                  </button>
-
-                  {onOpenConnections && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConnectMenuOpen(false)
-                        onOpenConnections()
-                      }}
-                      className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
-                    >
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
-                      <div>
-                        <p className="text-xs font-bold text-white">
-                          WhatsApp, TikTok &amp; LinkedIn
-                        </p>
-                        <p className="text-[10px] text-slate-400">
-                          Manage WhatsApp, TikTok, LinkedIn &amp; remove accounts
-                        </p>
-                      </div>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Second Row: Handler Filter + Open/Resolved/All */}

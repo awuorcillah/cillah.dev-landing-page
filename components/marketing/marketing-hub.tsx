@@ -15,6 +15,7 @@ import {
   Link2,
   Share2,
   MessageSquare,
+  Plus,
 } from 'lucide-react'
 import MarketingPostComposer from '@/components/marketing/marketing-post-composer'
 import MarketingInboxView from '@/components/marketing/marketing-inbox-view'
@@ -475,110 +476,215 @@ export default function MarketingHub({
             )}
           </div>
 
-          {/* 2. CHANNEL DROPDOWN (Right next to Action!) */}
-          <div className="relative min-w-0 sm:flex-initial" ref={channelDropdownRef}>
-            <button
-              type="button"
-              onClick={() => {
-                setChannelDropdownOpen((o) => !o)
-                setDropdownOpen(false)
-              }}
-              className={`w-full sm:w-auto inline-flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer min-w-0 ${
-                channelDropdownOpen || selectedChannels.length > 0
-                  ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
-                  : 'bg-[#0F1422] border-white/10 text-white hover:border-[#C9A66B]/50'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0 truncate">
-                <Share2 className="w-3.5 h-3.5 text-[#C9A66B] shrink-0" />
-                <span className="truncate">
-                  Channel{selectedChannels.length > 0 ? ` (${selectedChannels.length})` : ''}
-                </span>
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
-                  channelDropdownOpen ? 'rotate-180 text-[#C9A66B]' : ''
+          {/* 2. CHANNEL DROPDOWN (on Post) OR "+ CONNECT ▾" DROPDOWN (on Chats & other views!) */}
+          {activeAction === 'post' ? (
+            <div className="relative min-w-0 sm:flex-initial" ref={channelDropdownRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelDropdownOpen((o) => !o)
+                  setDropdownOpen(false)
+                }}
+                className={`w-full sm:w-auto inline-flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer min-w-0 ${
+                  channelDropdownOpen || selectedChannels.length > 0
+                    ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
+                    : 'bg-[#0F1422] border-white/10 text-white hover:border-[#C9A66B]/50'
                 }`}
-              />
-            </button>
-
-            {channelDropdownOpen && (
-              <div className="absolute right-0 sm:left-0 sm:right-auto top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] max-h-[65vh] overflow-y-auto z-50 rounded-xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-1.5 space-y-0.5">
-                <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.07] mb-1 sticky top-0 bg-[#0E131F]">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
-                    Select Channels
+              >
+                <span className="inline-flex items-center gap-1.5 sm:gap-2 min-w-0 truncate">
+                  <Share2 className="w-3.5 h-3.5 text-[#C9A66B] shrink-0" />
+                  <span className="truncate">
+                    Channel{selectedChannels.length > 0 ? ` (${selectedChannels.length})` : ''}
                   </span>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedChannels(ACTIVE_MARKETING_CHANNELS.map((c) => c.id))
-                      }
-                      className="text-slate-300 hover:text-white font-semibold cursor-pointer"
-                    >
-                      All
-                    </button>
-                    {selectedChannels.length > 0 && (
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                    channelDropdownOpen ? 'rotate-180 text-[#C9A66B]' : ''
+                  }`}
+                />
+              </button>
+
+              {channelDropdownOpen && (
+                <div className="absolute right-0 sm:left-0 sm:right-auto top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] max-h-[65vh] overflow-y-auto z-50 rounded-xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-1.5 space-y-0.5">
+                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.07] mb-1 sticky top-0 bg-[#0E131F]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                      Select Channels
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px]">
                       <button
                         type="button"
-                        onClick={() => setSelectedChannels([])}
-                        className="text-[#C9A66B] hover:underline font-semibold cursor-pointer"
+                        onClick={() =>
+                          setSelectedChannels(ACTIVE_MARKETING_CHANNELS.map((c) => c.id))
+                        }
+                        className="text-slate-300 hover:text-white font-semibold cursor-pointer"
                       >
-                        Clear
+                        All
                       </button>
-                    )}
-                  </div>
-                </div>
-
-                {ACTIVE_MARKETING_CHANNELS.map((channel) => {
-                  const isSelected = selectedChannels.includes(channel.id)
-                  const isLive =
-                    channel.category === 'website' ||
-                    (connectedChannelIds as string[]).includes(channel.id)
-                  return (
-                    <button
-                      key={channel.id}
-                      type="button"
-                      disabled={!permissions.canUploadAndDraft}
-                      onClick={() => {
-                        toggleChannel(channel.id)
-                        if (activeAction !== 'post') selectActionTab('post')
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#C9A66B]/15 text-white font-semibold'
-                          : 'text-slate-200 hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
-                            isSelected
-                              ? 'bg-[#C9A66B] border-[#C9A66B] text-slate-950 font-bold'
-                              : 'border-slate-600 bg-slate-950'
-                          }`}
+                      {selectedChannels.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedChannels([])}
+                          className="text-[#C9A66B] hover:underline font-semibold cursor-pointer"
                         >
-                          {isSelected ? '✓' : ''}
-                        </span>
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: channel.accentHex }}
-                        />
-                        <span className="truncate">{channel.label}</span>
-                      </div>
-                      <span
-                        className={`text-[10px] font-bold shrink-0 ${
-                          isLive ? 'text-emerald-400' : 'text-amber-400/70'
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {ACTIVE_MARKETING_CHANNELS.map((channel) => {
+                    const isSelected = selectedChannels.includes(channel.id)
+                    const isLive =
+                      channel.category === 'website' ||
+                      (connectedChannelIds as string[]).includes(channel.id)
+                    return (
+                      <button
+                        key={channel.id}
+                        type="button"
+                        disabled={!permissions.canUploadAndDraft}
+                        onClick={() => {
+                          toggleChannel(channel.id)
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#C9A66B]/15 text-white font-semibold'
+                            : 'text-slate-200 hover:bg-white/[0.06]'
                         }`}
                       >
-                        {isLive ? 'Live' : 'Link'}
-                      </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
+                              isSelected
+                                ? 'bg-[#C9A66B] border-[#C9A66B] text-slate-950 font-bold'
+                                : 'border-slate-600 bg-slate-950'
+                            }`}
+                          >
+                            {isSelected ? '✓' : ''}
+                          </span>
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: channel.accentHex }}
+                          />
+                          <span className="truncate">{channel.label}</span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold shrink-0 ${
+                            isLive ? 'text-emerald-400' : 'text-amber-400/70'
+                          }`}
+                        >
+                          {isLive ? 'Live' : 'Link'}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ) : permissions.canPublishDirectly ? (
+            <div className="relative min-w-0 sm:flex-initial" ref={channelDropdownRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setChannelDropdownOpen((o) => !o)
+                  setDropdownOpen(false)
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-between sm:justify-start gap-1.5 h-10 px-3.5 sm:px-4 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] text-xs font-black shadow-md shadow-[#C9A66B]/20 transition-all cursor-pointer min-w-0"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+                  <span className="truncate">Connect</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    channelDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {channelDropdownOpen && (
+                <div className="absolute right-0 sm:left-0 sm:right-auto top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-1">
+                  <div className="px-2.5 py-1.5 border-b border-white/[0.07]">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                      Connect Channel, Page or Email
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Add multiple IG/FB pages, Gmail, Outlook, YouTube, or WhatsApp accounts.
+                    </p>
+                  </div>
+
+                  {(
+                    [
+                      {
+                        provider: 'gmail',
+                        dot: 'bg-rose-500',
+                        title: 'Gmail / Google Workspace',
+                        desc: 'Connect one or more Gmail inboxes (read & reply)',
+                      },
+                      {
+                        provider: 'outlook',
+                        dot: 'bg-indigo-500',
+                        title: 'Outlook / Microsoft 365',
+                        desc: 'Connect Outlook, Hotmail, or Microsoft 365 mailboxes',
+                      },
+                      {
+                        provider: 'meta',
+                        dot: 'bg-pink-500',
+                        title: 'Instagram & Facebook Pages',
+                        desc: 'Connect or add more IG & FB pages (DMs + Comments)',
+                      },
+                      {
+                        provider: 'youtube',
+                        dot: 'bg-red-500',
+                        title: 'YouTube Channel',
+                        desc: 'Connect or add a channel for video comments & replies',
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.provider}
+                      type="button"
+                      onClick={() => {
+                        setChannelDropdownOpen(false)
+                        const returnTo =
+                          typeof window !== 'undefined'
+                            ? `${window.location.pathname}?marketing_tab=${activeAction}`
+                            : `/admin/marketing?marketing_tab=${activeAction}`
+                        window.location.href = `/api/marketing/oauth/${item.provider}/connect?org=${encodeURIComponent(
+                          organizationSlug
+                        )}&includeMessaging=true&returnTo=${encodeURIComponent(returnTo)}`
+                      }}
+                      className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-full ${item.dot} mt-1 shrink-0`} />
+                      <div>
+                        <p className="text-xs font-bold text-white">{item.title}</p>
+                        <p className="text-[10px] text-slate-400">{item.desc}</p>
+                      </div>
                     </button>
-                  )
-                })}
-              </div>
-            )}
-          </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChannelDropdownOpen(false)
+                      selectActionTab('connections')
+                    }}
+                    className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-white">
+                        WhatsApp, TikTok &amp; LinkedIn
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        Manage WhatsApp, TikTok, LinkedIn &amp; remove accounts
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
 
         {/* Admin-only Agent filter (Access badge lives cleanly under Profile Avatar) */}
