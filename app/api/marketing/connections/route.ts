@@ -39,6 +39,15 @@ export async function GET(request: NextRequest) {
       requiredEnv: ['META_APP_ID', 'META_APP_SECRET'],
       portalUrl: 'https://developers.facebook.com/apps/',
     },
+    instagram: {
+      configured: Boolean(
+        (process.env.INSTAGRAM_APP_ID || process.env.META_APP_ID) &&
+          (process.env.INSTAGRAM_APP_SECRET || process.env.META_APP_SECRET)
+      ),
+      callbackUrl: `${origin}/api/marketing/oauth/instagram/callback`,
+      requiredEnv: ['INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET'],
+      portalUrl: 'https://developers.facebook.com/apps/',
+    },
     linkedin: {
       configured: Boolean(process.env.LINKEDIN_CLIENT_ID && process.env.LINKEDIN_CLIENT_SECRET),
       callbackUrl: `${origin}/api/marketing/oauth/linkedin/callback`,

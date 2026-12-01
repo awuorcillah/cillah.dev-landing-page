@@ -615,6 +615,18 @@ export default function MarketingHub({
                   {(
                     [
                       {
+                        provider: 'instagram',
+                        dot: 'bg-pink-500',
+                        title: 'Instagram (Log in with Username)',
+                        desc: 'Sign directly into any Instagram Business/Creator account — no Facebook required',
+                      },
+                      {
+                        provider: 'meta',
+                        dot: 'bg-blue-500',
+                        title: 'Facebook Pages (Log in with Facebook)',
+                        desc: 'Connect Facebook Pages & linked IG accounts (click Edit settings to add more)',
+                      },
+                      {
                         provider: 'gmail',
                         dot: 'bg-rose-500',
                         title: 'Gmail / Google Workspace',
@@ -625,12 +637,6 @@ export default function MarketingHub({
                         dot: 'bg-indigo-500',
                         title: 'Outlook / Microsoft 365',
                         desc: 'Connect Outlook, Hotmail, or Microsoft 365 mailboxes',
-                      },
-                      {
-                        provider: 'meta',
-                        dot: 'bg-pink-500',
-                        title: 'Instagram & Facebook Pages',
-                        desc: 'Connect or add more IG & FB pages (DMs + Comments)',
                       },
                       {
                         provider: 'youtube',

@@ -669,36 +669,46 @@ export async function syncOrganizationInbox(
         throw new Error('Reconnect Instagram via Connect to refresh access token.')
       }
       const igId = igConn.account_id
+      const isDirectIgLogin = (igConn.metadata as any)?.auth_method === 'instagram_login'
       const linkedPageId = String(
         (igConn.metadata as any)?.linked_fb_page_id ||
           (igConn.metadata as any)?.page_id ||
-          fbConns[0]?.account_id ||
+          (!isDirectIgLogin ? fbConns[0]?.account_id : '') ||
           ''
       ).trim()
-      const matchedFb = fbConns.find((f) => String(f.account_id) === linkedPageId)
+      const matchedFb = !isDirectIgLogin
+        ? fbConns.find((f) => String(f.account_id) === linkedPageId)
+        : undefined
       const dmToken = matchedFb?.access_token_enc
         ? decryptToken(matchedFb.access_token_enc) || token
         : token
 
-      // 2a. Instagram DMs via linked Facebook Page (includes BOTH incoming and outgoing messages!)
-      if (linkedPageId) {
-        const igDmRes = await fetch(
-          `https://graph.facebook.com/v21.0/${encodeURIComponent(
+      // 2a. Instagram DMs (supports BOTH Direct Instagram Login via graph.instagram.com AND Facebook-linked Pages!)
+      const dmEndpoint = isDirectIgLogin
+        ? `https://graph.instagram.com/v21.0/me/conversations?fields=id,updated_time,participants,messages.limit(20){id,message,from,to,created_time}&limit=20&access_token=${encodeURIComponent(
+            token
+          )}`
+        : linkedPageId
+        ? `https://graph.facebook.com/v21.0/${encodeURIComponent(
             linkedPageId
           )}/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(20){id,message,from,to,created_time}&limit=20&access_token=${encodeURIComponent(
             dmToken
-          )}`,
-          { cache: 'no-store' }
-        )
+          )}`
+        : null
+
+      if (dmEndpoint) {
+        const igDmRes = await fetch(dmEndpoint, { cache: 'no-store' })
         const igDmJson = await igDmRes.json().catch(() => ({}))
         if (igDmRes.ok && Array.isArray(igDmJson.data)) {
           const ownHandle = (igConn.account_handle || '').replace(/^@/, '').toLowerCase()
+          const appScopedId = String((igConn.metadata as any)?.app_scoped_id || '')
           for (const conv of igDmJson.data) {
             const participants: any[] = conv?.participants?.data || []
             const other =
               participants.find(
                 (p) =>
                   String(p.id) !== String(igId) &&
+                  String(p.id) !== appScopedId &&
                   String(p.id) !== String(linkedPageId) &&
                   (!ownHandle || String(p.username || '').toLowerCase() !== ownHandle)
               ) || participants[0]
@@ -710,7 +720,8 @@ export async function syncOrganizationInbox(
                 const fromUser = String(m?.from?.username || '').toLowerCase()
                 const isOutbound =
                   fromId === String(igId) ||
-                  fromId === String(linkedPageId) ||
+                  (Boolean(appScopedId) && fromId === appScopedId) ||
+                  (Boolean(linkedPageId) && fromId === String(linkedPageId)) ||
                   (Boolean(ownHandle) && fromUser === ownHandle)
                 return {
                   external_message_id: String(m.id),
@@ -739,8 +750,8 @@ export async function syncOrganizationInbox(
                   metadata: {
                     conversation_id: conv.id,
                     ig_id: igId,
-                    page_id: linkedPageId,
-                    linked_fb_page_id: linkedPageId,
+                    auth_method: isDirectIgLogin ? 'instagram_login' : 'facebook_login',
+                    ...(linkedPageId ? { page_id: linkedPageId, linked_fb_page_id: linkedPageId } : {}),
                     account_name: igConn.account_handle || igConn.account_name,
                   },
                 },
@@ -758,14 +769,16 @@ export async function syncOrganizationInbox(
       }
 
       // 2b. Instagram Media Comments
-      const mediaRes = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(
-          igId
-        )}/media?fields=id,caption,permalink,comments.limit(15){id,text,username,timestamp,replies.limit(10){id,text,username,timestamp}}&limit=10&access_token=${encodeURIComponent(
-          token
-        )}`,
-        { cache: 'no-store' }
-      )
+      const mediaUrl = isDirectIgLogin
+        ? `https://graph.instagram.com/v21.0/me/media?fields=id,caption,permalink,comments.limit(15){id,text,username,timestamp,replies.limit(10){id,text,username,timestamp}}&limit=10&access_token=${encodeURIComponent(
+            token
+          )}`
+        : `https://graph.facebook.com/v21.0/${encodeURIComponent(
+            igId
+          )}/media?fields=id,caption,permalink,comments.limit(15){id,text,username,timestamp,replies.limit(10){id,text,username,timestamp}}&limit=10&access_token=${encodeURIComponent(
+            token
+          )}`
+      const mediaRes = await fetch(mediaUrl, { cache: 'no-store' })
       const mediaJson = await mediaRes.json().catch(() => ({}))
       if (mediaRes.ok && Array.isArray(mediaJson.data)) {
         const ownHandle = (igConn.account_handle || '').replace(/^@/, '').toLowerCase()
@@ -1522,21 +1535,24 @@ export async function dispatchInboxReply(
     }
   }
 
-  // 3. Instagram Business (DM or Comment)
+  // 3. Instagram Business (DM or Comment — supports Direct Instagram Login & Facebook-linked Pages!)
   if (thread.channel === 'instagram') {
     const token = decryptToken(socialConn.access_token_enc)
     if (!token) {
       return {
         externalMessageId: fallbackId,
         deliveryStatus: 'failed',
-        errorMessage: 'Instagram token expired. Reconnect Meta in Connected Accounts.',
+        errorMessage: 'Instagram token expired. Reconnect Instagram via + Connect.',
       }
     }
+    const isDirectIgLogin =
+      (socialConn.metadata as any)?.auth_method === 'instagram_login' ||
+      thread.metadata?.auth_method === 'instagram_login'
+    const graphHost = isDirectIgLogin ? 'https://graph.instagram.com' : 'https://graph.facebook.com'
+
     if (thread.thread_type === 'comment' && thread.metadata?.comment_id) {
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(
-          String(thread.metadata.comment_id)
-        )}/replies`,
+        `${graphHost}/v21.0/${encodeURIComponent(String(thread.metadata.comment_id))}/replies`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1551,6 +1567,30 @@ export async function dispatchInboxReply(
         externalMessageId: fallbackId,
         deliveryStatus: 'failed',
         errorMessage: json?.error?.message || 'Instagram rejected the comment reply.',
+      }
+    }
+
+    if (thread.contact_id && isDirectIgLogin) {
+      const res = await fetch('https://graph.instagram.com/v21.0/me/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: thread.contact_id },
+          message: { text: replyText },
+          access_token: token,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && (json.message_id || json.id)) {
+        return {
+          externalMessageId: String(json.message_id || json.id),
+          deliveryStatus: 'sent',
+        }
+      }
+      return {
+        externalMessageId: fallbackId,
+        deliveryStatus: 'failed',
+        errorMessage: json?.error?.message || 'Instagram Direct DM API rejected the reply.',
       }
     }
 

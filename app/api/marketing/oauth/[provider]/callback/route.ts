@@ -278,6 +278,107 @@ export async function GET(
     }
 
     // ────────────────────────────────────────────────────────────────────────
+    // 1b. DIRECT INSTAGRAM BUSINESS LOGIN (Username & Password — No FB Page Required!)
+    // ────────────────────────────────────────────────────────────────────────
+    if (provider === 'instagram') {
+      const igAppId = (process.env.INSTAGRAM_APP_ID || process.env.META_APP_ID || '').trim()
+      const igAppSecret = (
+        process.env.INSTAGRAM_APP_SECRET ||
+        process.env.META_APP_SECRET ||
+        ''
+      ).trim()
+
+      const shortRes = await fetch('https://api.instagram.com/oauth/access_token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: igAppId,
+          client_secret: igAppSecret,
+          grant_type: 'authorization_code',
+          redirect_uri: callbackUrl,
+          code,
+        }),
+      })
+      const shortData = await shortRes.json().catch(() => ({}))
+      if (!shortRes.ok || !shortData.access_token) {
+        throw new Error(
+          shortData?.error_message ||
+            shortData?.error?.message ||
+            'Instagram direct login token exchange failed. Check INSTAGRAM_APP_ID, INSTAGRAM_APP_SECRET, and your Redirect URI in Meta Developers.'
+        )
+      }
+
+      // Exchange for 60-day long-lived Instagram User Access Token
+      const longUrl = new URL('https://graph.instagram.com/access_token')
+      longUrl.searchParams.set('grant_type', 'ig_exchange_token')
+      longUrl.searchParams.set('client_secret', igAppSecret)
+      longUrl.searchParams.set('access_token', shortData.access_token)
+      const longRes = await fetch(longUrl.toString())
+      const longData = await longRes.json().catch(() => ({}))
+
+      const accessToken = String(longData.access_token || shortData.access_token)
+      const expiresAt = longData.expires_in
+        ? new Date(Date.now() + Number(longData.expires_in) * 1000).toISOString()
+        : new Date(Date.now() + 55 * 24 * 60 * 60 * 1000).toISOString()
+
+      const meRes = await fetch(
+        `https://graph.instagram.com/v21.0/me?fields=user_id,id,username,name,profile_picture_url&access_token=${encodeURIComponent(
+          accessToken
+        )}`
+      )
+      const meData = await meRes.json().catch(() => ({}))
+      const igAccountId = String(meData.user_id || meData.id || shortData.user_id || '').trim()
+      if (!igAccountId) {
+        throw new Error(
+          meData?.error?.message ||
+            'Could not read Instagram Business/Creator profile. Make sure this Instagram account is set to Professional (Business or Creator).'
+        )
+      }
+
+      const username = String(meData.username || '').trim()
+      const displayName = String(meData.name || username || 'Instagram Account').trim()
+
+      const { error: dbErr } = await db
+        .from('marketing_social_connections')
+        .upsert(
+          {
+            organization_slug: state.org,
+            provider: 'meta',
+            channel: 'instagram',
+            account_id: igAccountId,
+            account_name: displayName,
+            account_handle: username ? `@${username.replace(/^@/, '')}` : null,
+            account_avatar_url: meData.profile_picture_url || null,
+            access_token_enc: encryptToken(accessToken),
+            token_expires_at: expiresAt,
+            scopes: [
+              'instagram_business_basic',
+              'instagram_business_manage_messages',
+              'instagram_business_manage_comments',
+              'instagram_business_content_publish',
+            ],
+            metadata: {
+              auth_method: 'instagram_login',
+              api_base: 'https://graph.instagram.com',
+              ig_user_id: igAccountId,
+              app_scoped_id: meData.id ? String(meData.id) : null,
+            },
+            connected_by: state.email,
+            status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          },
+          { onConflict: 'organization_slug,channel,account_id' }
+        )
+
+      if (dbErr) throw new Error(dbErr.message)
+
+      return redirectBack(origin, returnTo, {
+        oauth_success: `Instagram connected (${username ? `@${username}` : displayName})!`,
+      })
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
     // 2. LINKEDIN
     // ────────────────────────────────────────────────────────────────────────
     if (provider === 'linkedin') {

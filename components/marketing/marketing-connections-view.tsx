@@ -48,6 +48,7 @@ export interface SanitizedSocialConnection {
 
 export interface ProviderReadinessMap {
   meta?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  instagram?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   linkedin?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   youtube?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   tiktok?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
@@ -69,8 +70,20 @@ interface MarketingConnectionsViewProps {
 
 const OAUTH_PROVIDERS = [
   {
+    id: 'instagram' as const,
+    name: 'Instagram (Direct Username Login)',
+    channels: ['instagram'],
+    accent: '#E1306C',
+    badgeClass: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
+    description:
+      'Log in directly with any Instagram Business/Creator username & password — add multiple Instagram accounts without needing a linked Facebook Page.',
+    scopesSummary:
+      'instagram_business_basic, instagram_business_manage_messages, instagram_business_manage_comments, instagram_business_content_publish',
+    portalLabel: 'Meta Developers (Instagram Login)',
+  },
+  {
     id: 'meta' as const,
-    name: 'Meta (Instagram & Facebook)',
+    name: 'Facebook & Linked Instagram (Facebook Login)',
     channels: ['instagram', 'facebook'],
     accent: '#E1306C',
     badgeClass: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
@@ -169,7 +182,7 @@ export default function MarketingConnectionsView({
   }
 
   const handleConnectProvider = (
-    providerId: 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'gmail' | 'outlook'
+    providerId: 'meta' | 'instagram' | 'linkedin' | 'youtube' | 'tiktok' | 'gmail' | 'outlook'
   ) => {
     if (!permissions.canPublishDirectly) {
       toast.error('Only Marketing Admins or Publishers can connect social accounts.')
@@ -278,7 +291,12 @@ export default function MarketingConnectionsView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {OAUTH_PROVIDERS.map((provider) => {
           const cfg = providerConfig[provider.id]
-          const providerConns = connections.filter((c) => c.provider === provider.id)
+          const providerConns =
+            provider.id === 'instagram'
+              ? connections.filter((c) => c.channel === 'instagram')
+              : provider.id === 'meta'
+              ? connections.filter((c) => c.channel === 'facebook')
+              : connections.filter((c) => c.provider === provider.id)
           const isConfigured = Boolean(cfg?.configured)
           const isExpanded = expandedGuide === provider.id
 

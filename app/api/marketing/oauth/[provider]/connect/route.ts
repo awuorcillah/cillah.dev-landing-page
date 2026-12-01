@@ -2,7 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import { resolveMarketingAuth } from '@/lib/marketing-auth'
 import { generatePkcePair, signOAuthState } from '@/lib/social-crypto'
 
-type SupportedProvider = 'meta' | 'linkedin' | 'youtube' | 'tiktok' | 'gmail' | 'outlook'
+type SupportedProvider =
+  | 'meta'
+  | 'instagram'
+  | 'linkedin'
+  | 'youtube'
+  | 'tiktok'
+  | 'gmail'
+  | 'outlook'
 
 function resolveOrigin(request: NextRequest): string {
   const forwardedHost = request.headers.get('x-forwarded-host')
@@ -32,7 +39,7 @@ export async function GET(
   const org = request.nextUrl.searchParams.get('org') || 'cillah-dev'
   const returnTo = request.nextUrl.searchParams.get('returnTo') || '/user/dashboard'
 
-  if (!['meta', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook'].includes(provider)) {
+  if (!['meta', 'instagram', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook'].includes(provider)) {
     return redirectWithError(origin, returnTo, `Unsupported social provider: ${rawProvider}`)
   }
 
@@ -93,6 +100,45 @@ export async function GET(
     authUrl.searchParams.set('scope', scopes)
     authUrl.searchParams.set('response_type', 'code')
     authUrl.searchParams.set('auth_type', 'rerequest')
+    authUrl.searchParams.set('state', state)
+
+    return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'instagram') {
+    const igAppId = (process.env.INSTAGRAM_APP_ID || process.env.META_APP_ID || '').trim()
+    const igAppSecret = (process.env.INSTAGRAM_APP_SECRET || process.env.META_APP_SECRET || '').trim()
+    if (!igAppId || !igAppSecret) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        'Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Developers → Instagram → API setup with Instagram login) in your Vercel Environment Variables first.'
+      )
+    }
+
+    const state = signOAuthState({
+      provider,
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+    })
+
+    const scopes = [
+      'instagram_business_basic',
+      'instagram_business_manage_messages',
+      'instagram_business_manage_comments',
+      'instagram_business_content_publish',
+    ].join(',')
+
+    const authUrl = new URL('https://www.instagram.com/oauth/authorize')
+    authUrl.searchParams.set('enable_fb_login', '0')
+    authUrl.searchParams.set('force_authentication', '1')
+    authUrl.searchParams.set('force_reauth', 'true')
+    authUrl.searchParams.set('client_id', igAppId)
+    authUrl.searchParams.set('redirect_uri', callbackUrl)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('scope', scopes)
     authUrl.searchParams.set('state', state)
 
     return NextResponse.redirect(authUrl.toString())
