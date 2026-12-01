@@ -32,7 +32,7 @@ interface PyramidServiceNode {
   title: string
   shortSummary: string
   chips: string[]
-  icon: "website" | "backend" | "sales" | "marketing" | "b2b"
+  icon: "website" | "backend" | "sales" | "ai_inbox" | "marketing" | "b2b"
   tagline: string
   description: string
   connectsNote: string
@@ -40,7 +40,7 @@ interface PyramidServiceNode {
 }
 
 const PYRAMID_SERVICES: Record<
-  "website" | "backend" | "sales" | "marketing" | "b2b",
+  "website" | "backend" | "sales" | "ai_inbox" | "marketing" | "b2b",
   PyramidServiceNode
 > = {
   website: {
@@ -145,9 +145,43 @@ const PYRAMID_SERVICES: Record<
       },
     ],
   },
+  ai_inbox: {
+    id: "ai_inbox",
+    tierLabel: "Foundation Branch 02 • 24/7 AI Agents",
+    badge: "Autonomous AI Inbox",
+    title: "Autonomous AI Agents for Your Inbox",
+    shortSummary:
+      "An AI agent that knows your live inventory, exact pieces available, and prices — closing e-commerce buyers until they pay, or qualifying real estate buyers and assigning them to your sales team.",
+    chips: ["Live Inventory & Price", "E-Commerce: Closes & Collects", "Real Estate: Qualifies & Assigns"],
+    icon: "ai_inbox",
+    tagline:
+      "Trained AI agents inside your inboxes that know what you sell, how many pieces are available, and exact pricing — closing sales or qualifying high-value leads around the clock.",
+    description:
+      "Instead of making interested customers wait hours for a reply, your Autonomous AI Agent connects directly to your live inventory and responds in seconds across WhatsApp, Instagram, Facebook, Email, and website chat. For e-commerce businesses, it confirms available pieces, quotes prices, collects payment, and simply notifies you once the customer has paid. For real estate and high-ticket sales, it qualifies the prospect with their full name, phone number, budget, and preferences — then automatically assigns them to a Sales Agent or Relationship Manager to nurture to closing.",
+    connectsNote:
+      "Paid orders and newly qualified leads flow straight into your Sales CRM pipeline and notify the assigned Sales Agent or Relationship Manager immediately.",
+    benefits: [
+      {
+        title: "Knows Your Live Inventory, Stock & Prices",
+        desc: "Reads your real-time catalog or listings so it always knows what you are selling, how many pieces or units are left, and the exact price.",
+      },
+      {
+        title: "E-Commerce: Closes & Notifies You Once Paid",
+        desc: "Guides the buyer from inquiry to checkout, confirms stock availability, sends payment prompts, and alerts you the moment payment lands.",
+      },
+      {
+        title: "Real Estate: Qualifies & Assigns to Your Team",
+        desc: "Collects full name, phone number, budget, location, and preferences — then assigns the qualified buyer to a Sales Agent or Relationship Manager to nurture to a sale.",
+      },
+      {
+        title: "24/7 Instant Replies + Seamless Human Handoff",
+        desc: "Answers inquiries day and night across your inboxes and cleanly flags Request Human whenever a client asks to speak with a team member.",
+      },
+    ],
+  },
   marketing: {
     id: "marketing",
-    tierLabel: "Foundation Branch 02 • Marketing",
+    tierLabel: "Foundation Branch 03 • Marketing",
     badge: "Marketing Department",
     title: "Post Everywhere & Control All Chats in One Place",
     shortSummary:
@@ -181,7 +215,7 @@ const PYRAMID_SERVICES: Record<
   },
   b2b: {
     id: "b2b",
-    tierLabel: "Foundation Branch 03 • Outbound Growth",
+    tierLabel: "Foundation Branch 04 • Outbound Growth",
     badge: "B2B Email Marketing",
     title: "Direct-to-Decision-Maker Outreach",
     shortSummary:
@@ -223,6 +257,8 @@ function renderNodeIcon(icon: PyramidServiceNode["icon"], className = "h-5 w-5 t
       return <Building2 className={className} />
     case "sales":
       return <TrendingUp className={className} />
+    case "ai_inbox":
+      return <Bot className={className} />
     case "marketing":
       return <Megaphone className={className} />
     case "b2b":
@@ -346,6 +382,7 @@ export default function ServicesPage() {
 
   const baseDepartments: PyramidServiceNode[] = [
     PYRAMID_SERVICES.sales,
+    PYRAMID_SERVICES.ai_inbox,
     PYRAMID_SERVICES.marketing,
     PYRAMID_SERVICES.b2b,
   ]
@@ -626,19 +663,20 @@ export default function ServicesPage() {
 
             {/* BRANCHING CONNECTOR 2 → 3 */}
             <div className="relative py-3 sm:py-5" aria-hidden="true">
-              {/* Desktop 3-way SVG tree branch */}
+              {/* Desktop 4-way SVG tree branch */}
               <div className="hidden lg:block max-w-6xl mx-auto">
                 <svg viewBox="0 0 1200 72" fill="none" className="w-full h-16">
                   <path
-                    d="M600 0 V32 M200 32 H1000 M200 32 V72 M600 32 V72 M1000 32 V72"
+                    d="M600 0 V32 M150 32 H1050 M150 32 V72 M450 32 V72 M750 32 V72 M1050 32 V72"
                     stroke="#C9A66B"
                     strokeOpacity="0.55"
                     strokeWidth="1.75"
                   />
                   <circle cx="600" cy="32" r="4" fill="#C9A66B" />
-                  <circle cx="200" cy="68" r="3.5" fill="#E5C687" />
-                  <circle cx="600" cy="68" r="3.5" fill="#E5C687" />
-                  <circle cx="1000" cy="68" r="3.5" fill="#E5C687" />
+                  <circle cx="150" cy="68" r="3.5" fill="#E5C687" />
+                  <circle cx="450" cy="68" r="3.5" fill="#E5C687" />
+                  <circle cx="750" cy="68" r="3.5" fill="#E5C687" />
+                  <circle cx="1050" cy="68" r="3.5" fill="#E5C687" />
                 </svg>
               </div>
 
@@ -647,14 +685,14 @@ export default function ServicesPage() {
                 <div className="w-px h-5 bg-gradient-to-b from-[#C9A66B] to-[#C9A66B]/40" />
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0D0F18] border border-[#C9A66B]/35 text-[10px] font-medium tracking-wider uppercase text-[#C9A66B]">
                   <ArrowDown className="w-3 h-3" />
-                  <span>Branches into 3 Core Departments</span>
+                  <span>Branches into 4 Core Growth Engines</span>
                 </div>
                 <div className="w-px h-5 bg-gradient-to-b from-[#C9A66B]/40 to-[#C9A66B]" />
               </div>
             </div>
 
-            {/* ═══ TIER 3 (BASE): 3 INTERACTIVE DEPARTMENT PLACECARDS ═══ */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
+            {/* ═══ TIER 3 (BASE): 4 INTERACTIVE DEPARTMENT PLACECARDS ═══ */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {baseDepartments.map((dept, index) => (
                 <motion.div
                   key={dept.id}
