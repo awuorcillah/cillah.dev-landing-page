@@ -1082,7 +1082,9 @@ export default function MarketingInboxView({
                           : `No ${meta.label} chats yet`}
                       </p>
                       <p className="text-[11px] text-slate-500 leading-relaxed">
-                        {colAccounts.length === 0
+                        {ch === 'whatsapp'
+                          ? 'WhatsApp chats arrive live as soon as customers message your WhatsApp Business API number (Meta blocks pulling old personal phone chats).'
+                          : colAccounts.length === 0
                           ? `Connect ${meta.label} via + Connect above.`
                           : `New ${meta.label} conversations appear here automatically.`}
                       </p>

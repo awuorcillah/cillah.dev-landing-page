@@ -106,13 +106,13 @@ export async function GET(
   }
 
   if (provider === 'instagram') {
-    const igAppId = (process.env.INSTAGRAM_APP_ID || process.env.META_APP_ID || '').trim()
-    const igAppSecret = (process.env.INSTAGRAM_APP_SECRET || process.env.META_APP_SECRET || '').trim()
+    const igAppId = (process.env.INSTAGRAM_APP_ID || '').trim()
+    const igAppSecret = (process.env.INSTAGRAM_APP_SECRET || '').trim()
     if (!igAppId || !igAppSecret) {
       return redirectWithError(
         origin,
         returnTo,
-        'Add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Developers → Instagram → API setup with Instagram login) in your Vercel Environment Variables first.'
+        'To enable direct Instagram Username Login, add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Developers → Instagram → API setup with Instagram login) in Vercel Environment Variables and add https://www.cillah.dev/api/marketing/oauth/instagram/callback as the Redirect URI.'
       )
     }
 
