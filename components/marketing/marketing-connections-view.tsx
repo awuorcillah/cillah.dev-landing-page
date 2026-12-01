@@ -501,11 +501,13 @@ export default function MarketingConnectionsView({
                 Leave Gateway fields blank to use instant mobile share mode, or add a Whapi/Evolution endpoint for auto-posting.
               </p>
             </div>
-            <form onSubmit={handleSaveWhatsApp} className="space-y-3 text-xs">
+            <form onSubmit={handleSaveWhatsApp} autoComplete="off" className="space-y-3 text-xs">
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">Account Label *</label>
                 <input
                   type="text"
+                  name="wa_account_label"
+                  autoComplete="off"
                   required
                   value={waName}
                   onChange={(e) => setWaName(e.target.value)}
@@ -516,6 +518,8 @@ export default function MarketingConnectionsView({
                 <label className="block text-slate-300 font-semibold mb-1">WhatsApp Number *</label>
                 <input
                   type="text"
+                  name="wa_phone_number"
+                  autoComplete="off"
                   required
                   value={waPhone}
                   onChange={(e) => setWaPhone(e.target.value)}
@@ -525,25 +529,29 @@ export default function MarketingConnectionsView({
               </div>
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">
-                  Auto-Status Gateway URL (Optional — Whapi.cloud / Evolution API)
+                  Auto-Status Gateway URL (Optional — leave blank if not using Whapi/Evolution)
                 </label>
                 <input
                   type="url"
+                  name="wa_gateway_endpoint"
+                  autoComplete="off"
                   value={waGatewayUrl}
                   onChange={(e) => setWaGatewayUrl(e.target.value)}
-                  placeholder="https://gate.whapi.cloud/messages/story"
+                  placeholder="Leave blank (optional)"
                   className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
                 />
               </div>
               <div>
                 <label className="block text-slate-300 font-semibold mb-1">
-                  Gateway Bearer Token (Optional, AES-256 encrypted)
+                  Gateway Bearer Token (Optional — leave blank)
                 </label>
                 <input
                   type="password"
+                  name="wa_gateway_secret"
+                  autoComplete="new-password"
                   value={waGatewayToken}
                   onChange={(e) => setWaGatewayToken(e.target.value)}
-                  placeholder="Optional API token"
+                  placeholder="Leave blank (optional)"
                   className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
                 />
               </div>

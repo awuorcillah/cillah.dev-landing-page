@@ -58,12 +58,14 @@ export async function GET(request: NextRequest) {
         threads: [],
         channelCounts: {
           all: 0,
+          whatsapp: 0,
           instagram: 0,
           facebook: 0,
-          whatsapp: 0,
-          youtube: 0,
           gmail: 0,
           outlook: 0,
+          youtube: 0,
+          tiktok: 0,
+          linkedin: 0,
         },
         handlerCounts: { all: 0, ai: 0, request_human: 0, human: 0 },
         unreadTotal: 0,
@@ -77,12 +79,14 @@ export async function GET(request: NextRequest) {
   const rawThreads = allThreads || []
   const channelCounts: Record<string, number> = {
     all: 0,
+    whatsapp: 0,
     instagram: 0,
     facebook: 0,
-    whatsapp: 0,
-    youtube: 0,
     gmail: 0,
     outlook: 0,
+    youtube: 0,
+    tiktok: 0,
+    linkedin: 0,
   }
   const accountCounts: Record<string, number> = {}
   const handlerCounts = {

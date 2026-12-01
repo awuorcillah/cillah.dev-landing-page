@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import {
-  MessageSquare,
   Search,
   Send,
   CheckCircle2,
@@ -22,6 +21,8 @@ import {
   ChevronDown,
   Plus,
   Filter,
+  X,
+  Clock,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
@@ -45,67 +46,146 @@ interface MarketingInboxViewProps {
   onOpenConnections?: () => void
 }
 
-const CHANNEL_META: Record<
-  string,
-  { label: string; shortLabel: string; dot: string; badge: string }
-> = {
+interface ChannelStyleMeta {
+  label: string
+  shortLabel: string
+  dot: string
+  badge: string
+  headerBg: string
+  headerBorder: string
+  headerText: string
+  columnBorder: string
+  cardHover: string
+  countPill: string
+}
+
+const CHANNEL_META: Record<string, ChannelStyleMeta> = {
   all: {
     label: 'All Channels',
     shortLabel: 'All',
     dot: 'bg-[#C9A66B]',
     badge: 'bg-[#C9A66B]/15 text-[#E5C687] border-[#C9A66B]/35',
-  },
-  instagram: {
-    label: 'Instagram',
-    shortLabel: 'IG',
-    dot: 'bg-pink-500',
-    badge: 'bg-pink-500/15 text-pink-300 border-pink-500/35',
-  },
-  facebook: {
-    label: 'Facebook',
-    shortLabel: 'FB',
-    dot: 'bg-blue-500',
-    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/35',
+    headerBg: 'bg-[#C9A66B]/12',
+    headerBorder: 'border-[#C9A66B]/35',
+    headerText: 'text-[#E5C687]',
+    columnBorder: 'border-[#C9A66B]/25',
+    cardHover: 'hover:border-[#C9A66B]/50',
+    countPill: 'bg-[#C9A66B]/20 text-[#E5C687]',
   },
   whatsapp: {
     label: 'WhatsApp',
     shortLabel: 'WA',
     dot: 'bg-emerald-500',
     badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+    headerBg: 'bg-emerald-500/12',
+    headerBorder: 'border-emerald-500/40',
+    headerText: 'text-emerald-300',
+    columnBorder: 'border-emerald-500/25',
+    cardHover: 'hover:border-emerald-400/55',
+    countPill: 'bg-emerald-500/20 text-emerald-200',
   },
-  youtube: {
-    label: 'YouTube',
-    shortLabel: 'YT',
-    dot: 'bg-red-500',
-    badge: 'bg-red-500/15 text-red-300 border-red-500/35',
+  instagram: {
+    label: 'Instagram',
+    shortLabel: 'IG',
+    dot: 'bg-pink-500',
+    badge: 'bg-pink-500/15 text-pink-300 border-pink-500/35',
+    headerBg: 'bg-pink-500/12',
+    headerBorder: 'border-pink-500/40',
+    headerText: 'text-pink-300',
+    columnBorder: 'border-pink-500/25',
+    cardHover: 'hover:border-pink-400/55',
+    countPill: 'bg-pink-500/20 text-pink-200',
+  },
+  facebook: {
+    label: 'Facebook',
+    shortLabel: 'FB',
+    dot: 'bg-blue-500',
+    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/35',
+    headerBg: 'bg-blue-500/12',
+    headerBorder: 'border-blue-500/40',
+    headerText: 'text-blue-300',
+    columnBorder: 'border-blue-500/25',
+    cardHover: 'hover:border-blue-400/55',
+    countPill: 'bg-blue-500/20 text-blue-200',
   },
   gmail: {
     label: 'Gmail',
     shortLabel: 'Gmail',
     dot: 'bg-rose-500',
     badge: 'bg-rose-500/15 text-rose-300 border-rose-500/35',
+    headerBg: 'bg-rose-500/12',
+    headerBorder: 'border-rose-500/40',
+    headerText: 'text-rose-300',
+    columnBorder: 'border-rose-500/25',
+    cardHover: 'hover:border-rose-400/55',
+    countPill: 'bg-rose-500/20 text-rose-200',
   },
   outlook: {
     label: 'Outlook',
     shortLabel: 'Outlook',
     dot: 'bg-indigo-500',
     badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35',
+    headerBg: 'bg-indigo-500/12',
+    headerBorder: 'border-indigo-500/40',
+    headerText: 'text-indigo-300',
+    columnBorder: 'border-indigo-500/25',
+    cardHover: 'hover:border-indigo-400/55',
+    countPill: 'bg-indigo-500/20 text-indigo-200',
+  },
+  youtube: {
+    label: 'YouTube',
+    shortLabel: 'YT',
+    dot: 'bg-red-500',
+    badge: 'bg-red-500/15 text-red-300 border-red-500/35',
+    headerBg: 'bg-red-500/12',
+    headerBorder: 'border-red-500/40',
+    headerText: 'text-red-300',
+    columnBorder: 'border-red-500/25',
+    cardHover: 'hover:border-red-400/55',
+    countPill: 'bg-red-500/20 text-red-200',
   },
   tiktok: {
     label: 'TikTok',
     shortLabel: 'TT',
     dot: 'bg-cyan-400',
     badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+    headerBg: 'bg-cyan-500/12',
+    headerBorder: 'border-cyan-400/40',
+    headerText: 'text-cyan-300',
+    columnBorder: 'border-cyan-400/25',
+    cardHover: 'hover:border-cyan-400/55',
+    countPill: 'bg-cyan-500/20 text-cyan-200',
   },
   linkedin: {
     label: 'LinkedIn',
     shortLabel: 'IN',
     dot: 'bg-sky-500',
     badge: 'bg-sky-500/15 text-sky-300 border-sky-500/35',
+    headerBg: 'bg-sky-500/12',
+    headerBorder: 'border-sky-500/40',
+    headerText: 'text-sky-300',
+    columnBorder: 'border-sky-500/25',
+    cardHover: 'hover:border-sky-400/55',
+    countPill: 'bg-sky-500/20 text-sky-200',
   },
 }
 
-const INBOX_CHANNELS = ['instagram', 'facebook', 'whatsapp', 'youtube', 'gmail', 'outlook'] as const
+const INBOX_CHANNELS = [
+  'whatsapp',
+  'instagram',
+  'facebook',
+  'gmail',
+  'outlook',
+  'youtube',
+  'tiktok',
+  'linkedin',
+] as const
+
+type TimeRangeFilter = 'all' | 'today' | '7d'
+
+function normalizeConnectionChannel(ch: string): string {
+  return ch === 'whatsapp_status' ? 'whatsapp' : ch
+}
 
 function formatChatDateTime(iso: string): string {
   const date = new Date(iso)
@@ -147,6 +227,22 @@ function formatDayDivider(iso: string): string {
   if (isSameDay(date, now)) return `Today • ${formattedDate}`
   if (isSameDay(date, yesterday)) return `Yesterday • ${formattedDate}`
   return formattedDate
+}
+
+function matchesTimeRange(iso: string, range: TimeRangeFilter): boolean {
+  if (range === 'all') return true
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return false
+  const now = new Date()
+  if (range === 'today') {
+    return (
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate()
+    )
+  }
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+  return date.getTime() >= sevenDaysAgo
 }
 
 function HandlerTagBadge({
@@ -208,12 +304,14 @@ export default function MarketingInboxView({
   const [threads, setThreads] = useState<InboxThreadRecord[]>([])
   const [channelCounts, setChannelCounts] = useState<Record<string, number>>({
     all: 0,
+    whatsapp: 0,
     instagram: 0,
     facebook: 0,
-    whatsapp: 0,
-    youtube: 0,
     gmail: 0,
     outlook: 0,
+    youtube: 0,
+    tiktok: 0,
+    linkedin: 0,
   })
   const [accountCounts, setAccountCounts] = useState<Record<string, number>>({})
   const [handlerCounts, setHandlerCounts] = useState({
@@ -227,7 +325,7 @@ export default function MarketingInboxView({
   const [loadingThreads, setLoadingThreads] = useState(true)
   const [autoSyncing, setAutoSyncing] = useState(false)
 
-  // Multi-select Filter Dropdown (Channels & specific Pages/Accounts)
+  // Multi-select Filter Dropdown (Channels & specific Pages/Mailboxes)
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false)
@@ -237,6 +335,7 @@ export default function MarketingInboxView({
 
   const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode>('all')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
+  const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
   const [activeThread, setActiveThread] = useState<InboxThreadRecord | null>(null)
@@ -285,7 +384,17 @@ export default function MarketingInboxView({
         if (res.ok) {
           setThreads(json.threads || [])
           setChannelCounts(
-            json.channelCounts || { all: 0, instagram: 0, facebook: 0, whatsapp: 0, youtube: 0 }
+            json.channelCounts || {
+              all: 0,
+              whatsapp: 0,
+              instagram: 0,
+              facebook: 0,
+              gmail: 0,
+              outlook: 0,
+              youtube: 0,
+              tiktok: 0,
+              linkedin: 0,
+            }
           )
           setAccountCounts(json.accountCounts || {})
           setHandlerCounts(
@@ -295,7 +404,7 @@ export default function MarketingInboxView({
           setSchemaPending(Boolean(json.schema_pending))
         }
       } catch {
-        if (!silent) toast.error('Could not load unified inbox.')
+        if (!silent) toast.error('Could not load chats.')
       } finally {
         if (!silent) setLoadingThreads(false)
       }
@@ -311,7 +420,7 @@ export default function MarketingInboxView({
     ]
   )
 
-  // Auto-sync live conversations whenever the user opens Unified Chats & Inbox or refreshes Chrome!
+  // Auto-sync live conversations whenever the user opens Chats or refreshes Chrome!
   const runBackgroundSync = useCallback(async () => {
     setAutoSyncing(true)
     try {
@@ -324,7 +433,7 @@ export default function MarketingInboxView({
         await fetchThreads(true)
       }
     } catch {
-      // Silent background sync — never interrupt reading
+      // Silent background sync
     } finally {
       setAutoSyncing(false)
     }
@@ -393,19 +502,27 @@ export default function MarketingInboxView({
     setActiveThread(null)
   }, [])
 
-  // Pressing phone Back button while reading a chat returns cleanly to the Chats list!
+  // Pressing phone Back button or Escape while reading a chat returns cleanly to the columns!
   useEffect(() => {
     if (typeof window === 'undefined') return
     const handlePopState = () => {
       const params = new URLSearchParams(window.location.search)
-      const threadId = params.get('thread')
-      if (!threadId) {
+      if (!params.get('thread')) {
         setActiveThread(null)
       }
     }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && activeThread) {
+        closeActiveThread()
+      }
+    }
     window.addEventListener('popstate', handlePopState)
-    return () => window.removeEventListener('popstate', handlePopState)
-  }, [])
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [activeThread, closeActiveThread])
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -413,7 +530,7 @@ export default function MarketingInboxView({
     }
   }, [messages])
 
-  const startOAuthConnect = (provider: 'meta' | 'youtube' | 'gmail' | 'outlook') => {
+  const startOAuthConnect = (provider: 'meta' | 'youtube' | 'gmail' | 'outlook' | 'linkedin' | 'tiktok') => {
     setConnectMenuOpen(false)
     const returnTo =
       typeof window !== 'undefined'
@@ -446,7 +563,7 @@ export default function MarketingInboxView({
     if (totalPicked === 0) return `All Channels (${channelCounts.all || 0})`
     if (selectedAccounts.length === 1 && selectedChannels.length === 0) {
       const acct = connectedAccounts.find(
-        (a) => `${a.channel}:${a.account_id}` === selectedAccounts[0]
+        (a) => `${normalizeConnectionChannel(a.channel)}:${a.account_id}` === selectedAccounts[0]
       )
       return acct ? acct.account_handle || acct.account_name : '1 Account'
     }
@@ -454,6 +571,36 @@ export default function MarketingInboxView({
       return CHANNEL_META[selectedChannels[0]]?.label || selectedChannels[0]
     }
     return `${totalPicked} Selected`
+  })()
+
+  // Apply Time Range filter client-side (Today / 7 Days / All Time)
+  const timeFilteredThreads = threads.filter((t) =>
+    matchesTimeRange(t.last_message_at, timeRange)
+  )
+
+  // Determine which channel columns to display:
+  // - If user selected specific channels or accounts -> show ONLY those selected channels!
+  // - Otherwise -> show all channels that have connected accounts or threads (in clean brand order)
+  const visibleColumnChannels: string[] = (() => {
+    const picked = new Set<string>(selectedChannels)
+    for (const acctKey of selectedAccounts) {
+      const ch = normalizeConnectionChannel(acctKey.split(':')[0] || '')
+      if (ch) picked.add(ch)
+    }
+    if (picked.size > 0) {
+      return INBOX_CHANNELS.filter((ch) => picked.has(ch))
+    }
+
+    const activeSet = new Set<string>()
+    for (const acct of connectedAccounts) {
+      activeSet.add(normalizeConnectionChannel(acct.channel))
+    }
+    for (const t of threads) {
+      activeSet.add(t.channel)
+    }
+    const ordered = INBOX_CHANNELS.filter((ch) => activeSet.has(ch))
+    if (ordered.length > 0) return ordered
+    return ['whatsapp', 'instagram', 'facebook', 'gmail']
   })()
 
   const handleSendReply = async (e: React.FormEvent) => {
@@ -620,25 +767,23 @@ export default function MarketingInboxView({
         <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
           <div className="text-xs space-y-1">
-            <p className="font-bold text-amber-200">
-              One-Time Database Setup for Unified Chats Inbox
-            </p>
+            <p className="font-bold text-amber-200">One-Time Database Setup for Chats</p>
             <p className="text-slate-300 leading-relaxed">
               Run{' '}
               <code className="px-1.5 py-0.5 rounded bg-slate-950 text-[#E5C992]">
                 supabase/marketing_unified_inbox_schema.sql
               </code>{' '}
-              in your Supabase SQL Editor to activate multi-platform chats and comments storage.
+              in your Supabase SQL Editor to activate multi-platform chats storage.
             </p>
           </div>
         </div>
       )}
 
-      {/* CLEAN TOP BAR: [View Channels & Accounts ▾] + [Handler Pills] ... [+ Connect ▾] */}
+      {/* CLEAN TOP CONTROL BAR */}
       <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Left: Channels & Accounts Multi-Select Filter Dropdown */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Left: Multi-Select Channel Columns Dropdown + Time Filter + Search */}
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
             <div className="relative" ref={filterMenuRef}>
               <button
                 type="button"
@@ -665,7 +810,7 @@ export default function MarketingInboxView({
                 <div className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-2">
                   <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/[0.07]">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
-                      View Chats From
+                      Show Channel Columns
                     </span>
                     {(selectedChannels.length > 0 || selectedAccounts.length > 0) && (
                       <button
@@ -717,77 +862,100 @@ export default function MarketingInboxView({
                     })}
                   </div>
 
-                  {/* Select by Specific Connected Page / Account (Multi-Page & Multi-Email Support!) */}
-                  {connectedAccounts.filter((a) =>
-                    ['instagram', 'facebook', 'whatsapp', 'youtube', 'gmail', 'outlook'].includes(
-                      a.channel
-                    )
-                  ).length > 0 && (
+                  {/* Select by Specific Connected Page / Mailbox */}
+                  {connectedAccounts.length > 0 && (
                     <div className="space-y-0.5 pt-2 border-t border-white/[0.07]">
                       <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         Connected Pages &amp; Mailboxes
                       </p>
-                      {connectedAccounts
-                        .filter((a) =>
-                          [
-                            'instagram',
-                            'facebook',
-                            'whatsapp',
-                            'youtube',
-                            'gmail',
-                            'outlook',
-                          ].includes(a.channel)
-                        )
-                        .map((acct) => {
-                          const meta = CHANNEL_META[acct.channel] || CHANNEL_META.all
-                          const key = `${acct.channel}:${acct.account_id}`
-                          const checked = selectedAccounts.includes(key)
-                          const count = accountCounts[key] || 0
-                          return (
-                            <button
-                              key={acct.id}
-                              type="button"
-                              onClick={() => toggleAccountSelection(key)}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
-                                checked
-                                  ? 'bg-[#C9A66B]/15 text-white font-semibold'
-                                  : 'text-slate-200 hover:bg-white/[0.05]'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
-                                    checked
-                                      ? 'bg-[#C9A66B] border-[#C9A66B] text-[#090B12] font-black'
-                                      : 'border-slate-600 bg-[#090B12]'
-                                  }`}
-                                >
-                                  {checked ? '✓' : ''}
-                                </span>
-                                <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
-                                <span className="truncate">
-                                  {acct.account_handle || acct.account_name}
-                                </span>
+                      {connectedAccounts.map((acct) => {
+                        const normChannel = normalizeConnectionChannel(acct.channel)
+                        const meta = CHANNEL_META[normChannel] || CHANNEL_META.all
+                        const key = `${normChannel}:${acct.account_id}`
+                        const checked = selectedAccounts.includes(key)
+                        const count = accountCounts[key] || 0
+                        return (
+                          <button
+                            key={acct.id}
+                            type="button"
+                            onClick={() => toggleAccountSelection(key)}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-[#C9A66B]/15 text-white font-semibold'
+                                : 'text-slate-200 hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${
+                                  checked
+                                    ? 'bg-[#C9A66B] border-[#C9A66B] text-[#090B12] font-black'
+                                    : 'border-slate-600 bg-[#090B12]'
+                                }`}
+                              >
+                                {checked ? '✓' : ''}
                               </span>
-                              <span className="text-[10px] text-slate-400 shrink-0">{count}</span>
-                            </button>
-                          )
-                        })}
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
+                              <span className="truncate">
+                                {acct.account_handle || acct.account_name}
+                              </span>
+                            </span>
+                            <span className="text-[10px] text-slate-400 shrink-0">{count}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                 </div>
               )}
             </div>
 
+            {/* Time Filter: Today / 7 Days / All Time */}
+            <div className="inline-flex items-center bg-[#090B12] border border-white/10 rounded-xl p-1 h-10">
+              <Clock className="w-3.5 h-3.5 text-slate-500 ml-2 mr-1 hidden sm:block" />
+              {(
+                [
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: '7 Days' },
+                  { id: 'all', label: 'All' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTimeRange(opt.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                    timeRange === opt.id
+                      ? 'bg-[#C9A66B]/20 text-[#E5C687]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Search Input */}
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search contact, subject, or chat..."
+                className="w-full h-10 pl-8 pr-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]"
+              />
+            </div>
+
             {autoSyncing && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/10 text-[11px] text-slate-400">
                 <Loader2 className="w-3 h-3 animate-spin text-[#C9A66B]" />
-                <span>Updating live chats...</span>
+                <span>Syncing...</span>
               </span>
             )}
           </div>
 
-          {/* Right: Single Clean "+ Connect ▾" Dropdown (Choose channel & add multiple pages!) */}
+          {/* Right: Single Clean "+ Connect ▾" Dropdown */}
           {permissions.canPublishDirectly && (
             <div className="relative" ref={connectMenuRef}>
               <button
@@ -888,7 +1056,7 @@ export default function MarketingInboxView({
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
                       <div>
                         <p className="text-xs font-bold text-white">
-                          WhatsApp &amp; All Connected Accounts
+                          WhatsApp, TikTok &amp; LinkedIn
                         </p>
                         <p className="text-[10px] text-slate-400">
                           Manage WhatsApp, TikTok, LinkedIn &amp; remove accounts
@@ -902,7 +1070,7 @@ export default function MarketingInboxView({
           )}
         </div>
 
-        {/* Handler Queue Filter Strip: All | Bot (AI) | Request Human | Human Agents */}
+        {/* Second Row: Handler Filter + Open/Resolved/All */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/[0.06]">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -961,431 +1129,453 @@ export default function MarketingInboxView({
             </button>
           </div>
 
-          <span className="text-[11px] text-slate-500">
-            Auto-syncs on load &amp; refresh &bull; AI &rarr; <strong className="text-amber-300">Request Human</strong> &rarr; Human
-          </span>
+          {/* Open / Resolved / All status toggle */}
+          <div className="inline-flex items-center bg-[#090B12] p-0.5 rounded-xl border border-white/[0.08]">
+            {(['open', 'resolved', 'all'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1 rounded-lg text-[11px] font-bold capitalize transition-colors cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-[#C9A66B]/20 text-[#E5C687]'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Main 2-Pane Unified Inbox */}
-      <div className="rounded-3xl bg-[#0F1422] border border-white/10 overflow-hidden shadow-2xl grid grid-cols-1 lg:grid-cols-12 min-h-[540px]">
-        {/* LEFT PANE: Conversations List */}
-        <div
-          className={`lg:col-span-4 border-b lg:border-b-0 lg:border-r border-white/[0.08] flex flex-col ${
-            activeThread ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          <div className="p-3 border-b border-white/[0.08] space-y-2.5 bg-[#090B12]/50">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search client, agent, or message..."
-                className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]"
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-1 bg-[#090B12] p-1 rounded-xl border border-white/[0.06]">
-              {(['open', 'resolved', 'all'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`py-1 rounded-lg text-[11px] font-bold capitalize transition-colors cursor-pointer ${
-                    statusFilter === st
-                      ? 'bg-[#C9A66B]/20 text-[#E5C687]'
-                      : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06] max-h-[560px]">
-            {loadingThreads ? (
-              <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
-                <Loader2 className="w-4 h-4 animate-spin text-[#C9A66B]" />
-                <span>Loading chats...</span>
-              </div>
-            ) : threads.length === 0 ? (
-              <div className="py-14 px-5 text-center space-y-3">
-                <div className="w-11 h-11 rounded-2xl bg-[#090B12] border border-white/10 flex items-center justify-center mx-auto">
-                  <Inbox className="w-5 h-5 text-[#C9A66B]" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-xs font-bold text-white">No matching conversations</p>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">
-                    Use <span className="text-[#E5C687] font-semibold">+ Connect</span> above to link
-                    your Instagram, Facebook, YouTube, or WhatsApp accounts — chats load automatically.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              threads.map((thread) => {
-                const meta = CHANNEL_META[thread.channel] || CHANNEL_META.all
-                const isSelected = activeThread?.id === thread.id
-                const unread = Number(thread.unread_count || 0) > 0
-                const pageLabel = String((thread.metadata as any)?.account_name || '')
-                return (
-                  <button
-                    key={thread.id}
-                    type="button"
-                    onClick={() => openThread(thread)}
-                    className={`w-full p-3.5 text-left transition-colors cursor-pointer flex items-start gap-3 ${
-                      isSelected ? 'bg-[#C9A66B]/12' : 'hover:bg-white/[0.03]'
-                    }`}
-                  >
-                    <div className="relative shrink-0">
-                      {thread.contact_avatar_url ? (
-                        <img
-                          src={thread.contact_avatar_url}
-                          alt={thread.contact_name}
-                          className="w-10 h-10 rounded-full object-cover border border-white/10"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-full bg-[#090B12] border border-white/10 flex items-center justify-center text-xs font-black text-[#E5C687]">
-                          {(thread.contact_name || '?').slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <span
-                        className={`w-3 h-3 rounded-full ${meta.dot} border-2 border-[#0F1422] absolute -bottom-0.5 -right-0.5`}
-                        title={meta.label}
-                      />
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-bold text-white truncate">
-                          {thread.contact_name}
-                        </p>
-                        <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">
-                          {formatChatDateTime(thread.last_message_at)}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase border ${meta.badge}`}
-                        >
-                          {meta.shortLabel}{' '}
-                          {thread.thread_type === 'email'
-                            ? 'Email'
-                            : thread.thread_type === 'comment'
-                            ? 'Comment'
-                            : 'DM'}
-                        </span>
-
-                        {pageLabel && (
-                          <span className="text-[10px] text-slate-400 truncate max-w-[115px]">
-                            {pageLabel}
-                          </span>
-                        )}
-
-                        <HandlerTagBadge thread={thread} compact={true} />
-
-                        {unread && (
-                          <span className="px-1.5 py-0.2 rounded-full bg-[#C9A66B] text-[#090B12] text-[9px] font-black">
-                            {thread.unread_count}
-                          </span>
-                        )}
-                      </div>
-
-                      {thread.thread_type === 'email' && thread.post_reference_title && (
-                        <p className="text-[11px] font-semibold text-[#E5C687]/90 truncate">
-                          {thread.post_reference_title}
-                        </p>
-                      )}
-
-                      <p
-                        className={`text-[11px] truncate ${
-                          unread ? 'text-slate-100 font-semibold' : 'text-slate-400'
-                        }`}
-                      >
-                        {thread.last_message_preview || 'No preview'}
-                      </p>
-                    </div>
-                  </button>
-                )
-              })
-            )}
-          </div>
+      {/* COLOR-CODED PER-CHANNEL COLUMNS BOARD */}
+      {loadingThreads ? (
+        <div className="rounded-3xl bg-[#0F1422] border border-white/10 py-20 flex items-center justify-center gap-2.5 text-xs text-slate-400">
+          <Loader2 className="w-4 h-4 animate-spin text-[#C9A66B]" />
+          <span>Loading channel columns...</span>
         </div>
+      ) : (
+        <div className="flex gap-4 overflow-x-auto pb-4 snap-x snap-mandatory [scrollbar-width:thin]">
+          {visibleColumnChannels.map((ch) => {
+            const meta = CHANNEL_META[ch] || CHANNEL_META.all
+            const colThreads = timeFilteredThreads.filter((t) => t.channel === ch)
+            const colAccounts = connectedAccounts.filter(
+              (a) => normalizeConnectionChannel(a.channel) === ch
+            )
+            const unreadInCol = colThreads.reduce(
+              (sum, t) => sum + Number(t.unread_count || 0),
+              0
+            )
 
-        {/* RIGHT PANE: Active Conversation & Reply Box */}
-        <div
-          className={`lg:col-span-8 flex flex-col bg-[#090B12]/40 ${
-            activeThread ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
-          {!activeThread || !activeHandler ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-[#0F1422] border border-[#C9A66B]/30 flex items-center justify-center">
-                <MessageSquare className="w-7 h-7 text-[#C9A66B]" />
-              </div>
-              <div className="max-w-sm space-y-1">
-                <h3 className="text-sm font-black text-white">
-                  Chats
-                </h3>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Select any conversation on the left to read incoming and outgoing messages across
-                  all your connected pages and reply in one place.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* Conversation Header */}
-              <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0F1422]/90 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={closeActiveThread}
-                    className="lg:hidden p-1.5 rounded-lg bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                  </button>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-black text-white truncate">
-                        {activeThread.contact_name}
-                      </p>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
-                          (CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
-                        }`}
-                      >
-                        {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
-                        {activeThread.thread_type === 'email'
-                          ? 'Email'
-                          : activeThread.thread_type === 'comment'
-                          ? 'Comment'
-                          : 'DM'}
-                      </span>
-                      <HandlerTagBadge thread={activeThread} />
+            return (
+              <section
+                key={ch}
+                className={`w-[86vw] sm:w-[340px] flex-1 min-w-[300px] max-w-[440px] shrink-0 snap-start rounded-3xl bg-[#0F1422] border ${meta.columnBorder} flex flex-col overflow-hidden shadow-xl max-h-[680px]`}
+              >
+                {/* Signature Channel Header */}
+                <div
+                  className={`px-4 py-3 border-b ${meta.headerBorder} ${meta.headerBg} flex items-center justify-between gap-2`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dot}`} />
+                    <div className="min-w-0">
+                      <h3 className={`text-xs font-black uppercase tracking-wider ${meta.headerText}`}>
+                        {meta.label}
+                      </h3>
+                      {colAccounts.length > 0 && (
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {colAccounts.map((a) => a.account_handle || a.account_name).join(' • ')}
+                        </p>
+                      )}
                     </div>
-                    {activeThread.post_reference_title && (
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
-                        <span className="truncate max-w-[260px] sm:max-w-[420px]">
-                          {activeThread.thread_type === 'email' ? 'Subject: ' : 'On: '}
-                          {activeThread.post_reference_title}
-                        </span>
-                        {activeThread.post_reference_url && (
-                          <a
-                            href={activeThread.post_reference_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-0.5 text-[#E5C687] hover:underline shrink-0"
-                          >
-                            View <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-                    )}
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeHandler.mode !== 'ai' ? (
-                    <button
-                      type="button"
-                      disabled={updatingMode}
-                      onClick={() => handleSwitchHandlerMode('ai')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                      title="Hand this conversation back to AI Bot"
-                    >
-                      {updatingMode ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Bot className="w-3.5 h-3.5 text-cyan-300" />
-                      )}
-                      <span>Hand Back to AI</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={runningAi}
-                      onClick={handleRunAiReply}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                      title="Ask AI Bot to evaluate & respond (or escalate to Request Human)"
-                    >
-                      {runningAi ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-                      )}
-                      <span>{runningAi ? 'AI Thinking...' : 'AI Reply'}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleToggleResolve}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                      activeThread.status === 'resolved'
-                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
-                        : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
-                    }`}
-                  >
-                    {activeThread.status === 'resolved' ? (
-                      <>
-                        <RotateCcw className="w-3.5 h-3.5" /> Reopen
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Resolve
-                      </>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {unreadInCol > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
+                        {unreadInCol} new
+                      </span>
                     )}
-                  </button>
-                </div>
-              </div>
-
-              {activeHandler.mode === 'request_human' && (
-                <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-2 text-xs text-amber-200">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Hand className="w-4 h-4 text-amber-300 shrink-0" />
-                    <span className="truncate">
-                      <strong>Request Human:</strong>{' '}
-                      {activeHandler.humanRequestedReason ||
-                        'AI delegated this chat for a human team member.'}
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${meta.countPill}`}>
+                      {colThreads.length}
                     </span>
                   </div>
-                  <span className="text-[11px] text-amber-300/90 shrink-0 hidden sm:inline">
-                    Reply below to claim
-                  </span>
                 </div>
-              )}
 
-              {/* Messages Stream */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3 max-h-[410px]">
-                {loadingMessages ? (
-                  <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#C9A66B]" />
-                    <span>Loading messages...</span>
-                  </div>
-                ) : messages.length === 0 ? (
-                  <p className="text-center text-xs text-slate-500 py-12">
-                    No messages in this thread yet.
-                  </p>
-                ) : (
-                  messages.map((msg, idx) => {
-                    const isOutbound = msg.direction === 'outbound'
-                    const isBotMsg =
-                      msg.sender_id === 'ai-bot' || msg.sent_by_email === 'ai-bot@cillah.dev'
-                    const curDay = new Date(msg.sent_at).toDateString()
-                    const prevDay = idx > 0 ? new Date(messages[idx - 1].sent_at).toDateString() : ''
-                    const showDayDivider = idx === 0 || curDay !== prevDay
-                    return (
-                      <div key={msg.id} className="space-y-2.5">
-                        {showDayDivider && (
-                          <div className="flex items-center justify-center py-1">
-                            <span className="px-3 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[10px] font-medium text-slate-400">
-                              {formatDayDivider(msg.sent_at)}
-                            </span>
-                          </div>
-                        )}
-                        <div
-                          className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
+                {/* Column Threads Stream */}
+                <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 bg-[#090B12]/35">
+                  {colThreads.length === 0 ? (
+                    <div className="py-12 px-4 text-center space-y-2">
+                      <div className="w-10 h-10 rounded-2xl bg-[#090B12] border border-white/10 flex items-center justify-center mx-auto">
+                        <Inbox className="w-4 h-4 text-slate-500" />
+                      </div>
+                      <p className="text-xs font-bold text-slate-300">
+                        {timeRange === 'today'
+                          ? `No ${meta.label} chats today`
+                          : `No ${meta.label} chats yet`}
+                      </p>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {colAccounts.length === 0
+                          ? `Connect ${meta.label} via + Connect above.`
+                          : `New ${meta.label} conversations appear here automatically.`}
+                      </p>
+                    </div>
+                  ) : (
+                    colThreads.map((thread) => {
+                      const isSelected = activeThread?.id === thread.id
+                      const unread = Number(thread.unread_count || 0) > 0
+                      const pageLabel = String((thread.metadata as any)?.account_name || '')
+                      return (
+                        <button
+                          key={thread.id}
+                          type="button"
+                          onClick={() => openThread(thread)}
+                          className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                            isSelected
+                              ? `${meta.headerBg} ${meta.headerBorder}`
+                              : `bg-[#0E1320] border-white/[0.08] ${meta.cardHover} hover:bg-[#13192B]`
+                          }`}
                         >
-                          <div
-                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
-                              isOutbound
-                                ? isBotMsg
-                                  ? 'bg-cyan-500/15 border border-cyan-400/40 text-white rounded-br-sm'
-                                  : 'bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-white rounded-br-sm'
-                                : 'bg-[#0F1422] border border-white/10 text-slate-100 rounded-bl-sm'
-                            }`}
-                          >
+                          <div className="relative shrink-0">
+                            {thread.contact_avatar_url ? (
+                              <img
+                                src={thread.contact_avatar_url}
+                                alt={thread.contact_name}
+                                className="w-9 h-9 rounded-full object-cover border border-white/10"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-full bg-[#090B12] border border-white/10 flex items-center justify-center text-[11px] font-black text-[#E5C687]">
+                                {(thread.contact_name || '?').slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full ${meta.dot} border-2 border-[#0E1320] absolute -bottom-0.5 -right-0.5`}
+                              title={meta.label}
+                            />
+                          </div>
+
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-white truncate">
+                                {thread.contact_name}
+                              </p>
+                              <span className="text-[10px] text-slate-400 shrink-0 whitespace-nowrap">
+                                {formatChatDateTime(thread.last_message_at)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase border ${meta.badge}`}
+                              >
+                                {meta.shortLabel}{' '}
+                                {thread.thread_type === 'email'
+                                  ? 'Email'
+                                  : thread.thread_type === 'comment'
+                                  ? 'Comment'
+                                  : 'DM'}
+                              </span>
+
+                              {pageLabel && (
+                                <span className="text-[10px] text-slate-400 truncate max-w-[125px]">
+                                  {pageLabel}
+                                </span>
+                              )}
+
+                              <HandlerTagBadge thread={thread} compact={true} />
+
+                              {unread && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-[#C9A66B] text-[#090B12] text-[9px] font-black">
+                                  {thread.unread_count}
+                                </span>
+                              )}
+                            </div>
+
+                            {thread.thread_type === 'email' && thread.post_reference_title && (
+                              <p className="text-[11px] font-semibold text-[#E5C687]/90 truncate">
+                                {thread.post_reference_title}
+                              </p>
+                            )}
+
                             <p
-                              className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1 ${
-                                isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
+                              className={`text-[11px] line-clamp-2 leading-relaxed ${
+                                unread ? 'text-slate-100 font-semibold' : 'text-slate-400'
                               }`}
                             >
-                              {isBotMsg ? <Bot className="w-3 h-3" /> : null}
-                              <span>{msg.sender_name}</span>
+                              {thread.last_message_preview || 'No preview'}
                             </p>
-                            <p className="whitespace-pre-wrap break-words">{msg.body}</p>
                           </div>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
 
-                          <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-400">
-                            <span>{formatChatDateTime(msg.sent_at)}</span>
-                            {isOutbound && msg.delivery_status === 'sent' && (
-                              <span className="inline-flex items-center gap-0.5 text-emerald-400">
-                                <Check className="w-3 h-3" /> Sent
-                              </span>
-                            )}
-                            {isOutbound && msg.delivery_status === 'failed' && (
-                              <span
-                                className="inline-flex items-center gap-0.5 text-rose-400"
-                                title={msg.error_message || 'Delivery failed'}
-                              >
-                                <AlertCircle className="w-3 h-3" />{' '}
-                                {msg.error_message || 'Not delivered'}
-                              </span>
-                            )}
-                            {isOutbound && msg.delivery_status === 'local_only' && (
-                              <span className="text-amber-400">Saved locally</span>
-                            )}
-                          </div>
+      {/* SLIDE-OVER CONVERSATION DRAWER (Full-screen on phone, right drawer on desktop) */}
+      {activeThread && activeHandler && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end"
+          onClick={closeActiveThread}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-2xl h-full bg-[#090B12] border-l border-white/10 shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Drawer Header */}
+            <div className="px-4 py-3.5 border-b border-white/[0.08] bg-[#0F1422] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={closeActiveThread}
+                  className="p-2 rounded-xl bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Back to channel columns"
+                >
+                  <ArrowLeft className="w-4 h-4 sm:hidden" />
+                  <X className="w-4 h-4 hidden sm:block" />
+                </button>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-black text-white truncate">
+                      {activeThread.contact_name}
+                    </p>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                        (CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
+                      }`}
+                    >
+                      {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
+                      {activeThread.thread_type === 'email'
+                        ? 'Email'
+                        : activeThread.thread_type === 'comment'
+                        ? 'Comment'
+                        : 'DM'}
+                    </span>
+                    <HandlerTagBadge thread={activeThread} />
+                  </div>
+                  {activeThread.post_reference_title && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
+                      <span className="truncate max-w-[260px] sm:max-w-[420px]">
+                        {activeThread.thread_type === 'email' ? 'Subject: ' : 'On: '}
+                        {activeThread.post_reference_title}
+                      </span>
+                      {activeThread.post_reference_url && (
+                        <a
+                          href={activeThread.post_reference_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 text-[#E5C687] hover:underline shrink-0"
+                        >
+                          View <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeHandler.mode !== 'ai' ? (
+                  <button
+                    type="button"
+                    disabled={updatingMode}
+                    onClick={() => handleSwitchHandlerMode('ai')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    title="Hand this conversation back to AI Bot"
+                  >
+                    {updatingMode ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Bot className="w-3.5 h-3.5 text-cyan-300" />
+                    )}
+                    <span>Hand Back to AI</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={runningAi}
+                    onClick={handleRunAiReply}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    title="Ask AI Bot to evaluate & respond (or escalate to Request Human)"
+                  >
+                    {runningAi ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                    )}
+                    <span>{runningAi ? 'AI Thinking...' : 'AI Reply'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleToggleResolve}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                    activeThread.status === 'resolved'
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                      : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                  }`}
+                >
+                  {activeThread.status === 'resolved' ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5" /> Reopen
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Resolve
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {activeHandler.mode === 'request_human' && (
+              <div className="px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/30 flex items-center justify-between gap-2 text-xs text-amber-200">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Hand className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span className="truncate">
+                    <strong>Request Human:</strong>{' '}
+                    {activeHandler.humanRequestedReason ||
+                      'AI delegated this chat for a human team member.'}
+                  </span>
+                </div>
+                <span className="text-[11px] text-amber-300/90 shrink-0 hidden sm:inline">
+                  Reply below to claim
+                </span>
+              </div>
+            )}
+
+            {/* Messages Stream */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {loadingMessages ? (
+                <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#C9A66B]" />
+                  <span>Loading messages...</span>
+                </div>
+              ) : messages.length === 0 ? (
+                <p className="text-center text-xs text-slate-500 py-12">
+                  No messages in this thread yet.
+                </p>
+              ) : (
+                messages.map((msg, idx) => {
+                  const isOutbound = msg.direction === 'outbound'
+                  const isBotMsg =
+                    msg.sender_id === 'ai-bot' || msg.sent_by_email === 'ai-bot@cillah.dev'
+                  const curDay = new Date(msg.sent_at).toDateString()
+                  const prevDay = idx > 0 ? new Date(messages[idx - 1].sent_at).toDateString() : ''
+                  const showDayDivider = idx === 0 || curDay !== prevDay
+                  return (
+                    <div key={msg.id} className="space-y-2.5">
+                      {showDayDivider && (
+                        <div className="flex items-center justify-center py-1">
+                          <span className="px-3 py-0.5 rounded-full bg-white/[0.05] border border-white/10 text-[10px] font-medium text-slate-400">
+                            {formatDayDivider(msg.sent_at)}
+                          </span>
+                        </div>
+                      )}
+                      <div
+                        className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[85%] sm:max-w-[78%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed shadow-sm ${
+                            isOutbound
+                              ? isBotMsg
+                                ? 'bg-cyan-500/15 border border-cyan-400/40 text-white rounded-br-sm'
+                                : 'bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-white rounded-br-sm'
+                              : 'bg-[#0F1422] border border-white/10 text-slate-100 rounded-bl-sm'
+                          }`}
+                        >
+                          <p
+                            className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1 ${
+                              isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
+                            }`}
+                          >
+                            {isBotMsg ? <Bot className="w-3 h-3" /> : null}
+                            <span>{msg.sender_name}</span>
+                          </p>
+                          <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-400">
+                          <span>{formatChatDateTime(msg.sent_at)}</span>
+                          {isOutbound && msg.delivery_status === 'sent' && (
+                            <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                              <Check className="w-3 h-3" /> Sent
+                            </span>
+                          )}
+                          {isOutbound && msg.delivery_status === 'failed' && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-rose-400"
+                              title={msg.error_message || 'Delivery failed'}
+                            >
+                              <AlertCircle className="w-3 h-3" />{' '}
+                              {msg.error_message || 'Not delivered'}
+                            </span>
+                          )}
+                          {isOutbound && msg.delivery_status === 'local_only' && (
+                            <span className="text-amber-400">Saved locally</span>
+                          )}
                         </div>
                       </div>
-                    )
-                  })
-                )}
-                <div ref={messagesEndRef} />
-              </div>
+                    </div>
+                  )
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
 
-              {/* Reply Composer */}
-              <div className="border-t border-white/[0.08] bg-[#0F1422]/80 p-3 space-y-1.5">
-                {activeHandler.mode !== 'human' && permissions.canUploadAndDraft && (
-                  <p className="text-[10px] text-slate-400 px-1">
-                    Sending a message will automatically take over from{' '}
-                    {activeHandler.mode === 'request_human' ? 'Request Human' : 'AI Bot'} and tag
-                    this chat to <strong className="text-emerald-300">your name</strong>.
-                  </p>
-                )}
-                <form onSubmit={handleSendReply} className="flex items-end gap-2">
-                  <textarea
-                    rows={2}
-                    disabled={!permissions.canUploadAndDraft || sendingReply}
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault()
-                        handleSendReply(e)
-                      }
-                    }}
-                    placeholder={
-                      permissions.canUploadAndDraft
-                        ? `Reply to ${activeThread.contact_name} on ${
-                            (CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label
-                          }... (Enter to send)`
-                        : 'Read-only Analyst mode — replying is disabled.'
+            {/* Reply Composer */}
+            <div className="border-t border-white/[0.08] bg-[#0F1422] p-3.5 space-y-1.5">
+              {activeHandler.mode !== 'human' && permissions.canUploadAndDraft && (
+                <p className="text-[10px] text-slate-400 px-1">
+                  Sending a message will automatically take over from{' '}
+                  {activeHandler.mode === 'request_human' ? 'Request Human' : 'AI Bot'} and tag
+                  this chat to <strong className="text-emerald-300">your name</strong>.
+                </p>
+              )}
+              <form onSubmit={handleSendReply} className="flex items-end gap-2">
+                <textarea
+                  rows={2}
+                  disabled={!permissions.canUploadAndDraft || sendingReply}
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSendReply(e)
                     }
-                    className="flex-1 resize-none rounded-xl bg-[#090B12] border border-white/10 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B] disabled:opacity-50"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!permissions.canUploadAndDraft || !replyText.trim() || sendingReply}
-                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] font-black text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 shrink-0"
-                  >
-                    {sendingReply ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span>Send</span>
-                  </button>
-                </form>
-              </div>
-            </>
-          )}
+                  }}
+                  placeholder={
+                    permissions.canUploadAndDraft
+                      ? `Reply to ${activeThread.contact_name} on ${
+                          (CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label
+                        }... (Enter to send)`
+                      : 'Read-only Analyst mode — replying is disabled.'
+                  }
+                  className="flex-1 resize-none rounded-xl bg-[#090B12] border border-white/10 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B] disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={!permissions.canUploadAndDraft || !replyText.trim() || sendingReply}
+                  className="h-10 px-4 rounded-xl bg-gradient-to-r from-[#C9A66B] to-[#E5C687] hover:opacity-95 text-[#090B12] font-black text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  {sendingReply ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>Send</span>
+                </button>
+              </form>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
