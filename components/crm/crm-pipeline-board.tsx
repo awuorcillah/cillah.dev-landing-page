@@ -37,7 +37,8 @@ import {
   Trash2,
   Edit2,
   RotateCcw,
-  History
+  History,
+  Instagram
 } from 'lucide-react'
 
 export interface SalesLead {
@@ -60,6 +61,7 @@ export interface SalesLead {
   followup_title: string | null
   initial_note?: string | null
   viewing_date?: string | null
+  instagram_username?: string | null
 }
 
 export interface LeadNote {
@@ -89,6 +91,7 @@ export interface Organization {
 }
 
 const STAGES = [
+  { id: 'new_lead', name: 'New Enquiries', color: 'bg-sky-500/15 border-sky-500/50 text-sky-300', badge: 'bg-sky-500' },
   { id: 'due_followup', name: 'Due Follow-Ups', color: 'bg-rose-500/15 border-rose-500/50 text-rose-300', badge: 'bg-rose-500' },
   { id: 'warm_lead', name: 'Nurture', color: 'bg-yellow-500/10 border-yellow-500/30 text-yellow-400', badge: 'bg-yellow-500' },
   { id: 'repeat_lead', name: 'Repeat Inquiries', color: 'bg-violet-500/10 border-violet-500/30 text-violet-400', badge: 'bg-violet-500' },
@@ -165,7 +168,13 @@ export default function CRMPipelineBoard({
         if (Array.isArray(parsed)) {
           const validSaved = parsed.filter((id: string) => defaultStageIds.includes(id))
           const missing = defaultStageIds.filter((id) => !validSaved.includes(id))
-          setStageOrder([...validSaved, ...missing])
+          const hasMissingNewLead = missing.includes('new_lead')
+          const otherMissing = missing.filter((id) => id !== 'new_lead')
+          setStageOrder(
+            hasMissingNewLead
+              ? ['new_lead', ...validSaved, ...otherMissing]
+              : [...validSaved, ...otherMissing]
+          )
         }
       }
     } catch {}
@@ -441,7 +450,9 @@ export default function CRMPipelineBoard({
       setEditCompany(selectedLead.company_name || '')
       setEditEstimatedValue(selectedLead.estimated_value ? String(selectedLead.estimated_value) : '0')
       setEditStage(
-        !selectedLead.stage || selectedLead.stage === 'new_lead' || selectedLead.stage === 'hot_lead'
+        !selectedLead.stage
+          ? 'new_lead'
+          : selectedLead.stage === 'hot_lead'
           ? 'warm_lead'
           : selectedLead.stage
       )
@@ -795,7 +806,7 @@ export default function CRMPipelineBoard({
   }
 
   const normalizeLegacyStage = (stage?: string | null) =>
-    !stage || stage === 'new_lead' || stage === 'hot_lead' ? 'warm_lead' : stage
+    !stage ? 'new_lead' : stage === 'hot_lead' ? 'warm_lead' : stage
 
   const getEffectiveStage = (lead: SalesLead) =>
     isLeadDueFollowup(lead) ? 'due_followup' : normalizeLegacyStage(lead.stage)
@@ -883,7 +894,8 @@ export default function CRMPipelineBoard({
         const matchEmail = lead.email?.toLowerCase().includes(q)
         const matchPhone = lead.phone_number?.toLowerCase().includes(q)
         const matchCompany = lead.company_name?.toLowerCase().includes(q)
-        if (!matchName && !matchEmail && !matchPhone && !matchCompany) return false
+        const matchInstagram = lead.instagram_username?.toLowerCase().includes(q)
+        if (!matchName && !matchEmail && !matchPhone && !matchCompany && !matchInstagram) return false
       }
 
       return true
@@ -914,7 +926,8 @@ export default function CRMPipelineBoard({
         const matchEmail = lead.email?.toLowerCase().includes(q)
         const matchPhone = lead.phone_number?.toLowerCase().includes(q)
         const matchCompany = lead.company_name?.toLowerCase().includes(q)
-        if (!matchName && !matchEmail && !matchPhone && !matchCompany) return false
+        const matchInstagram = lead.instagram_username?.toLowerCase().includes(q)
+        if (!matchName && !matchEmail && !matchPhone && !matchCompany && !matchInstagram) return false
       }
 
       return true
@@ -2302,6 +2315,14 @@ export default function CRMPipelineBoard({
                           </div>
                         )}
 
+                        {/* Display Instagram Handle */}
+                        {lead.instagram_username && (
+                          <div className="text-xs text-pink-300/90 flex items-center gap-1.5 mt-0.5 truncate">
+                            <Instagram className="w-3 h-3 flex-shrink-0 text-pink-400" />
+                            <span className="truncate">{lead.instagram_username}</span>
+                          </div>
+                        )}
+
                         {/* Display Phone Number */}
                         {lead.phone_number && (
                           <div className="text-xs text-emerald-400/90 flex items-center gap-1.5 mt-0.5 truncate">
@@ -2525,6 +2546,12 @@ export default function CRMPipelineBoard({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                      {lead.instagram_username && (
+                        <span className="text-pink-300 font-medium inline-flex items-center gap-1">
+                          <Instagram className="w-3 h-3 text-pink-400" />
+                          {lead.instagram_username}
+                        </span>
+                      )}
                       {lead.phone_number && (
                         <span className="text-emerald-400 font-medium">{lead.phone_number}</span>
                       )}
@@ -2625,6 +2652,12 @@ export default function CRMPipelineBoard({
                   <td className="p-4 font-bold text-slate-100">{lead.full_name}</td>
                   <td className="p-4 text-slate-300">
                     <div className="text-purple-300 font-medium">{lead.email || 'No email'}</div>
+                    {lead.instagram_username && (
+                      <div className="text-pink-300 text-[11px] flex items-center gap-1">
+                        <Instagram className="w-3 h-3 text-pink-400" />
+                        {lead.instagram_username}
+                      </div>
+                    )}
                     <div className="text-emerald-400">{lead.phone_number || 'No phone'}</div>
                     {lead.company_name && <div className="text-slate-400 text-[11px]">{lead.company_name}</div>}
                   </td>
@@ -2806,6 +2839,12 @@ export default function CRMPipelineBoard({
                       </a>
                     ) : (
                       <span className="text-slate-500 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg">No email</span>
+                    )}
+
+                    {selectedLead.instagram_username && (
+                      <span className="flex items-center gap-1.5 text-pink-300 bg-pink-500/15 border border-pink-500/30 px-2.5 py-1 rounded-lg">
+                        <Instagram className="w-3.5 h-3.5 text-pink-400" /> {selectedLead.instagram_username}
+                      </span>
                     )}
 
                     {selectedLead.phone_number ? (
@@ -3068,6 +3107,10 @@ export default function CRMPipelineBoard({
                     <div>
                       <span className="text-slate-500 block text-[11px]">Phone / WhatsApp:</span>
                       <span className="text-emerald-400 font-semibold truncate block">{selectedLead.phone_number || 'Not provided'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block text-[11px]">Instagram Handle:</span>
+                      <span className="text-pink-300 font-semibold truncate block">{selectedLead.instagram_username || 'Not provided'}</span>
                     </div>
                     <div>
                       <span className="text-slate-500 block text-[11px]">Company:</span>

@@ -78,7 +78,7 @@ const OAUTH_PROVIDERS = [
     description:
       'Log in directly with any Instagram Business/Creator username & password — add multiple Instagram accounts without needing a linked Facebook Page.',
     scopesSummary:
-      'instagram_business_basic, instagram_business_manage_messages, instagram_business_manage_comments, instagram_business_content_publish',
+      'instagram_business_basic, instagram_business_manage_messages, instagram_business_manage_comments, instagram_business_content_publish, instagram_business_manage_insights',
     portalLabel: 'Meta Developers (Instagram Login)',
   },
   {
@@ -162,6 +162,7 @@ export default function MarketingConnectionsView({
   onRefresh,
 }: MarketingConnectionsViewProps) {
   const pathname = usePathname()
+  const showPlatformDeveloperSetup = isSuperAdminView && organizationSlug === 'cillah-dev'
   const [expandedGuide, setExpandedGuide] = useState<string | null>(null)
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null)
@@ -189,20 +190,28 @@ export default function MarketingConnectionsView({
       return
     }
     const cfg = providerConfig[providerId]
-    if (!cfg?.configured) {
-      if (isSuperAdminView) {
+    const metaFallbackReady =
+      providerId === 'instagram' && !cfg?.configured && Boolean(providerConfig.meta?.configured)
+
+    if (!cfg?.configured && !metaFallbackReady) {
+      if (showPlatformDeveloperSetup) {
         setExpandedGuide(providerId)
         toast.info(
-          `Add ${cfg?.requiredEnv.join(' & ')} in Vercel Environment Variables first, then redeploy.`
+          `One-time platform setup: add ${cfg?.requiredEnv.join(' & ')} in cillah.dev Vercel Environment Variables, then redeploy.`
         )
       } else {
         toast.info('This channel integration is being activated by your platform administrator.')
       }
       return
     }
-    const connectUrl = `/api/marketing/oauth/${providerId}/connect?org=${encodeURIComponent(
+
+    const targetProvider = metaFallbackReady ? 'meta' : providerId
+    if (metaFallbackReady) {
+      toast.info('Opening Facebook Login to connect your Instagram Business account...')
+    }
+    const connectUrl = `/api/marketing/oauth/${targetProvider}/connect?org=${encodeURIComponent(
       organizationSlug
-    )}&returnTo=${encodeURIComponent(pathname || '/user/dashboard')}`
+    )}&includeMessaging=true&returnTo=${encodeURIComponent(pathname || '/user/dashboard')}`
     window.location.href = connectUrl
   }
 
@@ -298,6 +307,9 @@ export default function MarketingConnectionsView({
               ? connections.filter((c) => c.channel === 'facebook')
               : connections.filter((c) => c.provider === provider.id)
           const isConfigured = Boolean(cfg?.configured)
+          const metaFallbackReady =
+            provider.id === 'instagram' && !isConfigured && Boolean(providerConfig.meta?.configured)
+          const isReady = isConfigured || (metaFallbackReady && !showPlatformDeveloperSetup)
           const isExpanded = expandedGuide === provider.id
 
           return (
@@ -319,13 +331,13 @@ export default function MarketingConnectionsView({
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
                       <CheckCircle2 className="w-3 h-3" /> {providerConns.length} Connected
                     </span>
-                  ) : isConfigured ? (
+                  ) : isReady ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0">
                       Ready
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-400 border border-slate-700 shrink-0">
-                      {isSuperAdminView ? 'Setup Required' : 'Coming Soon'}
+                      {showPlatformDeveloperSetup ? 'Setup Required' : 'Coming Soon'}
                     </span>
                   )}
                 </div>
@@ -383,8 +395,8 @@ export default function MarketingConnectionsView({
                   </div>
                 )}
 
-                {/* Developer Setup Drawer — visible ONLY in Super Admin view */}
-                {isSuperAdminView && (
+                {/* Developer Setup Drawer — visible ONLY on cillah-dev Super Admin view */}
+                {showPlatformDeveloperSetup && (
                   <div className="pt-1">
                     <button
                       type="button"
@@ -396,11 +408,14 @@ export default function MarketingConnectionsView({
                           isExpanded ? 'rotate-180' : ''
                         }`}
                       />
-                      <span>Platform Setup &amp; Redirect URL</span>
+                      <span>One-Time Platform Setup (cillah.dev only — clients never see this)</span>
                     </button>
 
                     {isExpanded && cfg && (
                       <div className="mt-3 p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5 text-[11px]">
+                        <p className="text-slate-400">
+                          Add these keys once on cillah.dev&apos;s Vercel project to enable this login flow for every client organization.
+                        </p>
                         <div>
                           <p className="text-slate-400 font-semibold mb-1">
                             Redirect URI ({provider.portalLabel}):
@@ -449,10 +464,10 @@ export default function MarketingConnectionsView({
               <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  disabled={!permissions.canPublishDirectly || (!isConfigured && !isSuperAdminView)}
+                  disabled={!permissions.canPublishDirectly || (!isReady && !showPlatformDeveloperSetup)}
                   onClick={() => handleConnectProvider(provider.id)}
                   className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                    isConfigured
+                    isReady
                       ? 'bg-[#C9A66B] hover:bg-[#d8b87d] text-slate-950 shadow-md shadow-[#C9A66B]/20'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
                   }`}
@@ -461,9 +476,9 @@ export default function MarketingConnectionsView({
                   <span>
                     {providerConns.length > 0
                       ? 'Add / Reconnect'
-                      : isConfigured
+                      : isReady
                       ? `Connect ${provider.name.split(' ')[0]}`
-                      : isSuperAdminView
+                      : showPlatformDeveloperSetup
                       ? 'Configure Keys'
                       : 'Coming Soon'}
                   </span>

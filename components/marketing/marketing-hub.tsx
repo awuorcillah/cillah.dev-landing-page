@@ -655,7 +655,13 @@ export default function MarketingHub({
                           typeof window !== 'undefined'
                             ? `${window.location.pathname}?marketing_tab=${activeAction}`
                             : `/admin/marketing?marketing_tab=${activeAction}`
-                        window.location.href = `/api/marketing/oauth/${item.provider}/connect?org=${encodeURIComponent(
+                        const targetProvider =
+                          item.provider === 'instagram' &&
+                          !providerConfig.instagram?.configured &&
+                          providerConfig.meta?.configured
+                            ? 'meta'
+                            : item.provider
+                        window.location.href = `/api/marketing/oauth/${targetProvider}/connect?org=${encodeURIComponent(
                           organizationSlug
                         )}&includeMessaging=true&returnTo=${encodeURIComponent(returnTo)}`
                       }}

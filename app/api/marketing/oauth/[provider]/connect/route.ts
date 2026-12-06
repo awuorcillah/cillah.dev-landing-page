@@ -109,10 +109,17 @@ export async function GET(
     const igAppId = (process.env.INSTAGRAM_APP_ID || '').trim()
     const igAppSecret = (process.env.INSTAGRAM_APP_SECRET || '').trim()
     if (!igAppId || !igAppSecret) {
+      if (process.env.META_APP_ID && process.env.META_APP_SECRET && org !== 'cillah-dev') {
+        const fallbackUrl = new URL('/api/marketing/oauth/meta/connect', origin)
+        fallbackUrl.searchParams.set('org', org)
+        fallbackUrl.searchParams.set('includeMessaging', 'true')
+        fallbackUrl.searchParams.set('returnTo', returnTo)
+        return NextResponse.redirect(fallbackUrl.toString())
+      }
       return redirectWithError(
         origin,
         returnTo,
-        'To enable direct Instagram Username Login, add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Developers → Instagram → API setup with Instagram login) in Vercel Environment Variables and add https://www.cillah.dev/api/marketing/oauth/instagram/callback as the Redirect URI.'
+        'One-time platform setup needed on cillah.dev: add INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET (from Meta Developers → Instagram → API setup with Instagram login) in cillah.dev Vercel Environment Variables and add https://www.cillah.dev/api/marketing/oauth/instagram/callback as the Redirect URI.'
       )
     }
 
@@ -129,6 +136,7 @@ export async function GET(
       'instagram_business_manage_messages',
       'instagram_business_manage_comments',
       'instagram_business_content_publish',
+      'instagram_business_manage_insights',
     ].join(',')
 
     const authUrl = new URL('https://www.instagram.com/oauth/authorize')

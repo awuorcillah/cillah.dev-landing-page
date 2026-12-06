@@ -15,9 +15,12 @@ export async function POST(request: Request) {
       email,
       phone_number,
       company_name,
+      instagram_username,
       source = 'email_campaign',
       stage = 'warm_lead',
       assigned_agent_email,
+      org_id,
+      eligible_agent_emails,
       initial_note,
       estimated_value = 0,
       is_qualified = false
@@ -30,9 +33,39 @@ export async function POST(request: Request) {
       );
     }
 
+    const rawIg = typeof instagram_username === 'string' ? instagram_username.trim() : '';
+    const normalizedIgUsername = rawIg
+      ? rawIg.startsWith('@')
+        ? rawIg
+        : `@${rawIg}`
+      : null;
+
+    const normalizedOrgId = typeof org_id === 'string' && org_id.trim() ? org_id.trim() : null;
+    const normalizedEligible: string[] = Array.isArray(eligible_agent_emails)
+      ? eligible_agent_emails
+          .map((e: any) => String(e || '').trim().toLowerCase())
+          .filter(Boolean)
+      : [];
+
+    // Resolve tenant/team email scope so duplicate detection never collides across organizations
+    let scopeEmails: string[] | null = null;
+    if (normalizedEligible.length > 0) {
+      scopeEmails = normalizedEligible;
+    } else if (normalizedOrgId) {
+      const { data: orgStaff } = await supabase
+        .from('staff_members')
+        .select('email')
+        .eq('org_id', normalizedOrgId)
+        .eq('is_active', true);
+
+      scopeEmails = (orgStaff || [])
+        .map((s: any) => String(s.email || '').trim().toLowerCase())
+        .filter(Boolean);
+    }
+
     // =========================================================================
     // 0. DUPLICATE & REPEAT INQUIRY DETECTION RULE
-    // If the lead exists in the database:
+    // If the lead exists in the database (within scope):
     // - Keep their previously assigned agent
     // - Move to 'repeat_lead' (Repeat Inquiries)
     // - Do not reassign unless transferred by agent inside
@@ -40,24 +73,54 @@ export async function POST(request: Request) {
     let existingLead: any = null;
 
     if (email && email.trim()) {
-      const { data: emailMatches } = await supabase
+      let emailQuery = supabase
         .from('sales_leads')
         .select('*')
         .ilike('email', email.trim())
         .order('created_at', { ascending: false })
         .limit(1);
+
+      if (scopeEmails && scopeEmails.length > 0) {
+        emailQuery = emailQuery.in('assigned_agent_email', scopeEmails);
+      }
+
+      const { data: emailMatches } = await emailQuery;
       if (emailMatches && emailMatches.length > 0) {
         existingLead = emailMatches[0];
+      }
+    }
+
+    if (!existingLead && normalizedIgUsername) {
+      let igQuery = supabase
+        .from('sales_leads')
+        .select('*')
+        .ilike('instagram_username', normalizedIgUsername)
+        .order('created_at', { ascending: false })
+        .limit(1);
+
+      if (scopeEmails && scopeEmails.length > 0) {
+        igQuery = igQuery.in('assigned_agent_email', scopeEmails);
+      }
+
+      const { data: igMatches } = await igQuery;
+      if (igMatches && igMatches.length > 0) {
+        existingLead = igMatches[0];
       }
     }
 
     if (!existingLead && phone_number && phone_number.trim()) {
       const cleanPhone = phone_number.replace(/[^0-9]/g, '');
       if (cleanPhone.length >= 7) {
-        const { data: allPhoneLeads } = await supabase
+        let phoneQuery = supabase
           .from('sales_leads')
           .select('*')
           .not('phone_number', 'is', null);
+
+        if (scopeEmails && scopeEmails.length > 0) {
+          phoneQuery = phoneQuery.in('assigned_agent_email', scopeEmails);
+        }
+
+        const { data: allPhoneLeads } = await phoneQuery;
 
         if (allPhoneLeads) {
           existingLead = allPhoneLeads.find((l: any) => {
@@ -70,12 +133,18 @@ export async function POST(request: Request) {
     }
 
     if (!existingLead && full_name && full_name.trim()) {
-      const { data: nameMatches } = await supabase
+      let nameQuery = supabase
         .from('sales_leads')
         .select('*')
         .ilike('full_name', full_name.trim())
         .order('created_at', { ascending: false })
         .limit(1);
+
+      if (scopeEmails && scopeEmails.length > 0) {
+        nameQuery = nameQuery.in('assigned_agent_email', scopeEmails);
+      }
+
+      const { data: nameMatches } = await nameQuery;
       if (nameMatches && nameMatches.length > 0) {
         existingLead = nameMatches[0];
       }
@@ -85,6 +154,16 @@ export async function POST(request: Request) {
       // PRESERVE ASSIGNED AGENT
       const assignedEmail = existingLead.assigned_agent_email || 'atulah@cillah.dev';
       const assignedId = existingLead.assigned_agent_id || null;
+
+      let assignedAgentName: string | null = null;
+      if (assignedEmail) {
+        const { data: existingStaff } = await supabase
+          .from('staff_members')
+          .select('full_name')
+          .ilike('email', assignedEmail)
+          .maybeSingle();
+        assignedAgentName = existingStaff?.full_name || null;
+      }
 
       const updatePayload: any = {
         stage: 'repeat_lead', // LANDS IN REPEAT INQUIRIES
@@ -102,6 +181,12 @@ export async function POST(request: Request) {
       }
       if (email && !existingLead.email) {
         updatePayload.email = email;
+      }
+      if (normalizedIgUsername && !existingLead.instagram_username) {
+        updatePayload.instagram_username = normalizedIgUsername;
+      }
+      if (initial_note) {
+        updatePayload.initial_note = initial_note;
       }
 
       const { data: updatedLead, error: updateErr } = await supabase
@@ -134,13 +219,15 @@ export async function POST(request: Request) {
         lead: updatedLead,
         assigned_to: {
           email: assignedEmail,
-          agent_id: assignedId
+          agent_id: assignedId,
+          full_name: assignedAgentName
         }
       });
     }
 
     let finalAgentEmail = assigned_agent_email?.trim();
     let finalAgentId: string | null = null;
+    let finalAgentName: string | null = null;
 
     // 1. Target specific agent if requested
     if (finalAgentEmail && finalAgentEmail !== 'auto') {
@@ -160,14 +247,27 @@ export async function POST(request: Request) {
         );
       }
       finalAgentId = staff.id;
+      finalAgentName = staff.full_name;
     } else {
-      // 2. Round-Robin Assignment among active Sales agents
-      const { data: activeAgents, error: rrError } = await supabase
+      // 2. Scoped Round-Robin Assignment among active Sales agents
+      let rrQuery = supabase
         .from('staff_members')
-        .select('id, email, full_name, crm_id')
-        .eq('is_active', true)
-        .eq('role', 'sales')
-        .order('last_assigned_at', { ascending: true })
+        .select('id, email, full_name, crm_id, last_assigned_at')
+        .eq('is_active', true);
+
+      if (normalizedOrgId) {
+        rrQuery = rrQuery.eq('org_id', normalizedOrgId);
+      }
+
+      if (normalizedEligible.length > 0) {
+        rrQuery = rrQuery.in('email', normalizedEligible);
+      } else {
+        rrQuery = rrQuery.eq('role', 'sales');
+      }
+
+      const { data: activeAgents, error: rrError } = await rrQuery
+        .order('last_assigned_at', { ascending: true, nullsFirst: true })
+        .order('email', { ascending: true })
         .limit(1);
 
       if (rrError || !activeAgents || activeAgents.length === 0) {
@@ -181,11 +281,13 @@ export async function POST(request: Request) {
         if (defaultAdmin) {
           finalAgentEmail = defaultAdmin.email;
           finalAgentId = defaultAdmin.id;
+          finalAgentName = defaultAdmin.full_name;
         }
       } else {
         const selectedAgent = activeAgents[0];
         finalAgentEmail = selectedAgent.email;
         finalAgentId = selectedAgent.id;
+        finalAgentName = selectedAgent.full_name;
 
         // Update last_assigned_at for round robin sequence
         await supabase
@@ -203,12 +305,14 @@ export async function POST(request: Request) {
         email: email || null,
         phone_number: phone_number || null,
         company_name: company_name || null,
+        instagram_username: normalizedIgUsername,
         source,
         stage,
         assigned_agent_email: finalAgentEmail,
         assigned_agent_id: finalAgentId,
         estimated_value,
-        is_qualified
+        is_qualified,
+        initial_note: initial_note || null
       })
       .select('*')
       .single();
@@ -226,7 +330,7 @@ export async function POST(request: Request) {
       await supabase.from('lead_notes').insert({
         lead_id: lead.id,
         author_email: finalAgentEmail || 'system@cillah.dev',
-        author_name: 'Campaign Webhook Bot',
+        author_name: source === 'instagram_dm' ? 'Rosy Instagram DM Agent' : 'Campaign Webhook Bot',
         source: source === 'email_campaign' ? 'email_reply' : source,
         note_text: initial_note
       });
@@ -238,7 +342,8 @@ export async function POST(request: Request) {
       lead,
       assigned_to: {
         email: finalAgentEmail,
-        agent_id: finalAgentId
+        agent_id: finalAgentId,
+        full_name: finalAgentName
       }
     });
   } catch (err: any) {

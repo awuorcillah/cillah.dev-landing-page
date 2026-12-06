@@ -22,7 +22,7 @@ export default function PrivacyPolicy() {
                 Privacy Policy
               </h1>
               <p className="text-sm text-[#F9F7F6]/50 uppercase tracking-widest font-sans font-medium">
-                Last Updated: November 30, 2026 &bull; Cillah AI Automation (cillah.dev)
+                Last Updated: December 6, 2026 &bull; Cillah AI Automation (cillah.dev)
               </p>
             </motion.div>
           </div>
@@ -116,6 +116,12 @@ export default function PrivacyPolicy() {
                     Used strictly to list Pages/accounts you manage, publish posts/media/Reels you author
                     or schedule, display performance insights, and read/reply to DMs and post comments in
                     your organization&apos;s Chats inbox.
+                  </li>
+                  <li>
+                    <strong className="text-[#F9F7F6]">Meta messaging data:</strong> When you connect
+                    Instagram, Facebook Pages, or WhatsApp, we process the names, profile pictures,
+                    usernames, and message content of people who message your business, only to display
+                    and manage those conversations in your Chats inbox for you.
                   </li>
                   <li>
                     <strong className="text-[#F9F7F6]">Microsoft Outlook / Microsoft 365:</strong> Used
@@ -249,6 +255,39 @@ export default function PrivacyPolicy() {
                   (transactional email delivery). We may also disclose data only if strictly required by
                   applicable law.
                 </p>
+                <p className="mt-4">
+                  We also use the following sub-processors: Hetzner Online GmbH (server hosting in
+                  Germany for our workflow automation) and OpenAI, L.L.C. (AI model processing in the
+                  United States, used to generate automated reply suggestions and chatbot responses for
+                  messaging features your organization enables).
+                </p>
+
+                <h3 className="font-heading font-normal text-[19px] text-[#F9F7F6] mt-6 mb-3">
+                  Where Your Data Is Processed
+                </h3>
+                <ul className="list-disc pl-6 space-y-2">
+                  <li>Supabase: Ireland (European Union)</li>
+                  <li>Hetzner: Germany (European Union)</li>
+                  <li>OpenAI: United States</li>
+                  <li>Vercel: United States and Global Edge Network</li>
+                  <li>Cloudflare R2: Global (Cloudflare network)</li>
+                  <li>Resend: United States</li>
+                </ul>
+                <p className="mt-3">
+                  Where data is transferred across borders, we rely on appropriate safeguards, including
+                  contractual protections with our sub-processors.
+                </p>
+
+                <h3 className="font-heading font-normal text-[19px] text-[#F9F7F6] mt-6 mb-3">
+                  AI Processing (OpenAI)
+                </h3>
+                <p>
+                  Where your organization enables automated replies, the text of the relevant customer
+                  message may be sent to OpenAI&apos;s API to generate a response. We do not use this
+                  data to train AI models. Under OpenAI&apos;s API terms, API data is not used by OpenAI
+                  to train its models by default. Google user data (including YouTube data) is not sent
+                  to OpenAI for any purpose unrelated to a feature you explicitly enable.
+                </p>
               </div>
 
               <div>
@@ -276,6 +315,33 @@ export default function PrivacyPolicy() {
                   <a href="mailto:atulah@cillah.dev" className="text-[#C9A66B] hover:underline">
                     atulah@cillah.dev
                   </a>
+                </p>
+              </div>
+
+              <div>
+                <h2 className="font-heading font-normal text-[24px] text-[#F9F7F6] mb-4 border-b border-[#F4E7E7]/10 pb-2">
+                  7. Our Role, Your Rights, and Children
+                </h2>
+                <p className="mb-4">
+                  <strong className="text-[#F9F7F6]">Our role:</strong> For the account information of
+                  our clients, Cillah acts as a data controller. For customer and lead data that our
+                  clients process through the platform (including messages from Instagram, Facebook,
+                  WhatsApp, email, and other channels), our clients are the data controllers and Cillah
+                  acts as a data processor on their instructions.
+                </p>
+                <p className="mb-4">
+                  <strong className="text-[#F9F7F6]">Your rights:</strong> Under the Kenya Data
+                  Protection Act, 2019, you have the right to access, correct, delete, and object to the
+                  processing of your personal data. To make a request, email{" "}
+                  <a href="mailto:atulah@cillah.dev" className="text-[#C9A66B] hover:underline">
+                    atulah@cillah.dev
+                  </a>{" "}
+                  with the subject &lsquo;Data Rights Request&rsquo;.
+                </p>
+                <p>
+                  <strong className="text-[#F9F7F6]">Children:</strong> Our services are intended for
+                  businesses and are not directed to anyone under 18. We do not knowingly collect data
+                  from children.
                 </p>
               </div>
             </div>

@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
     youtube: {
       configured: Boolean(
         (process.env.YOUTUBE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID) &&
-          (process.env.YOUTUBE_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET)
+        (process.env.YOUTUBE_CLIENT_SECRET || process.env.GOOGLE_CLIENT_SECRET)
       ),
       callbackUrl: `${origin}/api/marketing/oauth/youtube/callback`,
       requiredEnv: ['YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET'],
@@ -71,9 +71,9 @@ export async function GET(request: NextRequest) {
         (process.env.GMAIL_CLIENT_ID ||
           process.env.GOOGLE_CLIENT_ID ||
           process.env.YOUTUBE_CLIENT_ID) &&
-          (process.env.GMAIL_CLIENT_SECRET ||
-            process.env.GOOGLE_CLIENT_SECRET ||
-            process.env.YOUTUBE_CLIENT_SECRET)
+        (process.env.GMAIL_CLIENT_SECRET ||
+          process.env.GOOGLE_CLIENT_SECRET ||
+          process.env.YOUTUBE_CLIENT_SECRET)
       ),
       callbackUrl: `${origin}/api/marketing/oauth/gmail/callback`,
       requiredEnv: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
     outlook: {
       configured: Boolean(
         (process.env.MICROSOFT_CLIENT_ID || process.env.OUTLOOK_CLIENT_ID) &&
-          (process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET)
+        (process.env.MICROSOFT_CLIENT_SECRET || process.env.OUTLOOK_CLIENT_SECRET)
       ),
       callbackUrl: `${origin}/api/marketing/oauth/outlook/callback`,
       requiredEnv: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],

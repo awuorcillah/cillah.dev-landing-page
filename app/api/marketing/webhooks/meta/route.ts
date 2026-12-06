@@ -65,13 +65,26 @@ export async function POST(request: NextRequest) {
         objectType === 'instagram' ? 'instagram' : 'facebook'
 
       // Look up owning organization dynamically by account_id (works for all organizations!)
-      const { data: conn } = await db
+      let { data: conn } = await db
         .from('marketing_social_connections')
         .select('organization_slug, account_id, account_name, account_handle, metadata')
         .eq('channel', channel)
         .eq('account_id', entryId)
         .eq('status', 'connected')
         .maybeSingle()
+
+      // Fallback for Direct Instagram Login where webhook entry.id may match metadata.ig_user_id or metadata.app_scoped_id
+      if (!conn && channel === 'instagram') {
+        const { data: igFallback } = await db
+          .from('marketing_social_connections')
+          .select('organization_slug, account_id, account_name, account_handle, metadata')
+          .eq('channel', 'instagram')
+          .eq('status', 'connected')
+          .or(`metadata->>ig_user_id.eq.${entryId},metadata->>app_scoped_id.eq.${entryId}`)
+          .limit(1)
+          .maybeSingle()
+        conn = igFallback || null
+      }
 
       const orgSlug = conn?.organization_slug || 'cillah-dev'
       const linkedPageId =

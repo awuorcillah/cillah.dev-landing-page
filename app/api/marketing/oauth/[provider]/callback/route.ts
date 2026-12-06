@@ -338,6 +338,16 @@ export async function GET(
       const username = String(meData.username || '').trim()
       const displayName = String(meData.name || username || 'Instagram Account').trim()
 
+      // Subscribe this Instagram account to real-time DMs & comments webhooks (best-effort)
+      fetch(
+        `https://graph.instagram.com/v21.0/${encodeURIComponent(
+          igAccountId
+        )}/subscribed_apps?subscribed_fields=messages,comments&access_token=${encodeURIComponent(
+          accessToken
+        )}`,
+        { method: 'POST' }
+      ).catch(() => null)
+
       const { error: dbErr } = await db
         .from('marketing_social_connections')
         .upsert(
@@ -356,6 +366,7 @@ export async function GET(
               'instagram_business_manage_messages',
               'instagram_business_manage_comments',
               'instagram_business_content_publish',
+              'instagram_business_manage_insights',
             ],
             metadata: {
               auth_method: 'instagram_login',
