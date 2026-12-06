@@ -14,7 +14,8 @@ function resolveOrigin(request: NextRequest): string {
 function redirectBack(
   origin: string,
   returnTo: string,
-  params: Record<string, string>
+  params: Record<string, string>,
+  clearWaCookie = false
 ) {
   const safePath = returnTo.startsWith('/') ? returnTo : '/user/dashboard'
   const url = new URL(safePath, origin)
@@ -24,7 +25,14 @@ function redirectBack(
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v)
   }
-  return NextResponse.redirect(url.toString())
+  const res = NextResponse.redirect(url.toString())
+  if (clearWaCookie) {
+    res.cookies.set('cillah_wa_oauth_state', '', {
+      maxAge: 0,
+      path: '/api/marketing/oauth/meta/callback',
+    })
+  }
+  return res
 }
 
 export async function GET(
@@ -36,24 +44,37 @@ export async function GET(
   const origin = resolveOrigin(request)
 
   const code = request.nextUrl.searchParams.get('code')
-  const stateParam = request.nextUrl.searchParams.get('state')
+  const waCookieState =
+    provider === 'meta' ? request.cookies.get('cillah_wa_oauth_state')?.value || null : null
+  const stateParam = request.nextUrl.searchParams.get('state') || waCookieState
   const oauthError =
     request.nextUrl.searchParams.get('error_description') ||
     request.nextUrl.searchParams.get('error')
 
   const state = verifyOAuthState(stateParam)
   const returnTo = state?.returnTo || '/user/dashboard'
+  const hasWaCookie = Boolean(waCookieState)
 
   if (oauthError) {
-    return redirectBack(origin, returnTo, {
-      oauth_error: `Provider denied access: ${oauthError}`,
-    })
+    return redirectBack(
+      origin,
+      returnTo,
+      {
+        oauth_error: `Provider denied access: ${oauthError}`,
+      },
+      hasWaCookie
+    )
   }
 
   if (!state || state.provider !== provider || !code) {
-    return redirectBack(origin, returnTo, {
-      oauth_error: 'Invalid or expired OAuth session. Please try connecting again.',
-    })
+    return redirectBack(
+      origin,
+      returnTo,
+      {
+        oauth_error: 'Invalid or expired OAuth session. Please try connecting again.',
+      },
+      hasWaCookie
+    )
   }
 
   const supabase = await createServerSupabase()
@@ -68,6 +89,229 @@ export async function GET(
     if (provider === 'meta') {
       const appId = process.env.META_APP_ID!
       const appSecret = process.env.META_APP_SECRET!
+
+      // ── 1a. WhatsApp Embedded Signup OAuth Flow ────────────────────────────
+      if (state.flow === 'whatsapp_embedded_signup') {
+        const exchangeWaCode = async (withRedirectUri: boolean) => {
+          const url = new URL('https://graph.facebook.com/v21.0/oauth/access_token')
+          url.searchParams.set('client_id', appId)
+          url.searchParams.set('client_secret', appSecret)
+          if (withRedirectUri) {
+            url.searchParams.set('redirect_uri', callbackUrl)
+          }
+          url.searchParams.set('code', code)
+          const res = await fetch(url.toString())
+          const data = await res.json().catch(() => ({}))
+          return { ok: res.ok, data }
+        }
+
+        let shortExchange = await exchangeWaCode(true)
+        if (
+          (!shortExchange.ok || !shortExchange.data?.access_token) &&
+          /redirect_uri/i.test(String(shortExchange.data?.error?.message || ''))
+        ) {
+          shortExchange = await exchangeWaCode(false)
+        }
+
+        if (!shortExchange.ok || !shortExchange.data?.access_token) {
+          return redirectBack(
+            origin,
+            returnTo,
+            {
+              oauth_error:
+                shortExchange.data?.error?.message ||
+                'WhatsApp Embedded Signup token exchange failed.',
+            },
+            true
+          )
+        }
+
+        const shortToken = String(shortExchange.data.access_token)
+        const longUrl = new URL('https://graph.facebook.com/v21.0/oauth/access_token')
+        longUrl.searchParams.set('grant_type', 'fb_exchange_token')
+        longUrl.searchParams.set('client_id', appId)
+        longUrl.searchParams.set('client_secret', appSecret)
+        longUrl.searchParams.set('fb_exchange_token', shortToken)
+
+        const longRes = await fetch(longUrl.toString()).catch(() => null)
+        const longData = longRes ? await longRes.json().catch(() => ({})) : {}
+        const accessToken = String(longData?.access_token || shortToken)
+        const expiresAt = longData?.expires_in
+          ? new Date(Date.now() + Number(longData.expires_in) * 1000).toISOString()
+          : null
+
+        const wabaMap = new Map<string, string>()
+        const queryWabaId = (request.nextUrl.searchParams.get('waba_id') || '').trim()
+        if (queryWabaId) {
+          wabaMap.set(queryWabaId, 'WhatsApp Business')
+        }
+
+        // Extract WABA IDs granted via debug_token granular_scopes
+        const debugUrl = new URL('https://graph.facebook.com/v21.0/debug_token')
+        debugUrl.searchParams.set('input_token', accessToken)
+        debugUrl.searchParams.set('access_token', `${appId}|${appSecret}`)
+        const debugRes = await fetch(debugUrl.toString()).catch(() => null)
+        const debugData = debugRes ? await debugRes.json().catch(() => ({})) : {}
+        const granularScopes = Array.isArray(debugData?.data?.granular_scopes)
+          ? debugData.data.granular_scopes
+          : []
+        for (const gs of granularScopes) {
+          if (
+            (gs?.scope === 'whatsapp_business_management' ||
+              gs?.scope === 'whatsapp_business_messaging') &&
+            Array.isArray(gs?.target_ids)
+          ) {
+            for (const tid of gs.target_ids) {
+              const id = String(tid || '').trim()
+              if (id && !wabaMap.has(id)) {
+                wabaMap.set(id, 'WhatsApp Business')
+              }
+            }
+          }
+        }
+
+        // Fallback: query businesses if granular_scopes had no target_ids
+        if (wabaMap.size === 0) {
+          const bizUrl = new URL('https://graph.facebook.com/v21.0/me/businesses')
+          bizUrl.searchParams.set(
+            'fields',
+            'id,name,owned_whatsapp_business_accounts{id,name},client_whatsapp_business_accounts{id,name}'
+          )
+          bizUrl.searchParams.set('access_token', accessToken)
+          const bizRes = await fetch(bizUrl.toString()).catch(() => null)
+          const bizJson = bizRes ? await bizRes.json().catch(() => ({})) : {}
+          const businesses = Array.isArray(bizJson?.data) ? bizJson.data : []
+          for (const biz of businesses) {
+            const owned = Array.isArray(biz?.owned_whatsapp_business_accounts?.data)
+              ? biz.owned_whatsapp_business_accounts.data
+              : []
+            const client = Array.isArray(biz?.client_whatsapp_business_accounts?.data)
+              ? biz.client_whatsapp_business_accounts.data
+              : []
+            for (const w of [...owned, ...client]) {
+              if (w?.id) {
+                wabaMap.set(String(w.id), String(w.name || biz?.name || 'WhatsApp Business'))
+              }
+            }
+          }
+        }
+
+        if (wabaMap.size === 0) {
+          return redirectBack(
+            origin,
+            returnTo,
+            {
+              oauth_error:
+                'WhatsApp Embedded Signup succeeded, but Meta did not return a WhatsApp Business Account ID (WABA). Complete phone selection in the popup and try again.',
+            },
+            true
+          )
+        }
+
+        const waConfigId = (process.env.META_WHATSAPP_CONFIG_ID || '1515180857175219').trim()
+        const queryPhoneNumberId = (request.nextUrl.searchParams.get('phone_number_id') || '').trim()
+        let connectedCount = 0
+        const dbErrors: string[] = []
+
+        for (const [wabaId, initialWabaName] of wabaMap.entries()) {
+          const wabaInfoRes = await fetch(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}?fields=id,name&access_token=${encodeURIComponent(accessToken)}`
+          ).catch(() => null)
+          const wabaInfo = wabaInfoRes ? await wabaInfoRes.json().catch(() => ({})) : {}
+          const wabaName = String(wabaInfo?.name || initialWabaName || 'WhatsApp Business')
+
+          // Subscribe our app to WABA webhooks (best-effort)
+          fetch(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/subscribed_apps`,
+            {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${accessToken}` },
+            }
+          ).catch(() => null)
+
+          const phonesRes = await fetch(
+            `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status&access_token=${encodeURIComponent(accessToken)}`
+          ).catch(() => null)
+          const phonesJson = phonesRes ? await phonesRes.json().catch(() => ({})) : {}
+          const phones: any[] = Array.isArray(phonesJson?.data) ? phonesJson.data : []
+
+          const records =
+            phones.length > 0
+              ? phones
+              : [
+                  {
+                    id: queryPhoneNumberId || null,
+                    display_phone_number: null,
+                    verified_name: wabaName,
+                    quality_rating: null,
+                  },
+                ]
+
+          for (const phone of records) {
+            const phoneId = phone?.id ? String(phone.id) : null
+            const accountId = phoneId || wabaId
+            const accountName = String(phone?.verified_name || wabaName || 'WhatsApp Business')
+            const accountHandle = String(phone?.display_phone_number || wabaId)
+
+            const { error: waErr } = await db
+              .from('marketing_social_connections')
+              .upsert(
+                {
+                  organization_slug: state.org,
+                  provider: 'whatsapp',
+                  channel: 'whatsapp_status',
+                  account_id: accountId,
+                  account_name: accountName,
+                  account_handle: accountHandle,
+                  access_token_enc: encryptToken(accessToken),
+                  token_expires_at: expiresAt,
+                  scopes: ['whatsapp_business_management', 'whatsapp_business_messaging'],
+                  metadata: {
+                    mode: 'cloud_api',
+                    waba_id: wabaId,
+                    waba_name: wabaName,
+                    phone_number_id: phoneId,
+                    display_phone_number: phone?.display_phone_number || null,
+                    verified_name: phone?.verified_name || null,
+                    quality_rating: phone?.quality_rating || null,
+                    config_id: waConfigId,
+                  },
+                  connected_by: state.email,
+                  status: 'connected',
+                  last_error: null,
+                  updated_at: nowIso,
+                },
+                { onConflict: 'organization_slug,channel,account_id' }
+              )
+
+            if (waErr) {
+              dbErrors.push(`WA(${accountHandle}): ${waErr.message}`)
+            } else {
+              connectedCount += 1
+            }
+          }
+        }
+
+        if (connectedCount === 0) {
+          return redirectBack(
+            origin,
+            returnTo,
+            {
+              oauth_error: `Could not save WhatsApp Business connection: ${dbErrors.join('; ') || 'Unknown DB error'}`,
+            },
+            true
+          )
+        }
+
+        return redirectBack(
+          origin,
+          returnTo,
+          {
+            oauth_success: `WhatsApp Business connected (${connectedCount} account${connectedCount === 1 ? '' : 's'})!`,
+          },
+          true
+        )
+      }
 
       const tokenUrl = new URL('https://graph.facebook.com/v21.0/oauth/access_token')
       tokenUrl.searchParams.set('client_id', appId)

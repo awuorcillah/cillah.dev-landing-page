@@ -644,6 +644,12 @@ export default function MarketingHub({
                         title: 'YouTube',
                         desc: 'Connect or add a channel for video publishing & comments',
                       },
+                      {
+                        provider: 'whatsapp',
+                        dot: 'bg-emerald-500',
+                        title: 'WhatsApp',
+                        desc: 'Connect a WhatsApp Business number via Meta Embedded Signup',
+                      },
                     ] as const
                   ).map((item) => (
                     <button
@@ -686,10 +692,10 @@ export default function MarketingHub({
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
                     <div>
                       <p className="text-xs font-bold text-white">
-                        WhatsApp, TikTok &amp; LinkedIn
+                        TikTok, LinkedIn &amp; All Channels
                       </p>
                       <p className="text-[10px] text-slate-400">
-                        Manage WhatsApp, TikTok, LinkedIn &amp; remove accounts
+                        Manage TikTok, LinkedIn, WhatsApp templates &amp; remove accounts
                       </p>
                     </div>
                   </button>

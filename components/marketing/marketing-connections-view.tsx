@@ -18,8 +18,10 @@ import {
   MessageCircle,
   Loader2,
   Lock,
+  FileText,
 } from 'lucide-react'
 import type { RoleTierPermissions } from '@/lib/marketing-config'
+import { WhatsAppCloudModal } from '@/components/marketing/whatsapp-cloud-modal'
 
 export interface SanitizedSocialConnection {
   id: string
@@ -43,6 +45,7 @@ export interface SanitizedSocialConnection {
   connected_by: string
   status: string
   last_error?: string | null
+  metadata?: Record<string, any> | null
   updated_at?: string
 }
 
@@ -54,6 +57,7 @@ export interface ProviderReadinessMap {
   tiktok?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   gmail?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   outlook?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  whatsapp?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
 }
 
 interface MarketingConnectionsViewProps {
@@ -167,8 +171,9 @@ export default function MarketingConnectionsView({
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null)
 
-  // WhatsApp Status Quick Config
+  // WhatsApp Status Quick Config & Cloud Modal
   const [waModalOpen, setWaModalOpen] = useState(false)
+  const [waCloudOpen, setWaCloudOpen] = useState(false)
   const [waName, setWaName] = useState(`${organizationName} WhatsApp`)
   const [waPhone, setWaPhone] = useState('+254759442265')
   const [waGatewayUrl, setWaGatewayUrl] = useState('')
@@ -212,6 +217,28 @@ export default function MarketingConnectionsView({
     const connectUrl = `/api/marketing/oauth/${targetProvider}/connect?org=${encodeURIComponent(
       organizationSlug
     )}&includeMessaging=true&returnTo=${encodeURIComponent(pathname || '/user/dashboard')}`
+    window.location.href = connectUrl
+  }
+
+  const handleConnectWhatsAppEmbedded = () => {
+    if (!permissions.canPublishDirectly) {
+      toast.error('Only Marketing Admins or Publishers can connect social accounts.')
+      return
+    }
+    const cfg = providerConfig.whatsapp || providerConfig.meta
+    if (!cfg?.configured) {
+      if (showPlatformDeveloperSetup) {
+        toast.info(
+          'One-time platform setup: add META_APP_ID & META_APP_SECRET in cillah.dev Vercel Environment Variables, then redeploy.'
+        )
+      } else {
+        toast.info('WhatsApp Embedded Signup is being activated by your platform administrator.')
+      }
+      return
+    }
+    const connectUrl = `/api/marketing/oauth/whatsapp/connect?org=${encodeURIComponent(
+      organizationSlug
+    )}&returnTo=${encodeURIComponent(pathname || '/user/dashboard')}`
     window.location.href = connectUrl
   }
 
@@ -489,40 +516,126 @@ export default function MarketingConnectionsView({
         })}
       </div>
 
-      {/* WHATSAPP STATUS CHANNEL CARD */}
-      <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <MessageCircle className="w-4 h-4 text-emerald-400" />
-          <h4 className="text-base font-bold text-white">WhatsApp</h4>
-          {waConnections.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              <CheckCircle2 className="w-3 h-3" /> {waConnections[0].account_handle}
-            </span>
-          )}
+      {/* WHATSAPP CHANNEL CARD */}
+      <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 space-y-4 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <MessageCircle className="w-4 h-4 text-emerald-400" />
+              <h4 className="text-base font-bold text-white">WhatsApp</h4>
+              {waConnections.length > 0 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  <CheckCircle2 className="w-3 h-3" /> {waConnections.length} connected
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              Connect your WhatsApp Business number via Meta Embedded Signup, send messages, and manage templates.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWaCloudOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 border border-emerald-500/30 hover:border-emerald-500/60 text-xs font-semibold text-emerald-300 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Templates &amp; Send</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!permissions.canPublishDirectly}
+              onClick={() => setWaModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+            >
+              <span>Status Mode</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!permissions.canPublishDirectly}
+              onClick={handleConnectWhatsAppEmbedded}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{waConnections.some((c) => c.metadata?.mode === 'cloud_api') ? 'Add / Reconnect' : 'Connect WhatsApp'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!permissions.canPublishDirectly}
-            onClick={() => setWaModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            <MessageCircle className="w-3.5 h-3.5" />
-            <span>{waConnections.length > 0 ? 'Update' : 'Connect WhatsApp'}</span>
-          </button>
-        </div>
+        {waConnections.length > 0 && (
+          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+            {waConnections.map((conn) => {
+              const isCloud = conn.metadata?.mode === 'cloud_api'
+              return (
+                <div
+                  key={conn.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800"
+                >
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {conn.account_name}
+                        </p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isCloud
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {isCloud ? 'Cloud API' : 'Status Mode'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {conn.account_handle || conn.account_id}
+                        {conn.metadata?.waba_id ? ` · WABA ${conn.metadata.waba_id}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  {permissions.canPublishDirectly && (
+                    <button
+                      type="button"
+                      disabled={disconnectingId === conn.id}
+                      onClick={() => handleDisconnect(conn)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/25 cursor-pointer shrink-0"
+                    >
+                      {disconnectingId === conn.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Unlink className="w-3 h-3" />
+                      )}
+                      <span>Disconnect</span>
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
+
+      <WhatsAppCloudModal
+        open={waCloudOpen}
+        onClose={() => setWaCloudOpen(false)}
+        organizationSlug={organizationSlug}
+        organizationName={organizationName}
+        canPublishDirectly={permissions.canPublishDirectly}
+        onConnectEmbeddedSignup={handleConnectWhatsAppEmbedded}
+      />
 
       {/* WhatsApp Status Config Modal */}
       {waModalOpen && (

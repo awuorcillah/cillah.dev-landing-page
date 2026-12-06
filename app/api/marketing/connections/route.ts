@@ -88,13 +88,19 @@ export async function GET(request: NextRequest) {
       requiredEnv: ['MICROSOFT_CLIENT_ID', 'MICROSOFT_CLIENT_SECRET'],
       portalUrl: 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade',
     },
+    whatsapp: {
+      configured: Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET),
+      callbackUrl: `${origin}/api/marketing/oauth/meta/callback`,
+      requiredEnv: ['META_APP_ID', 'META_APP_SECRET'],
+      portalUrl: 'https://developers.facebook.com/apps/',
+    },
   }
 
   const db = getServiceRoleClient() || supabase
   const { data, error: dbError } = await db
     .from('marketing_social_connections')
     .select(
-      'id, organization_slug, provider, channel, account_id, account_name, account_handle, account_avatar_url, token_expires_at, scopes, connected_by, status, last_error, created_at, updated_at'
+      'id, organization_slug, provider, channel, account_id, account_name, account_handle, account_avatar_url, token_expires_at, scopes, metadata, connected_by, status, last_error, created_at, updated_at'
     )
     .eq('organization_slug', orgSlug)
     .order('created_at', { ascending: false })

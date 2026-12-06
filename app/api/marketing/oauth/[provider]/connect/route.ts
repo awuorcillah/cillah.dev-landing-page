@@ -10,6 +10,7 @@ type SupportedProvider =
   | 'tiktok'
   | 'gmail'
   | 'outlook'
+  | 'whatsapp'
 
 function resolveOrigin(request: NextRequest): string {
   const forwardedHost = request.headers.get('x-forwarded-host')
@@ -39,7 +40,7 @@ export async function GET(
   const org = request.nextUrl.searchParams.get('org') || 'cillah-dev'
   const returnTo = request.nextUrl.searchParams.get('returnTo') || '/user/dashboard'
 
-  if (!['meta', 'instagram', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook'].includes(provider)) {
+  if (!['meta', 'instagram', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook', 'whatsapp'].includes(provider)) {
     return redirectWithError(origin, returnTo, `Unsupported social provider: ${rawProvider}`)
   }
 
@@ -346,6 +347,53 @@ export async function GET(
     authUrl.searchParams.set('state', state)
 
     return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'whatsapp') {
+    const appId = (process.env.META_APP_ID || '').trim()
+    const appSecret = (process.env.META_APP_SECRET || '').trim()
+    const waConfigId = (process.env.META_WHATSAPP_CONFIG_ID || '1515180857175219').trim()
+    if (!appId || !appSecret) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        'Add META_APP_ID and META_APP_SECRET in your Vercel Environment Variables first.'
+      )
+    }
+
+    const state = signOAuthState({
+      provider: 'meta',
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+      flow: 'whatsapp_embedded_signup',
+    })
+
+    const metaCallbackUrl = `${origin}/api/marketing/oauth/meta/callback`
+    const onboardUrl = new URL('https://business.facebook.com/messaging/whatsapp/onboard/')
+    onboardUrl.searchParams.set('app_id', appId)
+    onboardUrl.searchParams.set('config_id', waConfigId)
+    onboardUrl.searchParams.set(
+      'extras',
+      JSON.stringify({
+        version: 'v4',
+        sessionInfoVersion: '3',
+        featureType: 'whatsapp_business_app_onboarding',
+      })
+    )
+    onboardUrl.searchParams.set('redirect_uri', metaCallbackUrl)
+    onboardUrl.searchParams.set('state', state)
+
+    const res = NextResponse.redirect(onboardUrl.toString())
+    res.cookies.set('cillah_wa_oauth_state', state, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/api/marketing/oauth/meta/callback',
+      maxAge: 900,
+    })
+    return res
   }
 
   return redirectWithError(origin, returnTo, 'Unknown provider')
