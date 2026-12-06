@@ -37,7 +37,13 @@ function parseMetaSignedRequest(signedRequest: string, appSecret: string): any |
 
 export async function POST(request: NextRequest) {
   try {
-    const appSecret = process.env.META_APP_SECRET
+    const secrets = Array.from(
+      new Set(
+        [process.env.META_APP_SECRET, process.env.INSTAGRAM_APP_SECRET]
+          .map((s) => (s || '').trim())
+          .filter(Boolean)
+      )
+    )
     const contentType = request.headers.get('content-type') || ''
     let signedRequest = ''
 
@@ -49,11 +55,15 @@ export async function POST(request: NextRequest) {
       signedRequest = String(body.signed_request || '')
     }
 
-    if (!signedRequest || !appSecret) {
+    if (!signedRequest || secrets.length === 0) {
       return NextResponse.json({ error: 'Missing signed_request' }, { status: 400 })
     }
 
-    const payload = parseMetaSignedRequest(signedRequest, appSecret)
+    let payload: any | null = null
+    for (const secret of secrets) {
+      payload = parseMetaSignedRequest(signedRequest, secret)
+      if (payload) break
+    }
     if (!payload) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 400 })
     }
@@ -68,8 +78,10 @@ export async function POST(request: NextRequest) {
           last_error: 'User deauthorized app in Meta settings',
           updated_at: new Date().toISOString(),
         })
-        .eq('provider', 'meta')
-        .or(`account_id.eq.${metaUserId},metadata->>fb_page_id.eq.${metaUserId},metadata->>ig_user_id.eq.${metaUserId}`)
+        .in('provider', ['meta', 'instagram'])
+        .or(
+          `account_id.eq.${metaUserId},metadata->>fb_page_id.eq.${metaUserId},metadata->>ig_user_id.eq.${metaUserId},metadata->>app_scoped_id.eq.${metaUserId}`
+        )
     }
 
     return NextResponse.json({ ok: true })
@@ -77,4 +89,8 @@ export async function POST(request: NextRequest) {
     console.error('[Meta Deauthorize Callback Error]:', err)
     return NextResponse.json({ error: 'Failed to deauthorize' }, { status: 500 })
   }
+}
+
+export async function GET() {
+  return NextResponse.json({ status: 'active' })
 }

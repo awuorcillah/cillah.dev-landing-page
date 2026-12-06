@@ -37,7 +37,13 @@ function parseMetaSignedRequest(signedRequest: string, appSecret: string): any |
 
 export async function POST(request: NextRequest) {
   try {
-    const appSecret = process.env.META_APP_SECRET
+    const secrets = Array.from(
+      new Set(
+        [process.env.META_APP_SECRET, process.env.INSTAGRAM_APP_SECRET]
+          .map((s) => (s || '').trim())
+          .filter(Boolean)
+      )
+    )
     const contentType = request.headers.get('content-type') || ''
     let signedRequest = ''
 
@@ -49,14 +55,18 @@ export async function POST(request: NextRequest) {
       signedRequest = String(body.signed_request || '')
     }
 
-    if (!signedRequest || !appSecret) {
+    if (!signedRequest || secrets.length === 0) {
       return NextResponse.json(
-        { error: 'Missing signed_request or META_APP_SECRET' },
+        { error: 'Missing signed_request or app secret' },
         { status: 400 }
       )
     }
 
-    const payload = parseMetaSignedRequest(signedRequest, appSecret)
+    let payload: any | null = null
+    for (const secret of secrets) {
+      payload = parseMetaSignedRequest(signedRequest, secret)
+      if (payload) break
+    }
     if (!payload) {
       return NextResponse.json({ error: 'Invalid signed_request signature' }, { status: 400 })
     }
@@ -66,12 +76,14 @@ export async function POST(request: NextRequest) {
 
     const db = getServiceRoleClient()
     if (db && metaUserId) {
-      // Remove any Meta OAuth tokens associated with this Meta account_id or metadata
+      // Remove any Meta or Instagram OAuth tokens associated with this account_id or metadata
       await db
         .from('marketing_social_connections')
         .delete()
-        .eq('provider', 'meta')
-        .or(`account_id.eq.${metaUserId},metadata->>fb_page_id.eq.${metaUserId},metadata->>ig_user_id.eq.${metaUserId}`)
+        .in('provider', ['meta', 'instagram'])
+        .or(
+          `account_id.eq.${metaUserId},metadata->>fb_page_id.eq.${metaUserId},metadata->>ig_user_id.eq.${metaUserId},metadata->>app_scoped_id.eq.${metaUserId}`
+        )
     }
 
     const origin = process.env.NEXT_PUBLIC_APP_URL || 'https://cillah.dev'
