@@ -617,32 +617,32 @@ export default function MarketingHub({
                       {
                         provider: 'instagram',
                         dot: 'bg-pink-500',
-                        title: 'Instagram (Log in with Username)',
-                        desc: 'Sign directly into any Instagram Business/Creator account — no Facebook required',
+                        title: 'Instagram',
+                        desc: 'Connect an Instagram Business or Creator account',
                       },
                       {
                         provider: 'meta',
                         dot: 'bg-blue-500',
-                        title: 'Facebook Pages (Log in with Facebook)',
-                        desc: 'Connect Facebook Pages & linked IG accounts (click Edit settings to add more)',
+                        title: 'Facebook Page',
+                        desc: 'Connect Facebook Pages (and any linked Instagram accounts)',
                       },
                       {
                         provider: 'gmail',
                         dot: 'bg-rose-500',
-                        title: 'Gmail / Google Workspace',
+                        title: 'Gmail',
                         desc: 'Connect one or more Gmail inboxes (read & reply)',
                       },
                       {
                         provider: 'outlook',
                         dot: 'bg-indigo-500',
-                        title: 'Outlook / Microsoft 365',
+                        title: 'Outlook',
                         desc: 'Connect Outlook, Hotmail, or Microsoft 365 mailboxes',
                       },
                       {
                         provider: 'youtube',
                         dot: 'bg-red-500',
-                        title: 'YouTube Channel',
-                        desc: 'Connect or add a channel for video comments & replies',
+                        title: 'YouTube',
+                        desc: 'Connect or add a channel for video publishing & comments',
                       },
                     ] as const
                   ).map((item) => (

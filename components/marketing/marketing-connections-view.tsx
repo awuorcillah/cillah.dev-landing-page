@@ -71,7 +71,7 @@ interface MarketingConnectionsViewProps {
 const OAUTH_PROVIDERS = [
   {
     id: 'instagram' as const,
-    name: 'Instagram (Direct Username Login)',
+    name: 'Instagram',
     channels: ['instagram'],
     accent: '#E1306C',
     badgeClass: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
@@ -83,7 +83,7 @@ const OAUTH_PROVIDERS = [
   },
   {
     id: 'meta' as const,
-    name: 'Facebook & Linked Instagram (Facebook Login)',
+    name: 'Facebook Page',
     channels: ['instagram', 'facebook'],
     accent: '#E1306C',
     badgeClass: 'bg-pink-500/15 text-pink-300 border-pink-500/30',
@@ -106,7 +106,7 @@ const OAUTH_PROVIDERS = [
   },
   {
     id: 'youtube' as const,
-    name: 'YouTube (Videos & Shorts)',
+    name: 'YouTube',
     channels: ['youtube'],
     accent: '#FF0000',
     badgeClass: 'bg-red-500/15 text-red-300 border-red-500/30',
@@ -117,7 +117,7 @@ const OAUTH_PROVIDERS = [
   },
   {
     id: 'tiktok' as const,
-    name: 'TikTok (Content Posting API)',
+    name: 'TikTok',
     channels: ['tiktok'],
     accent: '#25F4EE',
     badgeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
@@ -128,7 +128,7 @@ const OAUTH_PROVIDERS = [
   },
   {
     id: 'gmail' as const,
-    name: 'Gmail & Google Workspace',
+    name: 'Gmail',
     channels: ['gmail'],
     accent: '#EA4335',
     badgeClass: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
@@ -139,7 +139,7 @@ const OAUTH_PROVIDERS = [
   },
   {
     id: 'outlook' as const,
-    name: 'Outlook & Microsoft 365',
+    name: 'Outlook',
     channels: ['outlook'],
     accent: '#0078D4',
     badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
@@ -477,7 +477,7 @@ export default function MarketingConnectionsView({
                     {providerConns.length > 0
                       ? 'Add / Reconnect'
                       : isReady
-                      ? `Connect ${provider.name.split(' ')[0]}`
+                      ? `Connect ${provider.name}`
                       : showPlatformDeveloperSetup
                       ? 'Configure Keys'
                       : 'Coming Soon'}
@@ -493,7 +493,7 @@ export default function MarketingConnectionsView({
       <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
         <div className="flex flex-wrap items-center gap-2.5">
           <MessageCircle className="w-4 h-4 text-emerald-400" />
-          <h4 className="text-base font-bold text-white">WhatsApp Status</h4>
+          <h4 className="text-base font-bold text-white">WhatsApp</h4>
           {waConnections.length > 0 && (
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
               <CheckCircle2 className="w-3 h-3" /> {waConnections[0].account_handle}

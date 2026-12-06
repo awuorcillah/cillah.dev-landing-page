@@ -94,10 +94,16 @@ export async function GET(
     ]
     const scopes = (includeMessaging ? [...baseScopes, ...messagingScopes] : baseScopes).join(',')
 
+    const configId = (process.env.META_LOGIN_CONFIG_ID || '').trim()
     const authUrl = new URL('https://www.facebook.com/v21.0/dialog/oauth')
     authUrl.searchParams.set('client_id', appId)
     authUrl.searchParams.set('redirect_uri', callbackUrl)
-    authUrl.searchParams.set('scope', scopes)
+    if (configId) {
+      authUrl.searchParams.set('config_id', configId)
+      authUrl.searchParams.set('override_default_response_type', 'true')
+    } else {
+      authUrl.searchParams.set('scope', scopes)
+    }
     authUrl.searchParams.set('response_type', 'code')
     authUrl.searchParams.set('auth_type', 'rerequest')
     authUrl.searchParams.set('state', state)
