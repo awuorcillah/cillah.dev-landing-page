@@ -22,6 +22,9 @@ import {
   Filter,
   X,
   Clock,
+  Eye,
+  EyeOff,
+  Trash2,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
@@ -340,6 +343,7 @@ export default function MarketingInboxView({
 
   const [replyText, setReplyText] = useState('')
   const [sendingReply, setSendingReply] = useState(false)
+  const [moderatingKey, setModeratingKey] = useState<string | null>(null)
   const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
 
@@ -625,7 +629,11 @@ export default function MarketingInboxView({
 
       const hInfo = getThreadHandlerInfo(updatedThread)
       if (json.deliveryStatus === 'sent') {
-        toast.success(`Reply sent! Chat is now tagged to ${hInfo.assignedToName || 'you'}.`)
+        toast.success(
+          json.usedHumanAgentTag
+            ? `Reply sent via Human Agent (7-day window)! Chat is now tagged to ${hInfo.assignedToName || 'you'}.`
+            : `Reply sent! Chat is now tagged to ${hInfo.assignedToName || 'you'}.`
+        )
       } else if (json.warning) {
         toast.warning(`${json.warning} (Chat tagged to ${hInfo.assignedToName || 'you'}).`)
       }
@@ -634,6 +642,62 @@ export default function MarketingInboxView({
       toast.error('Network error sending reply.')
     } finally {
       setSendingReply(false)
+    }
+  }
+
+  const handleModerateComment = async (
+    msg: InboxMessageRecord,
+    action: 'hide' | 'unhide' | 'delete'
+  ) => {
+    if (!activeThread || moderatingKey) return
+    if (
+      action === 'delete' &&
+      !confirm('Delete this comment permanently on Meta and remove it from Chats?')
+    ) {
+      return
+    }
+    const key = `${msg.id}:${action}`
+    setModeratingKey(key)
+    try {
+      const res = await fetch(
+        `/api/marketing/inbox/${encodeURIComponent(activeThread.id)}/moderate`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organization_slug: organizationSlug,
+            message_id: msg.id,
+            action,
+          }),
+        }
+      )
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(json.error || 'Could not moderate comment.')
+        return
+      }
+      if (action === 'delete') {
+        setMessages((prev) => prev.filter((m) => m.id !== msg.id))
+        if (json.thread) {
+          setActiveThread(json.thread)
+          setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? json.thread : t)))
+        }
+        toast.success(
+          `Comment deleted on ${
+            activeThread.channel === 'instagram' ? 'Instagram' : 'Facebook'
+          }!`
+        )
+      } else {
+        if (json.thread) {
+          setActiveThread(json.thread)
+          setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? json.thread : t)))
+        }
+        toast.success(action === 'hide' ? 'Comment hidden' : 'Comment unhidden')
+      }
+    } catch {
+      toast.error('Network error moderating comment.')
+    } finally {
+      setModeratingKey(null)
     }
   }
 
@@ -1320,6 +1384,18 @@ export default function MarketingInboxView({
                   const curDay = new Date(msg.sent_at).toDateString()
                   const prevDay = idx > 0 ? new Date(messages[idx - 1].sent_at).toDateString() : ''
                   const showDayDivider = idx === 0 || curDay !== prevDay
+                  const hiddenCommentIds: string[] = Array.isArray(
+                    activeThread.metadata?.hidden_comment_ids
+                  )
+                    ? activeThread.metadata.hidden_comment_ids
+                    : []
+                  const isHiddenComment = hiddenCommentIds.includes(msg.external_message_id)
+                  const canModerateComment =
+                    activeThread.thread_type === 'comment' &&
+                    (activeThread.channel === 'instagram' || activeThread.channel === 'facebook') &&
+                    permissions.canUploadAndDraft &&
+                    Boolean(msg.external_message_id) &&
+                    !msg.external_message_id.startsWith('local-')
                   return (
                     <div key={msg.id} className="space-y-2.5">
                       {showDayDivider && (
@@ -1338,19 +1414,24 @@ export default function MarketingInboxView({
                                 ? 'bg-cyan-500/15 border border-cyan-400/40 text-white rounded-br-sm'
                                 : 'bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-white rounded-br-sm'
                               : 'bg-[#0F1422] border border-white/10 text-slate-100 rounded-bl-sm'
-                            }`}
+                            } ${isHiddenComment ? 'opacity-65' : ''}`}
                         >
                           <p
-                            className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1 ${isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
+                            className={`text-[10px] font-bold mb-1 inline-flex items-center gap-1.5 ${isBotMsg ? 'text-cyan-300' : 'text-[#E5C687]'
                               }`}
                           >
                             {isBotMsg ? <Bot className="w-3 h-3" /> : null}
                             <span>{msg.sender_name}</span>
+                            {isHiddenComment && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] font-bold">
+                                Hidden
+                              </span>
+                            )}
                           </p>
                           <p className="whitespace-pre-wrap break-words">{msg.body}</p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2 mt-1 px-1 text-[10px] text-slate-400">
                           <span>{formatChatDateTime(msg.sent_at)}</span>
                           {isOutbound && msg.delivery_status === 'sent' && (
                             <span className="inline-flex items-center gap-0.5 text-emerald-400">
@@ -1368,6 +1449,41 @@ export default function MarketingInboxView({
                           )}
                           {isOutbound && msg.delivery_status === 'local_only' && (
                             <span className="text-amber-400">Saved locally</span>
+                          )}
+                          {canModerateComment && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={Boolean(moderatingKey)}
+                                onClick={() =>
+                                  handleModerateComment(msg, isHiddenComment ? 'unhide' : 'hide')
+                                }
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
+                              >
+                                {moderatingKey ===
+                                `${msg.id}:${isHiddenComment ? 'unhide' : 'hide'}` ? (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                ) : isHiddenComment ? (
+                                  <Eye className="w-2.5 h-2.5" />
+                                ) : (
+                                  <EyeOff className="w-2.5 h-2.5" />
+                                )}
+                                <span>{isHiddenComment ? 'Unhide' : 'Hide'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(moderatingKey)}
+                                onClick={() => handleModerateComment(msg, 'delete')}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 cursor-pointer disabled:opacity-50"
+                              >
+                                {moderatingKey === `${msg.id}:delete` ? (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-2.5 h-2.5" />
+                                )}
+                                <span>Delete</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>

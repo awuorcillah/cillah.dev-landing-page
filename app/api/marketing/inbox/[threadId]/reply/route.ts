@@ -40,7 +40,9 @@ export async function POST(
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 })
     }
 
-    const dispatch = await dispatchInboxReply(db, thread as InboxThreadRecord, replyText)
+    const dispatch = await dispatchInboxReply(db, thread as InboxThreadRecord, replyText, {
+      isHumanAgent: true,
+    })
     const nowIso = new Date().toISOString()
 
     const senderDisplayName = context.fullName || context.email.split('@')[0]
@@ -96,6 +98,7 @@ export async function POST(
       message: savedMsg,
       thread: updatedThread || { ...thread, assigned_to_email: context.email, metadata: nextMetadata },
       deliveryStatus: dispatch.deliveryStatus,
+      usedHumanAgentTag: Boolean(dispatch.usedHumanAgentTag),
       warning: dispatch.errorMessage || null,
     })
   } catch (err: any) {

@@ -415,6 +415,9 @@ export async function GET(
         'pages_show_list',
         'pages_manage_posts',
         'pages_read_engagement',
+        ...(grantedSet.has('pages_read_user_content') ? ['pages_read_user_content'] : []),
+        ...(grantedSet.has('pages_manage_engagement') ? ['pages_manage_engagement'] : []),
+        ...(grantedSet.has('read_insights') ? ['read_insights'] : []),
         ...(grantedSet.has('pages_messaging') ? ['pages_messaging'] : []),
       ]
       const igScopes = [

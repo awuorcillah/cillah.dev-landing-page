@@ -1413,14 +1413,46 @@ async function refreshOutlookAccessToken(
 /**
  * Dispatches an outbound reply to the originating social platform API and returns delivery status.
  */
+function is24HourWindowError(json: any): boolean {
+  const code = Number(json?.error?.code || 0)
+  const subcode = Number(json?.error?.error_subcode || 0)
+  const msg = String(json?.error?.message || '')
+  return (
+    code === 10 ||
+    code === 2018278 ||
+    subcode === 2018278 ||
+    /24\s*hour|outside.*window|allowed\s+window|standard\s+messaging\s+window/i.test(msg)
+  )
+}
+
+async function isThreadOutside24hWindow(
+  db: SupabaseClient,
+  threadId: string
+): Promise<boolean> {
+  const { data } = await db
+    .from('marketing_inbox_messages')
+    .select('sent_at')
+    .eq('thread_id', threadId)
+    .eq('direction', 'inbound')
+    .order('sent_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (!data?.sent_at) return false
+  const ageMs = Date.now() - new Date(data.sent_at).getTime()
+  return ageMs > 24 * 60 * 60 * 1000 && ageMs <= 7 * 24 * 60 * 60 * 1000
+}
+
 export async function dispatchInboxReply(
   db: SupabaseClient,
   thread: InboxThreadRecord,
-  replyText: string
+  replyText: string,
+  options?: { isHumanAgent?: boolean }
 ): Promise<{
   externalMessageId: string
   deliveryStatus: 'sent' | 'delivered' | 'failed' | 'local_only'
   errorMessage?: string
+  usedHumanAgentTag?: boolean
 }> {
   const fallbackId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
@@ -1510,27 +1542,60 @@ export async function dispatchInboxReply(
 
     if (thread.contact_id) {
       const pageId = String(thread.metadata?.page_id || socialConn.account_id)
-      const res = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/messages`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { id: thread.contact_id },
-            messaging_type: 'RESPONSE',
-            message: { text: replyText },
-            access_token: token,
-          }),
+      const useHumanTagInitially =
+        Boolean(options?.isHumanAgent) && (await isThreadOutside24hWindow(db, thread.id))
+
+      const sendFbDm = async (withHumanTag: boolean) => {
+        const res = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/messages`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              withHumanTag
+                ? {
+                    recipient: { id: thread.contact_id },
+                    messaging_type: 'MESSAGE_TAG',
+                    tag: 'HUMAN_AGENT',
+                    message: { text: replyText },
+                    access_token: token,
+                  }
+                : {
+                    recipient: { id: thread.contact_id },
+                    messaging_type: 'RESPONSE',
+                    message: { text: replyText },
+                    access_token: token,
+                  }
+            ),
+          }
+        )
+        const json = await res.json().catch(() => ({}))
+        return { ok: res.ok, json }
+      }
+
+      let result = await sendFbDm(useHumanTagInitially)
+      let usedHuman = useHumanTagInitially
+      if (
+        !useHumanTagInitially &&
+        (!result.ok || !result.json?.message_id) &&
+        options?.isHumanAgent &&
+        is24HourWindowError(result.json)
+      ) {
+        result = await sendFbDm(true)
+        usedHuman = true
+      }
+
+      if (result.ok && result.json?.message_id) {
+        return {
+          externalMessageId: String(result.json.message_id),
+          deliveryStatus: 'sent',
+          usedHumanAgentTag: usedHuman,
         }
-      )
-      const json = await res.json().catch(() => ({}))
-      if (res.ok && json.message_id) {
-        return { externalMessageId: String(json.message_id), deliveryStatus: 'sent' }
       }
       return {
         externalMessageId: fallbackId,
         deliveryStatus: 'failed',
-        errorMessage: json?.error?.message || 'Facebook Messenger rejected the reply.',
+        errorMessage: result.json?.error?.message || 'Facebook Messenger rejected the reply.',
       }
     }
   }
@@ -1571,26 +1636,56 @@ export async function dispatchInboxReply(
     }
 
     if (thread.contact_id && isDirectIgLogin) {
-      const res = await fetch('https://graph.instagram.com/v21.0/me/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recipient: { id: thread.contact_id },
-          message: { text: replyText },
-          access_token: token,
-        }),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (res.ok && (json.message_id || json.id)) {
+      const useHumanTagInitially =
+        Boolean(options?.isHumanAgent) && (await isThreadOutside24hWindow(db, thread.id))
+
+      const sendIgDirectDm = async (withHumanTag: boolean) => {
+        const res = await fetch('https://graph.instagram.com/v21.0/me/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            withHumanTag
+              ? {
+                  recipient: { id: thread.contact_id },
+                  messaging_type: 'MESSAGE_TAG',
+                  tag: 'HUMAN_AGENT',
+                  message: { text: replyText },
+                  access_token: token,
+                }
+              : {
+                  recipient: { id: thread.contact_id },
+                  message: { text: replyText },
+                  access_token: token,
+                }
+          ),
+        })
+        const json = await res.json().catch(() => ({}))
+        return { ok: res.ok, json }
+      }
+
+      let result = await sendIgDirectDm(useHumanTagInitially)
+      let usedHuman = useHumanTagInitially
+      if (
+        !useHumanTagInitially &&
+        (!result.ok || (!result.json?.message_id && !result.json?.id)) &&
+        options?.isHumanAgent &&
+        is24HourWindowError(result.json)
+      ) {
+        result = await sendIgDirectDm(true)
+        usedHuman = true
+      }
+
+      if (result.ok && (result.json?.message_id || result.json?.id)) {
         return {
-          externalMessageId: String(json.message_id || json.id),
+          externalMessageId: String(result.json.message_id || result.json.id),
           deliveryStatus: 'sent',
+          usedHumanAgentTag: usedHuman,
         }
       }
       return {
         externalMessageId: fallbackId,
         deliveryStatus: 'failed',
-        errorMessage: json?.error?.message || 'Instagram Direct DM API rejected the reply.',
+        errorMessage: result.json?.error?.message || 'Instagram Direct DM API rejected the reply.',
       }
     }
 
@@ -1603,26 +1698,59 @@ export async function dispatchInboxReply(
     ).trim()
 
     if (thread.contact_id && replyPageId) {
-      const res = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(replyPageId)}/messages`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { id: thread.contact_id },
-            message: { text: replyText },
-            access_token: token,
-          }),
+      const useHumanTagInitially =
+        Boolean(options?.isHumanAgent) && (await isThreadOutside24hWindow(db, thread.id))
+
+      const sendIgPageDm = async (withHumanTag: boolean) => {
+        const res = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(replyPageId)}/messages`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(
+              withHumanTag
+                ? {
+                    recipient: { id: thread.contact_id },
+                    messaging_type: 'MESSAGE_TAG',
+                    tag: 'HUMAN_AGENT',
+                    message: { text: replyText },
+                    access_token: token,
+                  }
+                : {
+                    recipient: { id: thread.contact_id },
+                    message: { text: replyText },
+                    access_token: token,
+                  }
+            ),
+          }
+        )
+        const json = await res.json().catch(() => ({}))
+        return { ok: res.ok, json }
+      }
+
+      let result = await sendIgPageDm(useHumanTagInitially)
+      let usedHuman = useHumanTagInitially
+      if (
+        !useHumanTagInitially &&
+        (!result.ok || !result.json?.message_id) &&
+        options?.isHumanAgent &&
+        is24HourWindowError(result.json)
+      ) {
+        result = await sendIgPageDm(true)
+        usedHuman = true
+      }
+
+      if (result.ok && result.json?.message_id) {
+        return {
+          externalMessageId: String(result.json.message_id),
+          deliveryStatus: 'sent',
+          usedHumanAgentTag: usedHuman,
         }
-      )
-      const json = await res.json().catch(() => ({}))
-      if (res.ok && json.message_id) {
-        return { externalMessageId: String(json.message_id), deliveryStatus: 'sent' }
       }
       return {
         externalMessageId: fallbackId,
         deliveryStatus: 'failed',
-        errorMessage: json?.error?.message || 'Instagram DM API rejected the reply.',
+        errorMessage: result.json?.error?.message || 'Instagram DM API rejected the reply.',
       }
     }
   }
@@ -1812,5 +1940,118 @@ export async function dispatchInboxReply(
     externalMessageId: fallbackId,
     deliveryStatus: 'local_only',
     errorMessage: 'Saved internally; live reply API not yet enabled for this channel.',
+  }
+}
+
+export async function moderateSocialComment(
+  db: SupabaseClient,
+  thread: InboxThreadRecord,
+  message: InboxMessageRecord,
+  action: 'hide' | 'unhide' | 'delete'
+): Promise<{ ok: boolean; errorMessage?: string }> {
+  if (thread.channel !== 'instagram' && thread.channel !== 'facebook') {
+    return {
+      ok: false,
+      errorMessage: 'Comment moderation is only supported for Instagram and Facebook comments.',
+    }
+  }
+
+  let commentId = String(message.external_message_id || '').trim()
+  if ((!commentId || commentId.startsWith('local-')) && message.direction === 'inbound') {
+    commentId = String(thread.metadata?.comment_id || '').trim()
+  }
+  if (!commentId || commentId.startsWith('local-')) {
+    return { ok: false, errorMessage: 'This message does not have a live Meta comment ID.' }
+  }
+
+  const { data: conns } = await db
+    .from('marketing_social_connections')
+    .select('*')
+    .eq('organization_slug', thread.organization_slug)
+    .eq('channel', thread.channel)
+    .eq('status', 'connected')
+    .order('updated_at', { ascending: false })
+
+  const connList = (conns || []) as SocialConnectionRow[]
+  const conn =
+    (thread.external_account_id
+      ? connList.find((c) => String(c.account_id) === String(thread.external_account_id))
+      : null) || connList[0]
+
+  if (!conn) {
+    return {
+      ok: false,
+      errorMessage: `No active ${thread.channel} connection found for this organization.`,
+    }
+  }
+
+  const token = decryptToken(conn.access_token_enc)
+  if (!token) {
+    return {
+      ok: false,
+      errorMessage: `${thread.channel} OAuth token expired. Reconnect in Connected Accounts.`,
+    }
+  }
+
+  if (thread.channel === 'instagram') {
+    const isDirectIgLogin =
+      (conn.metadata as any)?.auth_method === 'instagram_login' ||
+      thread.metadata?.auth_method === 'instagram_login'
+    const graphHost = isDirectIgLogin ? 'https://graph.instagram.com' : 'https://graph.facebook.com'
+
+    const url =
+      action === 'delete'
+        ? `${graphHost}/v21.0/${encodeURIComponent(commentId)}?access_token=${encodeURIComponent(token)}`
+        : `${graphHost}/v21.0/${encodeURIComponent(commentId)}?hide=${
+            action === 'hide' ? 'true' : 'false'
+          }&access_token=${encodeURIComponent(token)}`
+
+    const res = await fetch(url, { method: action === 'delete' ? 'DELETE' : 'POST' })
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && !json.error) {
+      return { ok: true }
+    }
+    return {
+      ok: false,
+      errorMessage: json?.error?.message || 'Meta rejected Instagram comment moderation action.',
+    }
+  }
+
+  // Facebook Page comment moderation
+  if (action === 'delete') {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        commentId
+      )}?access_token=${encodeURIComponent(token)}`,
+      { method: 'DELETE' }
+    )
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && !json.error) {
+      return { ok: true }
+    }
+    return {
+      ok: false,
+      errorMessage: json?.error?.message || 'Meta rejected Facebook comment deletion.',
+    }
+  }
+
+  const res = await fetch(
+    `https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        is_hidden: action === 'hide',
+        access_token: token,
+      }),
+    }
+  )
+  const json = await res.json().catch(() => ({}))
+  if (res.ok && !json.error) {
+    return { ok: true }
+  }
+  return {
+    ok: false,
+    errorMessage: json?.error?.message || 'Meta rejected Facebook comment moderation action.',
   }
 }
