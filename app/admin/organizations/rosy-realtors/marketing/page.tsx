@@ -15,11 +15,13 @@ export default function RosyRealtorsMarketingPage() {
   }, [supabase])
 
   return (
-    <MarketingHub
-      organizationSlug="rosy-realtors"
-      organizationName="Rosy Realtors Nairobi"
-      currentUserEmail={userEmail}
-      isAdminView={true}
-    />
+    <div className="w-full min-h-screen bg-[#0E131F] text-slate-100 rounded-2xl">
+      <MarketingHub
+        organizationSlug="rosy-realtors"
+        organizationName="Rosy Realtors Nairobi"
+        currentUserEmail={userEmail}
+        isAdminView={true}
+      />
+    </div>
   )
 }

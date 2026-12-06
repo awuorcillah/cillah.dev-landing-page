@@ -59,6 +59,30 @@ export async function GET(request: NextRequest) {
   const cutoffIso = cutoff ? cutoff.toISOString() : null
   const cutoffDate = cutoff ? cutoff.toISOString().split('T')[0] : null
 
+  const { data: orgRow } = await db
+    .from('organizations')
+    .select('id')
+    .eq('slug', orgSlug)
+    .maybeSingle()
+
+  let orgStaffEmails: string[] | null = null
+  if (orgRow?.id) {
+    const { data: staffRows } = await db
+      .from('staff_members')
+      .select('email')
+      .eq('org_id', orgRow.id)
+      .eq('is_active', true)
+
+    const excluded =
+      orgSlug !== 'cillah-dev'
+        ? new Set(['atulah@cillah.dev', 'awuorcillah@gmail.com'])
+        : new Set<string>()
+
+    orgStaffEmails = (staffRows || [])
+      .map((s: any) => String(s.email || '').trim().toLowerCase())
+      .filter((e: string) => Boolean(e) && !excluded.has(e))
+  }
+
   const [postsRes, metricsRes, leadsRes, clicksRes] = await Promise.all([
     (() => {
       let q = db
@@ -79,10 +103,16 @@ export async function GET(request: NextRequest) {
       return q
     })(),
     (() => {
+      if (orgStaffEmails !== null && orgStaffEmails.length === 0) {
+        return Promise.resolve({ data: [], error: null })
+      }
       let q = db
         .from('sales_leads')
         .select('id, source, stage, created_at')
         .order('created_at', { ascending: false })
+      if (orgStaffEmails && orgStaffEmails.length > 0) {
+        q = q.in('assigned_agent_email', orgStaffEmails)
+      }
       if (cutoffIso) q = q.gte('created_at', cutoffIso)
       return q
     })(),
