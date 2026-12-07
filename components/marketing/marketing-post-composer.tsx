@@ -169,10 +169,6 @@ export default function MarketingPostComposer({
 
       for (const file of Array.from(fileList)) {
         const video = isVideoFile(file)
-        if (video) {
-          // Keep local video reference so YouTube still streams directly with chunked resumable upload
-          setDirectVideoFile(file)
-        }
 
         setMediaUploadPct(0)
         setUploadingLabel(`Preparing upload for ${file.name} (${formatFileSize(file.size)})...`)
@@ -194,6 +190,7 @@ export default function MarketingPostComposer({
 
         // If R2 isn't configured yet and video > 50 MB, fall back gracefully to Direct YouTube Upload!
         if (!signRes.ok && signJson.code === 'SUPABASE_VIDEO_LIMIT' && video) {
+          setDirectVideoFile(file)
           attachedLargeYouTubeVideo = true
           toast.success(
             `${file.name} (${formatFileSize(file.size)}) attached for Direct YouTube Upload (add Cloudflare R2 keys to also post large videos to TikTok/IG/FB).`
@@ -222,6 +219,10 @@ export default function MarketingPostComposer({
           continue
         }
 
+        if (video) {
+          // Keep local video reference so YouTube still streams directly with chunked resumable upload
+          setDirectVideoFile(file)
+        }
         setMediaUploadPct(100)
         uploaded.push(signJson.file)
       }
@@ -786,9 +787,15 @@ export default function MarketingPostComposer({
             </div>
 
             {(mediaFiles.length > 0 ||
-              (directVideoFile && !mediaFiles.some((f) => f.kind === 'video'))) && (
+              (!uploading &&
+                directVideoFile &&
+                selectedChannels.includes('youtube') &&
+                !mediaFiles.some((f) => f.kind === 'video'))) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {directVideoFile && !mediaFiles.some((f) => f.kind === 'video') && (
+                {!uploading &&
+                  directVideoFile &&
+                  selectedChannels.includes('youtube') &&
+                  !mediaFiles.some((f) => f.kind === 'video') && (
                   <div className="flex items-center gap-3 p-2.5 rounded-xl bg-red-500/10 border border-red-500/35">
                     <div className="w-11 h-11 rounded-lg bg-red-500/20 border border-red-500/35 flex items-center justify-center text-red-300 shrink-0">
                       <Film className="w-5 h-5" />
