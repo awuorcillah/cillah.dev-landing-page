@@ -110,19 +110,27 @@ export function WhatsAppCloudModal({
       const loadedTemplates = Array.isArray(json.templates) ? json.templates : []
       setTemplates(loadedTemplates)
       setTemplatesError(json.templatesError || null)
-      if (loadedTemplates.length > 0 && selectedTemplate === 'hello_world') {
-        const approved = loadedTemplates.find((t: WhatsAppTemplateItem) => t.status === 'APPROVED')
-        if (approved) {
-          setSelectedTemplate(approved.name)
-          setTemplateLanguage(approved.language || 'en_US')
-        }
+      if (loadedTemplates.length > 0) {
+        setSelectedTemplate((current) => {
+          const currentMatch = loadedTemplates.find((t: WhatsAppTemplateItem) => t.name === current)
+          if (currentMatch) {
+            if (currentMatch.language) setTemplateLanguage(currentMatch.language)
+            return current
+          }
+          const preferred =
+            loadedTemplates.find((t: WhatsAppTemplateItem) => t.name === 'hello_world') ||
+            loadedTemplates.find((t: WhatsAppTemplateItem) => t.status === 'APPROVED') ||
+            loadedTemplates[0]
+          if (preferred?.language) setTemplateLanguage(preferred.language)
+          return preferred?.name || current
+        })
       }
     } catch {
       toast.error('Network error loading WhatsApp Cloud details.')
     } finally {
       setLoading(false)
     }
-  }, [organizationSlug, selectedTemplate])
+  }, [organizationSlug])
 
   useEffect(() => {
     if (open) {
