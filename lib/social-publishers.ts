@@ -258,27 +258,26 @@ async function publishToInstagram(
   }
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-  if (firstVideo) {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await sleep(2500)
-      const statusRes = await fetch(
-        `${containerHost}/${encodeURIComponent(
-          String(createData.id)
-        )}?fields=status_code&access_token=${encodeURIComponent(token)}`
-      ).catch(() => null)
-      const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
-      const statusCode = String(statusData?.status_code || '').toUpperCase()
-      if (statusCode === 'FINISHED') break
-      if (statusCode === 'ERROR') {
-        return {
-          state: 'failed',
-          note: 'Instagram media container processing failed.',
-          updated_at: new Date().toISOString(),
-        }
+  const maxAttempts = firstVideo ? 16 : 4
+  const pollIntervalMs = firstVideo ? 3000 : 1500
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    await sleep(pollIntervalMs)
+    const statusRes = await fetch(
+      `${containerHost}/${encodeURIComponent(
+        String(createData.id)
+      )}?fields=status_code,status&access_token=${encodeURIComponent(token)}`
+    ).catch(() => null)
+    const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
+    const statusCode = String(statusData?.status_code || '').toUpperCase()
+    if (statusCode === 'FINISHED' || statusCode === 'PUBLISHED') break
+    if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+      const detail = statusData?.status ? ` (${String(statusData.status)})` : ''
+      return {
+        state: 'failed',
+        note: `Instagram media container processing failed${detail}.`,
+        updated_at: new Date().toISOString(),
       }
     }
-  } else {
-    await sleep(1500)
   }
 
   // Step 2: Publish container
@@ -296,11 +295,12 @@ async function publishToInstagram(
   }
 
   let publishResult = await publishContainer()
-  if (
-    (!publishResult.ok || !publishResult.data?.id) &&
-    /not available|not ready/i.test(String(publishResult.data?.error?.message || ''))
-  ) {
-    await sleep(2000)
+  for (let retry = 0; retry < 2; retry += 1) {
+    if (publishResult.ok && publishResult.data?.id) break
+    if (!/not available|not ready|in progress/i.test(String(publishResult.data?.error?.message || ''))) {
+      break
+    }
+    await sleep(3000)
     publishResult = await publishContainer()
   }
 
