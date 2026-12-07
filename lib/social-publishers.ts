@@ -219,6 +219,16 @@ async function publishToInstagram(
 
   const igUserId = conn.account_id
   const caption = buildFullCopy(post).slice(0, 2200)
+  const isDirectIgLogin =
+    conn.metadata?.auth_method === 'instagram_login' ||
+    String(conn.metadata?.api_base || '').includes('graph.instagram.com') ||
+    token.startsWith('IG')
+  const graphBase = isDirectIgLogin
+    ? 'https://graph.instagram.com/v21.0/me'
+    : `https://graph.facebook.com/v21.0/${encodeURIComponent(igUserId)}`
+  const containerHost = isDirectIgLogin
+    ? 'https://graph.instagram.com/v21.0'
+    : 'https://graph.facebook.com/v21.0'
 
   const containerBody: Record<string, string> = {
     caption,
@@ -232,12 +242,12 @@ async function publishToInstagram(
   }
 
   // Step 1: Create media container
-  const createRes = await fetch(`https://graph.facebook.com/v21.0/${igUserId}/media`, {
+  const createRes = await fetch(`${graphBase}/media`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(containerBody),
   })
-  const createData = await createRes.json()
+  const createData = await createRes.json().catch(() => ({}))
 
   if (!createRes.ok || !createData.id) {
     return {
@@ -247,25 +257,58 @@ async function publishToInstagram(
     }
   }
 
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  if (firstVideo) {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await sleep(2500)
+      const statusRes = await fetch(
+        `${containerHost}/${encodeURIComponent(
+          String(createData.id)
+        )}?fields=status_code&access_token=${encodeURIComponent(token)}`
+      ).catch(() => null)
+      const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
+      const statusCode = String(statusData?.status_code || '').toUpperCase()
+      if (statusCode === 'FINISHED') break
+      if (statusCode === 'ERROR') {
+        return {
+          state: 'failed',
+          note: 'Instagram media container processing failed.',
+          updated_at: new Date().toISOString(),
+        }
+      }
+    }
+  } else {
+    await sleep(1500)
+  }
+
   // Step 2: Publish container
-  const publishRes = await fetch(
-    `https://graph.facebook.com/v21.0/${igUserId}/media_publish`,
-    {
+  const publishContainer = async () => {
+    const res = await fetch(`${graphBase}/media_publish`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         creation_id: createData.id,
         access_token: token,
       }),
-    }
-  )
-  const publishData = await publishRes.json()
+    })
+    const data = await res.json().catch(() => ({}))
+    return { ok: res.ok, data }
+  }
 
-  if (!publishRes.ok || !publishData.id) {
+  let publishResult = await publishContainer()
+  if (
+    (!publishResult.ok || !publishResult.data?.id) &&
+    /not available|not ready/i.test(String(publishResult.data?.error?.message || ''))
+  ) {
+    await sleep(2000)
+    publishResult = await publishContainer()
+  }
+
+  if (!publishResult.ok || !publishResult.data?.id) {
     return {
       state: 'failed',
-      note: publishData?.error?.message || 'Instagram media_publish failed.',
-      updated_at: now,
+      note: publishResult.data?.error?.message || 'Instagram media_publish failed.',
+      updated_at: new Date().toISOString(),
     }
   }
 
