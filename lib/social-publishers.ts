@@ -322,6 +322,84 @@ async function publishToInstagram(
   }
 }
 
+function stripMarkdownStars(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+}
+
+function escapeLinkedInLittleText(text: string): string {
+  return text.replace(/\\/g, '\\\\').replace(/([()\[\]{}<>@*_~|])/g, '\\$1')
+}
+
+function getCandidateLinkedInVersions(): string[] {
+  const candidates: string[] = []
+  const envVer = (process.env.LINKEDIN_API_VERSION || '').trim()
+  if (envVer) candidates.push(envVer)
+
+  const now = new Date()
+  for (const monthsBack of [2, 4, 6]) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - monthsBack, 1))
+    const ym = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+    candidates.push(ym)
+  }
+  candidates.push('202601', '202511')
+  return Array.from(new Set(candidates))
+}
+
+async function linkedinRestFetch(
+  url: string,
+  token: string,
+  init: { method?: 'GET' | 'POST'; body?: unknown } = {}
+): Promise<{ res: Response; text: string; json: any; version: string }> {
+  const versions = getCandidateLinkedInVersions()
+  let lastResult: { res: Response; text: string; json: any; version: string } | null = null
+
+  for (const version of versions) {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+      'X-Restli-Protocol-Version': '2.0.0',
+      'Linkedin-Version': version,
+    }
+    if (init.body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+    }
+
+    const res = await fetch(url, {
+      method: init.method || 'GET',
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    })
+    const text = await res.text()
+    let json: any = null
+    try {
+      json = text ? JSON.parse(text) : {}
+    } catch {
+      json = null
+    }
+
+    lastResult = { res, text, json, version }
+    const isVersionError =
+      res.status === 426 ||
+      /NONEXISTENT_VERSION|version.*not.*exist|invalid.*linkedin-version/i.test(text)
+    if (!isVersionError) {
+      return lastResult
+    }
+  }
+
+  return lastResult!
+}
+
+function isLinkedInHostUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    return host === 'linkedin.com' || host.endsWith('.linkedin.com')
+  } catch {
+    return false
+  }
+}
+
 async function publishToLinkedIn(
   conn: SocialConnectionRow,
   post: PublishPostInput
@@ -336,57 +414,267 @@ async function publishToLinkedIn(
     conn.metadata?.linkedin_author_urn ||
     (conn.account_id.startsWith('urn:') ? conn.account_id : `urn:li:person:${conn.account_id}`)
 
-  const text = `${post.title}\n\n${buildFullCopy(post)}`.slice(0, 3000)
+  const fullCopy = buildFullCopy(post)
+  const titleTrimmed = (post.title || '').trim()
+  const rawCombined =
+    titleTrimmed &&
+    fullCopy &&
+    !fullCopy.toLowerCase().startsWith(titleTrimmed.toLowerCase())
+      ? `${titleTrimmed}\n\n${fullCopy}`
+      : fullCopy || titleTrimmed
 
-  const shareContent: Record<string, any> = {
-    shareCommentary: { text },
-    shareMediaCategory: post.cta_url ? 'ARTICLE' : 'NONE',
-  }
+  const cleanedText = stripMarkdownStars(rawCombined).slice(0, 2900)
+  const commentary = escapeLinkedInLittleText(cleanedText)
+  const cleanTitle = stripMarkdownStars(titleTrimmed || 'Media').slice(0, 200)
 
-  if (post.cta_url) {
-    shareContent.media = [
+  const firstVideo = post.media_files.find((f) => f.kind === 'video')
+  const images = post.media_files.filter((f) => f.kind === 'image').slice(0, 9)
+
+  let content: Record<string, any> | undefined
+
+  // 1. Video upload flow via LinkedIn REST Videos API
+  if (firstVideo) {
+    const mediaRes = await fetch(firstVideo.url)
+    if (!mediaRes.ok) {
+      return {
+        state: 'failed',
+        note: `Could not download video for LinkedIn upload (HTTP ${mediaRes.status}).`,
+        updated_at: now,
+      }
+    }
+    const videoBuffer = Buffer.from(await mediaRes.arrayBuffer())
+    if (videoBuffer.byteLength === 0) {
+      return { state: 'failed', note: 'Uploaded video file is empty.', updated_at: now }
+    }
+
+    const initCall = await linkedinRestFetch(
+      'https://api.linkedin.com/rest/videos?action=initializeUpload',
+      token,
       {
-        status: 'READY',
-        originalUrl: post.cta_url,
-        title: { text: post.title },
-      },
-    ]
-  }
+        method: 'POST',
+        body: {
+          initializeUploadRequest: {
+            owner: authorUrn,
+            fileSizeBytes: videoBuffer.byteLength,
+            uploadCaptions: false,
+            uploadThumbnail: false,
+          },
+        },
+      }
+    )
 
-  const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      'X-Restli-Protocol-Version': '2.0.0',
-    },
-    body: JSON.stringify({
-      author: authorUrn,
-      lifecycleState: 'PUBLISHED',
-      specificContent: {
-        'com.linkedin.ugc.ShareContent': shareContent,
-      },
-      visibility: {
-        'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
-      },
-    }),
-  })
+    const initVal = initCall.json?.value
+    const videoUrn = String(initVal?.video || '')
+    const uploadToken = String(initVal?.uploadToken || '')
+    const instructions: Array<{
+      uploadUrl: string
+      firstByte: number
+      lastByte: number
+    }> = Array.isArray(initVal?.uploadInstructions) ? initVal.uploadInstructions : []
 
-  if (!res.ok) {
-    const errBody = await res.text()
-    return {
-      state: 'failed',
-      note: `LinkedIn API error (${res.status}): ${errBody.slice(0, 180)}`,
-      updated_at: now,
+    if (!initCall.res.ok || !videoUrn || instructions.length === 0) {
+      return {
+        state: 'failed',
+        note: `LinkedIn video init failed (${initCall.res.status}): ${initCall.text.slice(0, 180)}`,
+        updated_at: now,
+      }
+    }
+
+    const uploadedPartIds: string[] = []
+    for (const inst of instructions) {
+      const chunk = videoBuffer.subarray(inst.firstByte, inst.lastByte + 1)
+      const putHeaders: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+      }
+      if (isLinkedInHostUrl(inst.uploadUrl)) {
+        putHeaders.Authorization = `Bearer ${token}`
+      }
+      const putRes = await fetch(inst.uploadUrl, {
+        method: 'PUT',
+        headers: putHeaders,
+        body: new Uint8Array(chunk),
+      })
+      if (!putRes.ok) {
+        const putErr = await putRes.text().catch(() => '')
+        return {
+          state: 'failed',
+          note: `LinkedIn video chunk upload failed (${putRes.status}): ${putErr.slice(0, 160)}`,
+          updated_at: now,
+        }
+      }
+      const etag = putRes.headers.get('etag')
+      if (etag) uploadedPartIds.push(etag)
+    }
+
+    const finalizeCall = await linkedinRestFetch(
+      'https://api.linkedin.com/rest/videos?action=finalizeUpload',
+      token,
+      {
+        method: 'POST',
+        body: {
+          finalizeUploadRequest: {
+            video: videoUrn,
+            uploadToken,
+            uploadedPartIds,
+          },
+        },
+      }
+    )
+
+    if (!finalizeCall.res.ok) {
+      return {
+        state: 'failed',
+        note: `LinkedIn video finalize failed (${finalizeCall.res.status}): ${finalizeCall.text.slice(0, 180)}`,
+        updated_at: now,
+      }
+    }
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await sleep(2000)
+      const statusCall = await linkedinRestFetch(
+        `https://api.linkedin.com/rest/videos/${encodeURIComponent(videoUrn)}`,
+        token,
+        { method: 'GET' }
+      )
+      const videoStatus = String(statusCall.json?.status || '').toUpperCase()
+      if (videoStatus === 'AVAILABLE') break
+      if (videoStatus === 'PROCESSING_FAILED') {
+        return {
+          state: 'failed',
+          note: 'LinkedIn rejected or failed while processing the uploaded video.',
+          updated_at: new Date().toISOString(),
+        }
+      }
+    }
+
+    content = {
+      media: {
+        id: videoUrn,
+        title: cleanTitle,
+      },
+    }
+  } else if (images.length > 0) {
+    // 2. Image / Multi-Image upload flow via LinkedIn REST Images API
+    const imageUrns: string[] = []
+    for (const img of images) {
+      const imgRes = await fetch(img.url)
+      if (!imgRes.ok) {
+        return {
+          state: 'failed',
+          note: `Could not download image for LinkedIn upload (HTTP ${imgRes.status}).`,
+          updated_at: now,
+        }
+      }
+      const imgBuffer = Buffer.from(await imgRes.arrayBuffer())
+      const initCall = await linkedinRestFetch(
+        'https://api.linkedin.com/rest/images?action=initializeUpload',
+        token,
+        {
+          method: 'POST',
+          body: {
+            initializeUploadRequest: {
+              owner: authorUrn,
+            },
+          },
+        }
+      )
+      const initVal = initCall.json?.value
+      const imageUrn = String(initVal?.image || '')
+      const uploadUrl = String(initVal?.uploadUrl || '')
+      if (!initCall.res.ok || !imageUrn || !uploadUrl) {
+        return {
+          state: 'failed',
+          note: `LinkedIn image init failed (${initCall.res.status}): ${initCall.text.slice(0, 180)}`,
+          updated_at: now,
+        }
+      }
+
+      const putHeaders: Record<string, string> = {
+        'Content-Type': img.mime_type || 'image/jpeg',
+      }
+      if (isLinkedInHostUrl(uploadUrl)) {
+        putHeaders.Authorization = `Bearer ${token}`
+      }
+      const putRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: putHeaders,
+        body: new Uint8Array(imgBuffer),
+      })
+      if (!putRes.ok) {
+        const putErr = await putRes.text().catch(() => '')
+        return {
+          state: 'failed',
+          note: `LinkedIn image upload failed (${putRes.status}): ${putErr.slice(0, 160)}`,
+          updated_at: now,
+        }
+      }
+      imageUrns.push(imageUrn)
+    }
+
+    if (imageUrns.length === 1) {
+      content = {
+        media: {
+          id: imageUrns[0],
+          altText: cleanTitle,
+        },
+      }
+    } else if (imageUrns.length > 1) {
+      content = {
+        multiImage: {
+          images: imageUrns.map((id) => ({
+            id,
+            altText: cleanTitle,
+          })),
+        },
+      }
+    }
+  } else if (post.cta_url) {
+    // 3. Article CTA link fallback
+    content = {
+      article: {
+        source: post.cta_url,
+        title: stripMarkdownStars(titleTrimmed || post.cta_url).slice(0, 200),
+      },
     }
   }
 
-  const postUrn = res.headers.get('x-restli-id') || ''
+  // 4. Create the post via LinkedIn REST Posts API
+  const postPayload: Record<string, any> = {
+    author: authorUrn,
+    commentary,
+    visibility: 'PUBLIC',
+    distribution: {
+      feedDistribution: 'MAIN_FEED',
+      targetEntities: [],
+      thirdPartyDistributionChannels: [],
+    },
+    lifecycleState: 'PUBLISHED',
+    isReshareDisabledByAuthor: false,
+  }
+  if (content) {
+    postPayload.content = content
+  }
+
+  const postCall = await linkedinRestFetch('https://api.linkedin.com/rest/posts', token, {
+    method: 'POST',
+    body: postPayload,
+  })
+
+  if (!postCall.res.ok) {
+    return {
+      state: 'failed',
+      note: `LinkedIn API error (${postCall.res.status}): ${postCall.text.slice(0, 180)}`,
+      updated_at: new Date().toISOString(),
+    }
+  }
+
+  const postUrn = postCall.res.headers.get('x-restli-id') || ''
   return {
     state: 'live',
     url: postUrn ? `https://www.linkedin.com/feed/update/${postUrn}/` : undefined,
     note: `Published live to LinkedIn (${conn.account_name})`,
-    updated_at: now,
+    updated_at: new Date().toISOString(),
   }
 }
 
