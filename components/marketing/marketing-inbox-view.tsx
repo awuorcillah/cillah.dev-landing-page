@@ -1109,73 +1109,156 @@ export default function MarketingInboxView({
         </div>
       ) : (
         <div className="flex gap-4 overflow-x-auto pb-4 snap-x snap-mandatory [scrollbar-width:thin]">
-          {visibleColumnChannels.map((ch) => {
-            const meta = CHANNEL_META[ch] || CHANNEL_META.all
-            const colThreads = timeFilteredThreads.filter((t) => t.channel === ch)
-            const colAccounts = connectedAccounts.filter(
-              (a) => normalizeConnectionChannel(a.channel) === ch
+          {visibleColumnChannels
+            .flatMap(
+              (
+                ch
+              ): Array<{
+                key: string
+                channel: string
+                label: string
+                mode: 'dm' | 'comment' | 'all'
+                meta: (typeof CHANNEL_META)['all']
+              }> => {
+                const baseMeta = CHANNEL_META[ch] || CHANNEL_META.all
+                if (ch === 'instagram') {
+                  return [
+                    {
+                      key: 'instagram:dm',
+                      channel: 'instagram',
+                      label: 'Instagram DMs',
+                      mode: 'dm',
+                      meta: baseMeta,
+                    },
+                    {
+                      key: 'instagram:comment',
+                      channel: 'instagram',
+                      label: 'Instagram Comments',
+                      mode: 'comment',
+                      meta: {
+                        ...baseMeta,
+                        dot: 'bg-fuchsia-400',
+                        headerBg: 'bg-fuchsia-500/12',
+                        headerBorder: 'border-fuchsia-500/40',
+                        headerText: 'text-fuchsia-300',
+                        columnBorder: 'border-fuchsia-500/25',
+                        cardHover: 'hover:border-fuchsia-400/55',
+                        countPill: 'bg-fuchsia-500/20 text-fuchsia-200',
+                      },
+                    },
+                  ]
+                }
+                if (ch === 'facebook') {
+                  return [
+                    {
+                      key: 'facebook:dm',
+                      channel: 'facebook',
+                      label: 'Facebook DMs',
+                      mode: 'dm',
+                      meta: baseMeta,
+                    },
+                    {
+                      key: 'facebook:comment',
+                      channel: 'facebook',
+                      label: 'Facebook Comments',
+                      mode: 'comment',
+                      meta: {
+                        ...baseMeta,
+                        dot: 'bg-sky-400',
+                        headerBg: 'bg-sky-500/12',
+                        headerBorder: 'border-sky-500/40',
+                        headerText: 'text-sky-300',
+                        columnBorder: 'border-sky-500/25',
+                        cardHover: 'hover:border-sky-400/55',
+                        countPill: 'bg-sky-500/20 text-sky-200',
+                      },
+                    },
+                  ]
+                }
+                return [
+                  {
+                    key: ch,
+                    channel: ch,
+                    label: baseMeta.label,
+                    mode: 'all',
+                    meta: baseMeta,
+                  },
+                ]
+              }
             )
-            const unreadInCol = colThreads.reduce(
-              (sum, t) => sum + Number(t.unread_count || 0),
-              0
-            )
+            .map((col) => {
+              const ch = col.channel
+              const meta = col.meta
+              const colThreads = timeFilteredThreads.filter((t) => {
+                if (t.channel !== ch) return false
+                if (col.mode === 'dm') return t.thread_type !== 'comment'
+                if (col.mode === 'comment') return t.thread_type === 'comment'
+                return true
+              })
+              const colAccounts = connectedAccounts.filter(
+                (a) => normalizeConnectionChannel(a.channel) === ch
+              )
+              const unreadInCol = colThreads.reduce(
+                (sum, t) => sum + Number(t.unread_count || 0),
+                0
+              )
 
-            return (
-              <section
-                key={ch}
-                className={`w-[86vw] sm:w-[340px] flex-1 min-w-[300px] max-w-[440px] shrink-0 snap-start rounded-3xl bg-[#0F1422] border ${meta.columnBorder} flex flex-col overflow-hidden shadow-xl max-h-[680px]`}
-              >
-                {/* Signature Channel Header */}
-                <div
-                  className={`px-4 py-3 border-b ${meta.headerBorder} ${meta.headerBg} flex items-center justify-between gap-2`}
+              return (
+                <section
+                  key={col.key}
+                  className={`w-[86vw] sm:w-[340px] flex-1 min-w-[300px] max-w-[440px] shrink-0 snap-start rounded-3xl bg-[#0F1422] border ${meta.columnBorder} flex flex-col overflow-hidden shadow-xl max-h-[680px]`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dot}`} />
-                    <div className="min-w-0">
-                      <h3 className={`text-xs font-black uppercase tracking-wider ${meta.headerText}`}>
-                        {meta.label}
-                      </h3>
-                      {colAccounts.length > 0 && (
-                        <p className="text-[10px] text-slate-400 truncate">
-                          {colAccounts.map((a) => a.account_handle || a.account_name).join(' • ')}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {unreadInCol > 0 && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
-                        {unreadInCol} new
-                      </span>
-                    )}
-                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${meta.countPill}`}>
-                      {colThreads.length}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Column Threads Stream */}
-                <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 bg-[#090B12]/35">
-                  {colThreads.length === 0 ? (
-                    <div className="py-12 px-4 text-center space-y-2">
-                      <div className="w-10 h-10 rounded-2xl bg-[#090B12] border border-white/10 flex items-center justify-center mx-auto">
-                        <Inbox className="w-4 h-4 text-slate-500" />
+                  {/* Signature Channel Header */}
+                  <div
+                    className={`px-4 py-3 border-b ${meta.headerBorder} ${meta.headerBg} flex items-center justify-between gap-2`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dot}`} />
+                      <div className="min-w-0">
+                        <h3 className={`text-xs font-black uppercase tracking-wider ${meta.headerText}`}>
+                          {col.label}
+                        </h3>
+                        {colAccounts.length > 0 && (
+                          <p className="text-[10px] text-slate-400 truncate">
+                            {colAccounts.map((a) => a.account_handle || a.account_name).join(' • ')}
+                          </p>
+                        )}
                       </div>
-                      <p className="text-xs font-bold text-slate-300">
-                        {timeRange === 'today'
-                          ? `No ${meta.label} chats today`
-                          : `No ${meta.label} chats yet`}
-                      </p>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        {ch === 'whatsapp'
-                          ? 'WhatsApp chats arrive live as soon as customers message your WhatsApp Business API number (Meta blocks pulling old personal phone chats).'
-                          : colAccounts.length === 0
-                            ? `Connect ${meta.label} via + Connect above.`
-                            : `New ${meta.label} conversations appear here automatically.`}
-                      </p>
                     </div>
-                  ) : (
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {unreadInCol > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
+                          {unreadInCol} new
+                        </span>
+                      )}
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${meta.countPill}`}>
+                        {colThreads.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Column Threads Stream */}
+                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 bg-[#090B12]/35">
+                    {colThreads.length === 0 ? (
+                      <div className="py-12 px-4 text-center space-y-2">
+                        <div className="w-10 h-10 rounded-2xl bg-[#090B12] border border-white/10 flex items-center justify-center mx-auto">
+                          <Inbox className="w-4 h-4 text-slate-500" />
+                        </div>
+                        <p className="text-xs font-bold text-slate-300">
+                          {timeRange === 'today'
+                            ? `No ${col.label} today`
+                            : `No ${col.label} yet`}
+                        </p>
+                        <p className="text-[11px] text-slate-500 leading-relaxed">
+                          {ch === 'whatsapp'
+                            ? 'WhatsApp chats arrive live as soon as customers message your WhatsApp Business API number (Meta blocks pulling old personal phone chats).'
+                            : colAccounts.length === 0
+                              ? `Connect ${col.label} via + Connect above.`
+                              : `New ${col.label} appear here automatically.`}
+                        </p>
+                      </div>
+                    ) : (
                     colThreads.map((thread) => {
                       const isSelected = activeThread?.id === thread.id
                       const unread = Number(thread.unread_count || 0) > 0

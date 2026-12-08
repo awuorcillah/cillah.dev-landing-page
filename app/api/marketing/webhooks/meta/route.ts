@@ -123,6 +123,7 @@ export async function POST(request: NextRequest) {
         const existingThread = await findExistingProfileThread(db, {
           organization_slug: orgSlug,
           channel,
+          thread_type: 'dm',
           external_account_id: entryId,
           external_thread_id: extThreadId,
           contact_id: contactId,
@@ -253,6 +254,7 @@ export async function POST(request: NextRequest) {
           const existingCommentProfile = await findExistingProfileThread(db, {
             organization_slug: orgSlug,
             channel: 'instagram',
+            thread_type: 'comment',
             external_account_id: entryId,
             external_thread_id: `ig-comment-${commentId}`,
             contact_id: authorUser,

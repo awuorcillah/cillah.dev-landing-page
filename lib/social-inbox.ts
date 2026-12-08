@@ -98,6 +98,7 @@ export async function findExistingProfileThread(
   input: {
     organization_slug: string
     channel: InboxChannel
+    thread_type?: 'dm' | 'comment' | 'email'
     external_account_id?: string | null
     external_thread_id?: string | null
     contact_id?: string | null
@@ -117,7 +118,12 @@ export async function findExistingProfileThread(
     if (exact) return exact as InboxThreadRecord
   }
 
-  // 2. Same-profile lookup within the same org + channel (+ same page/account when present)
+  // Comments stay separated into their own comment threads (never merged into DMs)
+  if (input.thread_type === 'comment') {
+    return null
+  }
+
+  // 2. Same-profile lookup within the same org + channel (+ same thread_type & page/account)
   let query = db
     .from('marketing_inbox_threads')
     .select('*')
@@ -126,6 +132,9 @@ export async function findExistingProfileThread(
     .order('last_message_at', { ascending: false })
     .limit(200)
 
+  if (input.thread_type) {
+    query = query.eq('thread_type', input.thread_type)
+  }
   if (input.external_account_id) {
     query = query.eq('external_account_id', input.external_account_id)
   }
@@ -178,7 +187,9 @@ export async function consolidateDuplicateProfileThreads(
 
   const tokenOwner = new Map<string, number>()
   rows.forEach((row, idx) => {
-    const scope = `${row.channel}|${row.external_account_id || ''}`
+    // Keep comment threads separate from DMs and from each other
+    if (row.thread_type === 'comment') return
+    const scope = `${row.channel}|${row.thread_type}|${row.external_account_id || ''}`
     for (const tok of threadTokens(row)) {
       const key = `${scope}|${tok}`
       const existingIdx = tokenOwner.get(key)
@@ -315,10 +326,11 @@ async function upsertThreadWithMessages(
   const latest = sorted[sorted.length - 1]
   const nowIso = new Date().toISOString()
 
-  // Match an existing thread for the SAME profile on this account so one person NEVER splits into multiple rows!
+  // Match an existing thread for the SAME profile & thread_type on this account
   const existingThread = await findExistingProfileThread(db, {
     organization_slug: threadInput.organization_slug,
     channel: threadInput.channel,
+    thread_type: threadInput.thread_type,
     external_account_id: threadInput.external_account_id || null,
     external_thread_id: threadInput.external_thread_id,
     contact_id: threadInput.contact_id || null,
@@ -475,6 +487,20 @@ async function upsertThreadWithMessages(
 
   if (msgErr) {
     console.warn('[Social Inbox] Messages upsert warning:', msgErr.message)
+  }
+
+  // Re-home any previously merged comments into their dedicated comment thread
+  if (threadInput.thread_type === 'comment' && rows.length > 0) {
+    await db
+      .from('marketing_inbox_messages')
+      .update({ thread_id: savedThreadId })
+      .eq('organization_slug', threadInput.organization_slug)
+      .eq('channel', threadInput.channel)
+      .in(
+        'external_message_id',
+        rows.map((r) => r.external_message_id)
+      )
+      .neq('thread_id', savedThreadId)
   }
 
   return { threadId: savedThreadId, insertedMessages: rows.length }
