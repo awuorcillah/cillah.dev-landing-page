@@ -3,6 +3,8 @@ import { revalidatePath } from 'next/cache'
 import { getServiceRoleClient } from '@/lib/marketing-auth'
 import { dispatchToConnectedSocialChannels } from '@/lib/social-publishers'
 
+export const maxDuration = 60
+
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
   if (!secret) return false
@@ -39,23 +41,60 @@ async function runScheduledPublisher() {
   const results: { postId: string; org: string; status: string }[] = []
 
   for (const post of duePosts) {
-    const channels: string[] = Array.isArray(post.channels) ? post.channels : []
-    const socialStatuses = await dispatchToConnectedSocialChannels(
-      db,
-      post.organization_slug || 'cillah-dev',
-      channels,
-      {
-        title: post.title,
-        caption: post.caption,
-        hashtags: post.hashtags,
-        cta_url: post.cta_url,
-        media_files: post.media_files || [],
-      }
-    )
+    const claimIso = new Date().toISOString()
+    let claimQuery = db
+      .from('marketing_posts')
+      .update({ updated_at: claimIso })
+      .eq('id', post.id)
+      .eq('status', 'scheduled')
+    if (post.updated_at) {
+      claimQuery = claimQuery.eq('updated_at', post.updated_at)
+    }
+    const { data: claimed } = await claimQuery.select('id').maybeSingle()
+    if (!claimed) continue
 
+    const channels: string[] = Array.isArray(post.channels) ? post.channels : []
+    const existingStatuses: Record<string, any> = post.channel_statuses || {}
+
+    const channelsToDispatch = channels.filter((ch) => {
+      const st = existingStatuses[ch]
+      if (st?.state === 'live') return false
+      if (ch === 'youtube' && st?.state === 'scheduled' && st?.url) return false
+      return true
+    })
+
+    const socialStatuses =
+      channelsToDispatch.length > 0
+        ? await dispatchToConnectedSocialChannels(
+            db,
+            post.organization_slug || 'cillah-dev',
+            channelsToDispatch,
+            {
+              title: post.title,
+              caption: post.caption,
+              hashtags: post.hashtags,
+              cta_url: post.cta_url,
+              media_files: post.media_files || [],
+            }
+          )
+        : {}
+
+    const finishedIso = new Date().toISOString()
     const mergedStatuses: Record<string, any> = {
-      ...(post.channel_statuses || {}),
+      ...existingStatuses,
       ...socialStatuses,
+    }
+
+    if (
+      channels.includes('youtube') &&
+      existingStatuses.youtube?.state === 'scheduled' &&
+      existingStatuses.youtube?.url
+    ) {
+      mergedStatuses.youtube = {
+        ...existingStatuses.youtube,
+        state: 'live',
+        updated_at: finishedIso,
+      }
     }
 
     if (channels.includes('website_articles') && post.website_slug) {
@@ -63,7 +102,7 @@ async function runScheduledPublisher() {
         state: 'live',
         url: `/articles/${post.website_slug}`,
         note: 'Published live to /articles',
-        updated_at: nowIso,
+        updated_at: finishedIso,
       }
     }
     if (channels.includes('website_use_cases') && post.website_slug) {
@@ -71,33 +110,42 @@ async function runScheduledPublisher() {
         state: 'live',
         url: `/use-cases/${post.website_slug}`,
         note: 'Published live to /use-cases',
-        updated_at: nowIso,
+        updated_at: finishedIso,
       }
     }
+
+    const states = channels.map((ch) => mergedStatuses[ch]?.state)
+    const anySucceeded = states.some(
+      (s) => s === 'live' || s === 'dispatched' || s === 'queued_webhook'
+    )
+    const anyFailed = states.some((s) => s === 'failed')
+    const finalStatus = !anySucceeded && anyFailed ? 'failed' : 'published'
 
     await db
       .from('marketing_posts')
       .update({
-        status: 'published',
-        published_at: nowIso,
+        status: finalStatus,
+        published_at: finalStatus === 'published' ? finishedIso : null,
         channel_statuses: mergedStatuses,
-        updated_at: nowIso,
+        updated_at: finishedIso,
       })
       .eq('id', post.id)
 
-    if (channels.includes('website_articles')) {
-      revalidatePath('/articles')
-      if (post.website_slug) revalidatePath(`/articles/${post.website_slug}`)
-    }
-    if (channels.includes('website_use_cases')) {
-      revalidatePath('/use-cases')
-      if (post.website_slug) revalidatePath(`/use-cases/${post.website_slug}`)
+    if (finalStatus === 'published') {
+      if (channels.includes('website_articles')) {
+        revalidatePath('/articles')
+        if (post.website_slug) revalidatePath(`/articles/${post.website_slug}`)
+      }
+      if (channels.includes('website_use_cases')) {
+        revalidatePath('/use-cases')
+        if (post.website_slug) revalidatePath(`/use-cases/${post.website_slug}`)
+      }
     }
 
     results.push({
       postId: post.id,
       org: post.organization_slug,
-      status: 'published',
+      status: finalStatus,
     })
   }
 

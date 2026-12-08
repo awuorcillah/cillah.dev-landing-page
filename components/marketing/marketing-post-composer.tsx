@@ -437,9 +437,14 @@ export default function MarketingPostComposer({
       toast.error('Please enter both a headline/title and your caption or content.')
       return
     }
-    if (publishMode === 'schedule' && !scheduledAt) {
-      toast.error('Pick a date and time to schedule this post.')
-      return
+    let scheduledAtIso: string | null = null
+    if (publishMode === 'schedule') {
+      const parsedSchedule = new Date(scheduledAt)
+      if (!scheduledAt || Number.isNaN(parsedSchedule.getTime())) {
+        toast.error('Please select a valid date and time for your scheduled post.')
+        return
+      }
+      scheduledAtIso = parsedSchedule.toISOString()
     }
 
     const hasStoredVideo = mediaFiles.some((f) => f.kind === 'video')
@@ -497,7 +502,7 @@ export default function MarketingPostComposer({
             hashtags: hashtags.trim(),
             ctaUrl: ctaUrl.trim(),
             publishMode: publishMode === 'schedule' ? 'schedule' : 'now',
-            scheduledAt: publishMode === 'schedule' ? scheduledAt : null,
+            scheduledAt: scheduledAtIso,
           })
 
           prepublishedStatuses = {
@@ -540,7 +545,7 @@ export default function MarketingPostComposer({
           channels: selectedChannels,
           media_files: finalMediaFiles,
           publish_mode: publishMode,
-          scheduled_at: publishMode === 'schedule' ? scheduledAt : null,
+          scheduled_at: scheduledAtIso,
           website_slug: slugifyTitle(title),
           website_teaser: autoTeaser,
           website_category: websiteCategory,
@@ -1181,12 +1186,14 @@ export default function MarketingPostComposer({
                             ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
                             : post.status === 'pending_approval'
                             ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : post.status === 'failed'
+                            ? 'bg-red-500/15 text-red-300 border-red-500/30'
                             : 'bg-slate-800 text-slate-300 border-slate-700'
                         }`}
                       >
                         {post.status === 'published' ? (
                           <CheckCircle2 className="w-3 h-3" />
-                        ) : post.status === 'pending_approval' ? (
+                        ) : post.status === 'pending_approval' || post.status === 'failed' ? (
                           <AlertCircle className="w-3 h-3" />
                         ) : (
                           <Clock className="w-3 h-3" />
@@ -1324,7 +1331,7 @@ export default function MarketingPostComposer({
                       </button>
                     )}
 
-                    {(post.status === 'draft' || post.status === 'scheduled') &&
+                    {(post.status === 'draft' || post.status === 'scheduled' || post.status === 'failed') &&
                       permissions.canPublishDirectly && (
                         <button
                           type="button"
@@ -1332,7 +1339,7 @@ export default function MarketingPostComposer({
                           onClick={() => handleQueueAction(post.id, 'publish_now')}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C9A66B]/20 hover:bg-[#C9A66B]/30 border border-[#C9A66B]/40 text-[#E5C992] text-xs font-bold cursor-pointer"
                         >
-                          <Send className="w-3.5 h-3.5" /> Publish Now
+                          <Send className="w-3.5 h-3.5" /> {post.status === 'failed' ? 'Retry Publish' : 'Publish Now'}
                         </button>
                       )}
 

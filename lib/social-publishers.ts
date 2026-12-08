@@ -428,6 +428,7 @@ async function publishToLinkedIn(
   const cleanTitle = stripMarkdownStars(titleTrimmed || 'Media').slice(0, 200)
 
   const firstVideo = post.media_files.find((f) => f.kind === 'video')
+  const firstDocument = post.media_files.find((f) => f.kind === 'document')
   const images = post.media_files.filter((f) => f.kind === 'image').slice(0, 9)
 
   let content: Record<string, any> | undefined
@@ -552,6 +553,93 @@ async function publishToLinkedIn(
       media: {
         id: videoUrn,
         title: cleanTitle,
+      },
+    }
+  } else if (firstDocument) {
+    // 2. Document / PDF Carousel upload flow via LinkedIn REST Documents API
+    const docRes = await fetch(firstDocument.url)
+    if (!docRes.ok) {
+      return {
+        state: 'failed',
+        note: `Could not download document for LinkedIn upload (HTTP ${docRes.status}).`,
+        updated_at: now,
+      }
+    }
+    const docBuffer = Buffer.from(await docRes.arrayBuffer())
+    if (docBuffer.byteLength === 0) {
+      return { state: 'failed', note: 'Uploaded document file is empty.', updated_at: now }
+    }
+
+    const initCall = await linkedinRestFetch(
+      'https://api.linkedin.com/rest/documents?action=initializeUpload',
+      token,
+      {
+        method: 'POST',
+        body: {
+          initializeUploadRequest: {
+            owner: authorUrn,
+          },
+        },
+      }
+    )
+
+    const initVal = initCall.json?.value
+    const documentUrn = String(initVal?.document || '')
+    const uploadUrl = String(initVal?.uploadUrl || '')
+    if (!initCall.res.ok || !documentUrn || !uploadUrl) {
+      return {
+        state: 'failed',
+        note: `LinkedIn document init failed (${initCall.res.status}): ${initCall.text.slice(0, 180)}`,
+        updated_at: now,
+      }
+    }
+
+    const putHeaders: Record<string, string> = {
+      'Content-Type': firstDocument.mime_type || 'application/pdf',
+    }
+    if (isLinkedInHostUrl(uploadUrl)) {
+      putHeaders.Authorization = `Bearer ${token}`
+    }
+    const putRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: putHeaders,
+      body: new Uint8Array(docBuffer),
+    })
+    if (!putRes.ok) {
+      const putErr = await putRes.text().catch(() => '')
+      return {
+        state: 'failed',
+        note: `LinkedIn document upload failed (${putRes.status}): ${putErr.slice(0, 160)}`,
+        updated_at: now,
+      }
+    }
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await sleep(1500)
+      const statusCall = await linkedinRestFetch(
+        `https://api.linkedin.com/rest/documents/${encodeURIComponent(documentUrn)}`,
+        token,
+        { method: 'GET' }
+      )
+      const docStatus = String(statusCall.json?.status || '').toUpperCase()
+      if (docStatus === 'AVAILABLE') break
+      if (docStatus === 'PROCESSING_FAILED' || docStatus === 'FAILED') {
+        return {
+          state: 'failed',
+          note: 'LinkedIn rejected or failed while processing the uploaded document.',
+          updated_at: new Date().toISOString(),
+        }
+      }
+    }
+
+    const docTitle = stripMarkdownStars(
+      titleTrimmed || firstDocument.name.replace(/\.[^.]+$/, '') || 'Document'
+    ).slice(0, 200)
+    content = {
+      media: {
+        id: documentUrn,
+        title: docTitle,
       },
     }
   } else if (images.length > 0) {
