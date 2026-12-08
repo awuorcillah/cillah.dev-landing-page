@@ -25,6 +25,8 @@ import {
   Eye,
   EyeOff,
   Trash2,
+  Reply,
+  Pencil,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
@@ -344,6 +346,10 @@ export default function MarketingInboxView({
   const [replyText, setReplyText] = useState('')
   const [sendingReply, setSendingReply] = useState(false)
   const [moderatingKey, setModeratingKey] = useState<string | null>(null)
+  const [commentReplyTargetId, setCommentReplyTargetId] = useState<string | null>(null)
+  const [commentReplyText, setCommentReplyText] = useState('')
+  const [commentEditTargetId, setCommentEditTargetId] = useState<string | null>(null)
+  const [commentEditText, setCommentEditText] = useState('')
   const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
 
@@ -647,13 +653,19 @@ export default function MarketingInboxView({
 
   const handleModerateComment = async (
     msg: InboxMessageRecord,
-    action: 'hide' | 'unhide' | 'delete'
+    action: 'reply' | 'edit' | 'hide' | 'unhide' | 'delete',
+    textOverride?: string
   ) => {
     if (!activeThread || moderatingKey) return
     if (
       action === 'delete' &&
       !confirm('Delete this comment permanently on Meta and remove it from Chats?')
     ) {
+      return
+    }
+    const cleanText = String(textOverride || '').trim()
+    if ((action === 'reply' || action === 'edit') && !cleanText) {
+      toast.error('Please enter comment text first.')
       return
     }
     const key = `${msg.id}:${action}`
@@ -668,6 +680,7 @@ export default function MarketingInboxView({
             organization_slug: organizationSlug,
             message_id: msg.id,
             action,
+            ...(cleanText ? { text: cleanText } : {}),
           }),
         }
       )
@@ -676,7 +689,29 @@ export default function MarketingInboxView({
         toast.error(json.error || 'Could not moderate comment.')
         return
       }
-      if (action === 'delete') {
+      if (action === 'reply') {
+        if (json.message) {
+          setMessages((prev) => [...prev, json.message])
+        }
+        if (json.thread) {
+          setActiveThread(json.thread)
+          setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? json.thread : t)))
+        }
+        setCommentReplyTargetId(null)
+        setCommentReplyText('')
+        toast.success(
+          `Comment reply posted to ${
+            activeThread.channel === 'instagram' ? 'Instagram' : 'Facebook'
+          }!`
+        )
+      } else if (action === 'edit') {
+        if (json.message) {
+          setMessages((prev) => prev.map((m) => (m.id === msg.id ? json.message : m)))
+        }
+        setCommentEditTargetId(null)
+        setCommentEditText('')
+        toast.success('Comment updated on Facebook!')
+      } else if (action === 'delete') {
         setMessages((prev) => prev.filter((m) => m.id !== msg.id))
         if (json.thread) {
           setActiveThread(json.thread)
@@ -1389,13 +1424,18 @@ export default function MarketingInboxView({
                   )
                     ? activeThread.metadata.hidden_comment_ids
                     : []
-                  const isHiddenComment = hiddenCommentIds.includes(msg.external_message_id)
-                  const canModerateComment =
-                    activeThread.thread_type === 'comment' &&
+                  const extId = String(msg.external_message_id || '')
+                  const isHiddenComment = hiddenCommentIds.includes(extId)
+                  const isCommentMsg =
                     (activeThread.channel === 'instagram' || activeThread.channel === 'facebook') &&
-                    permissions.canUploadAndDraft &&
-                    Boolean(msg.external_message_id) &&
-                    !msg.external_message_id.startsWith('local-')
+                    Boolean(extId) &&
+                    !extId.startsWith('local-') &&
+                    !extId.startsWith('m_') &&
+                    (activeThread.thread_type === 'comment' ||
+                      String(activeThread.metadata?.comment_id || '') === extId ||
+                      (activeThread.channel === 'facebook' && /^\d+_\d+$/.test(extId)) ||
+                      (activeThread.channel === 'instagram' && /^\d{10,}$/.test(extId)))
+                  const canModerateComment = isCommentMsg && permissions.canUploadAndDraft
                   return (
                     <div key={msg.id} className="space-y-2.5">
                       {showDayDivider && (
@@ -1422,6 +1462,11 @@ export default function MarketingInboxView({
                           >
                             {isBotMsg ? <Bot className="w-3 h-3" /> : null}
                             <span>{msg.sender_name}</span>
+                            {isCommentMsg && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-400/30 text-blue-300 text-[9px] font-bold">
+                                Comment
+                              </span>
+                            )}
                             {isHiddenComment && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] font-bold">
                                 Hidden
@@ -1452,6 +1497,44 @@ export default function MarketingInboxView({
                           )}
                           {canModerateComment && (
                             <>
+                              <button
+                                type="button"
+                                disabled={Boolean(moderatingKey)}
+                                onClick={() => {
+                                  setCommentEditTargetId(null)
+                                  if (commentReplyTargetId === msg.id) {
+                                    setCommentReplyTargetId(null)
+                                    setCommentReplyText('')
+                                  } else {
+                                    setCommentReplyTargetId(msg.id)
+                                    setCommentReplyText('')
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/25 text-blue-300 cursor-pointer disabled:opacity-50"
+                              >
+                                <Reply className="w-2.5 h-2.5" />
+                                <span>Reply</span>
+                              </button>
+                              {isOutbound && activeThread.channel === 'facebook' && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(moderatingKey)}
+                                  onClick={() => {
+                                    setCommentReplyTargetId(null)
+                                    if (commentEditTargetId === msg.id) {
+                                      setCommentEditTargetId(null)
+                                      setCommentEditText('')
+                                    } else {
+                                      setCommentEditTargetId(msg.id)
+                                      setCommentEditText(msg.body)
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Pencil className="w-2.5 h-2.5" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={Boolean(moderatingKey)}
@@ -1486,6 +1569,58 @@ export default function MarketingInboxView({
                             </>
                           )}
                         </div>
+
+                        {canModerateComment && commentReplyTargetId === msg.id && (
+                          <div className="mt-2 w-full max-w-[85%] sm:max-w-[78%] flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={commentReplyText}
+                              onChange={(e) => setCommentReplyText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  handleModerateComment(msg, 'reply', commentReplyText)
+                                }
+                              }}
+                              placeholder="Write a public comment reply..."
+                              className="flex-1 rounded-lg bg-[#090B12] border border-blue-500/40 px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={Boolean(moderatingKey) || !commentReplyText.trim()}
+                              onClick={() => handleModerateComment(msg, 'reply', commentReplyText)}
+                              className="px-2.5 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-400 text-slate-950 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {moderatingKey === `${msg.id}:reply` ? 'Posting...' : 'Reply'}
+                            </button>
+                          </div>
+                        )}
+
+                        {canModerateComment && commentEditTargetId === msg.id && (
+                          <div className="mt-2 w-full max-w-[85%] sm:max-w-[78%] flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={commentEditText}
+                              onChange={(e) => setCommentEditText(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault()
+                                  handleModerateComment(msg, 'edit', commentEditText)
+                                }
+                              }}
+                              placeholder="Edit your Facebook comment..."
+                              className="flex-1 rounded-lg bg-[#090B12] border border-amber-500/40 px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={Boolean(moderatingKey) || !commentEditText.trim()}
+                              onClick={() => handleModerateComment(msg, 'edit', commentEditText)}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {moderatingKey === `${msg.id}:edit` ? 'Saving...' : 'Save'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { resolveMarketingAuth, getServiceRoleClient } from '@/lib/marketing-auth'
 import {
+  isSocialCommentMessage,
   moderateSocialComment,
   type InboxMessageRecord,
   type InboxThreadRecord,
@@ -15,11 +16,12 @@ export async function POST(
     const body = await request.json().catch(() => ({}))
     const orgSlug = String(body.organization_slug || 'cillah-dev')
     const messageId = String(body.message_id || '').trim()
-    const action = body.action as 'hide' | 'unhide' | 'delete'
+    const action = body.action as 'reply' | 'edit' | 'hide' | 'unhide' | 'delete'
+    const text = String(body.text || '').trim()
 
-    if (!messageId || !['hide', 'unhide', 'delete'].includes(action)) {
+    if (!messageId || !['reply', 'edit', 'hide', 'unhide', 'delete'].includes(action)) {
       return NextResponse.json(
-        { error: 'Provide message_id and valid action (hide, unhide, delete).' },
+        { error: 'Provide message_id and valid action (reply, edit, hide, unhide, delete).' },
         { status: 400 }
       )
     }
@@ -61,11 +63,15 @@ export async function POST(
     }
 
     if (
-      thread.thread_type !== 'comment' ||
-      !['instagram', 'facebook'].includes(String(thread.channel))
+      !isSocialCommentMessage(
+        String(thread.channel),
+        message.external_message_id,
+        thread.thread_type,
+        thread.metadata
+      )
     ) {
       return NextResponse.json(
-        { error: 'Comment moderation is only available on Instagram and Facebook comment threads.' },
+        { error: 'Comment moderation is only available on Instagram and Facebook comment messages.' },
         { status: 400 }
       )
     }
@@ -74,13 +80,91 @@ export async function POST(
       db,
       thread as InboxThreadRecord,
       message as InboxMessageRecord,
-      action
+      action,
+      text
     )
     if (!modResult.ok) {
       return NextResponse.json(
         { error: modResult.errorMessage || 'Could not moderate comment.' },
         { status: 400 }
       )
+    }
+
+    const nowIso = new Date().toISOString()
+
+    if (action === 'reply') {
+      const senderDisplayName = context.fullName || context.email.split('@')[0]
+      const externalCommentId =
+        modResult.externalCommentId || `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const { data: savedReply, error: insertErr } = await db
+        .from('marketing_inbox_messages')
+        .insert({
+          thread_id: thread.id,
+          organization_slug: orgSlug,
+          channel: thread.channel,
+          external_message_id: externalCommentId,
+          direction: 'outbound',
+          sender_name: senderDisplayName,
+          sender_id: context.userId,
+          body: text,
+          sent_at: nowIso,
+          sent_by_email: context.email,
+          delivery_status: 'sent',
+          error_message: null,
+        })
+        .select('*')
+        .single()
+
+      if (insertErr) {
+        return NextResponse.json({ error: insertErr.message }, { status: 500 })
+      }
+
+      const nextMetadata = {
+        ...(thread.metadata || {}),
+        handler_mode: 'human',
+        assigned_to_name: senderDisplayName,
+        last_handled_by_email: context.email,
+        last_handled_by_name: senderDisplayName,
+      }
+      const { data: updatedThread } = await db
+        .from('marketing_inbox_threads')
+        .update({
+          assigned_to_email: context.email,
+          last_message_preview: text.slice(0, 280),
+          last_message_at: nowIso,
+          metadata: nextMetadata,
+          updated_at: nowIso,
+        })
+        .eq('id', thread.id)
+        .select('*')
+        .single()
+
+      return NextResponse.json({
+        ok: true,
+        action: 'reply',
+        message: savedReply,
+        thread: updatedThread || { ...thread, metadata: nextMetadata },
+      })
+    }
+
+    if (action === 'edit') {
+      const { data: updatedMsg, error: updErr } = await db
+        .from('marketing_inbox_messages')
+        .update({ body: text })
+        .eq('id', message.id)
+        .eq('organization_slug', orgSlug)
+        .select('*')
+        .single()
+
+      if (updErr) {
+        return NextResponse.json({ error: updErr.message }, { status: 500 })
+      }
+
+      return NextResponse.json({
+        ok: true,
+        action: 'edit',
+        message: updatedMsg,
+      })
     }
 
     const existingHidden: string[] = Array.isArray(thread.metadata?.hidden_comment_ids)
@@ -104,7 +188,7 @@ export async function POST(
         .from('marketing_inbox_threads')
         .update({
           metadata: nextMetadata,
-          updated_at: new Date().toISOString(),
+          updated_at: nowIso,
         })
         .eq('id', thread.id)
         .select('*')
@@ -131,7 +215,7 @@ export async function POST(
       .from('marketing_inbox_threads')
       .update({
         metadata: nextMetadata,
-        updated_at: new Date().toISOString(),
+        updated_at: nowIso,
       })
       .eq('id', thread.id)
       .select('*')

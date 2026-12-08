@@ -1943,12 +1943,29 @@ export async function dispatchInboxReply(
   }
 }
 
+export function isSocialCommentMessage(
+  channel: string,
+  externalMessageId?: string | null,
+  threadType?: string | null,
+  threadMeta?: Record<string, any> | null
+): boolean {
+  if (channel !== 'facebook' && channel !== 'instagram') return false
+  const extId = String(externalMessageId || '').trim()
+  if (!extId || extId.startsWith('local-') || extId.startsWith('m_')) return false
+  if (threadType === 'comment') return true
+  if (threadMeta?.comment_id && String(threadMeta.comment_id) === extId) return true
+  if (channel === 'facebook' && /^\d+_\d+$/.test(extId)) return true
+  if (channel === 'instagram' && /^\d{10,}$/.test(extId)) return true
+  return false
+}
+
 export async function moderateSocialComment(
   db: SupabaseClient,
   thread: InboxThreadRecord,
   message: InboxMessageRecord,
-  action: 'hide' | 'unhide' | 'delete'
-): Promise<{ ok: boolean; errorMessage?: string }> {
+  action: 'reply' | 'edit' | 'hide' | 'unhide' | 'delete',
+  text?: string
+): Promise<{ ok: boolean; externalCommentId?: string; errorMessage?: string }> {
   if (thread.channel !== 'instagram' && thread.channel !== 'facebook') {
     return {
       ok: false,
@@ -1962,6 +1979,11 @@ export async function moderateSocialComment(
   }
   if (!commentId || commentId.startsWith('local-')) {
     return { ok: false, errorMessage: 'This message does not have a live Meta comment ID.' }
+  }
+
+  const trimmedText = String(text || '').trim()
+  if ((action === 'reply' || action === 'edit') && !trimmedText) {
+    return { ok: false, errorMessage: 'Comment text cannot be empty.' }
   }
 
   const { data: conns } = await db
@@ -1999,6 +2021,32 @@ export async function moderateSocialComment(
       thread.metadata?.auth_method === 'instagram_login'
     const graphHost = isDirectIgLogin ? 'https://graph.instagram.com' : 'https://graph.facebook.com'
 
+    if (action === 'edit') {
+      return {
+        ok: false,
+        errorMessage: 'Instagram API supports replying, hiding/unhiding, and deleting comments.',
+      }
+    }
+
+    if (action === 'reply') {
+      const res = await fetch(
+        `${graphHost}/v21.0/${encodeURIComponent(commentId)}/replies`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: trimmedText, access_token: token }),
+        }
+      )
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && json.id) {
+        return { ok: true, externalCommentId: String(json.id) }
+      }
+      return {
+        ok: false,
+        errorMessage: json?.error?.message || 'Meta rejected Instagram comment reply.',
+      }
+    }
+
     const url =
       action === 'delete'
         ? `${graphHost}/v21.0/${encodeURIComponent(commentId)}?access_token=${encodeURIComponent(token)}`
@@ -2018,6 +2066,44 @@ export async function moderateSocialComment(
   }
 
   // Facebook Page comment moderation
+  if (action === 'reply') {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: trimmedText, access_token: token }),
+      }
+    )
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && json.id) {
+      return { ok: true, externalCommentId: String(json.id) }
+    }
+    return {
+      ok: false,
+      errorMessage: json?.error?.message || 'Meta rejected Facebook comment reply.',
+    }
+  }
+
+  if (action === 'edit') {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(commentId)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: trimmedText, access_token: token }),
+      }
+    )
+    const json = await res.json().catch(() => ({}))
+    if (res.ok && !json.error) {
+      return { ok: true }
+    }
+    return {
+      ok: false,
+      errorMessage: json?.error?.message || 'Meta rejected Facebook comment edit.',
+    }
+  }
+
   if (action === 'delete') {
     const res = await fetch(
       `https://graph.facebook.com/v21.0/${encodeURIComponent(
