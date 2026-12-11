@@ -42,6 +42,36 @@ export interface ChannelDeliveryStatus {
   updated_at: string
 }
 
+export interface MarketingPlatformOptions {
+  omit_cta_from_caption?: boolean
+  instagram?: {
+    cover_image_url?: string | null
+    cover_image_name?: string | null
+    collaborators?: string[]
+    share_to_feed?: boolean
+  }
+  linkedin?: {
+    cover_image_url?: string | null
+    cover_image_name?: string | null
+    captions_srt_url?: string | null
+    captions_srt_name?: string | null
+  }
+  facebook?: {
+    cover_image_url?: string | null
+    cover_image_name?: string | null
+  }
+  youtube?: {
+    thumbnail_url?: string | null
+    thumbnail_name?: string | null
+  }
+  tiktok?: {
+    cover_timestamp_sec?: number | null
+    allow_comments?: boolean
+    allow_duet?: boolean
+    allow_stitch?: boolean
+  }
+}
+
 export interface MarketingPostRecord {
   id: string
   organization_slug: string
@@ -52,6 +82,8 @@ export interface MarketingPostRecord {
   caption: string
   hashtags?: string | null
   cta_url?: string | null
+  first_comment?: string | null
+  platform_options?: MarketingPlatformOptions | null
   channels: MarketingChannelId[]
   media_files: MarketingMediaFile[]
   status: MarketingPostStatus

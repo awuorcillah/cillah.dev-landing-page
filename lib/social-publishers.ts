@@ -4,6 +4,7 @@ import { getR2PublicBaseUrl } from '@/lib/r2-storage'
 import type {
   ChannelDeliveryStatus,
   MarketingMediaFile,
+  MarketingPlatformOptions,
 } from '@/lib/marketing-config'
 
 export interface SocialConnectionRow {
@@ -35,13 +36,22 @@ export interface PublishPostInput {
   caption: string
   hashtags?: string | null
   cta_url?: string | null
+  first_comment?: string | null
+  platform_options?: MarketingPlatformOptions | null
   media_files: MarketingMediaFile[]
+}
+
+function shouldIncludeCtaInCaption(post: PublishPostInput): boolean {
+  if (!post.cta_url?.trim()) return false
+  const omit = post.platform_options?.omit_cta_from_caption
+  if (typeof omit === 'boolean') return !omit
+  return !post.first_comment?.trim()
 }
 
 function buildFullCopy(post: PublishPostInput): string {
   const parts = [post.caption.trim()]
   if (post.hashtags?.trim()) parts.push(post.hashtags.trim())
-  if (post.cta_url?.trim()) parts.push(post.cta_url.trim())
+  if (shouldIncludeCtaInCaption(post)) parts.push(post.cta_url!.trim())
   return parts.filter(Boolean).join('\n\n')
 }
 
@@ -188,10 +198,61 @@ async function publishToFacebook(
   }
 
   const postId = data.post_id || data.id
+  const extras: string[] = []
+
+  if (firstVideo && post.platform_options?.facebook?.cover_image_url && postId) {
+    try {
+      const thumbRes = await fetch(post.platform_options.facebook.cover_image_url)
+      if (thumbRes.ok) {
+        const thumbBuf = await thumbRes.arrayBuffer()
+        const form = new FormData()
+        form.append('source', new Blob([thumbBuf], { type: 'image/jpeg' }), 'cover.jpg')
+        form.append('is_preferred', 'true')
+        form.append('access_token', token)
+        const fbThumbRes = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(String(postId))}/thumbnails`,
+          { method: 'POST', body: form }
+        )
+        if (fbThumbRes.ok) {
+          extras.push('Cover image applied')
+        } else {
+          const thumbErr = await fbThumbRes.json().catch(() => ({}))
+          extras.push(`Cover skipped (${thumbErr?.error?.message || fbThumbRes.status})`)
+        }
+      }
+    } catch {
+      extras.push('Cover skipped')
+    }
+  }
+
+  if (post.first_comment?.trim() && postId) {
+    try {
+      const cRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(String(postId))}/comments`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: post.first_comment.trim(),
+            access_token: token,
+          }),
+        }
+      )
+      if (cRes.ok) {
+        extras.push('First comment posted')
+      } else {
+        const cErr = await cRes.json().catch(() => ({}))
+        extras.push(`First comment skipped (${cErr?.error?.message || cRes.status})`)
+      }
+    } catch {
+      extras.push('First comment skipped')
+    }
+  }
+
   return {
     state: 'live',
     url: postId ? `https://www.facebook.com/${postId}` : undefined,
-    note: `Published live to Facebook Page (${conn.account_name})`,
+    note: `Published live to Facebook Page (${conn.account_name})${extras.length ? ` • ${extras.join(' • ')}` : ''}`,
     updated_at: now,
   }
 }
@@ -230,24 +291,66 @@ async function publishToInstagram(
     ? 'https://graph.instagram.com/v21.0'
     : 'https://graph.facebook.com/v21.0'
 
-  const containerBody: Record<string, string> = {
+  const igOpts = post.platform_options?.instagram
+  const validCollaborators = Array.from(
+    new Set(
+      (igOpts?.collaborators || [])
+        .map((u) => String(u).trim().replace(/^@/, ''))
+        .filter((u) => /^[a-zA-Z0-9._]{1,30}$/.test(u))
+    )
+  ).slice(0, 3)
+
+  const containerBody: Record<string, any> = {
     caption,
     access_token: token,
   }
   if (firstVideo) {
     containerBody.media_type = 'REELS'
     containerBody.video_url = firstVideo.url
+    if (igOpts?.cover_image_url) {
+      containerBody.cover_url = igOpts.cover_image_url
+    }
+    if (typeof igOpts?.share_to_feed === 'boolean') {
+      containerBody.share_to_feed = igOpts.share_to_feed
+    }
   } else if (firstImage) {
     containerBody.image_url = firstImage.url
   }
 
-  // Step 1: Create media container
-  const createRes = await fetch(`${graphBase}/media`, {
+  if (validCollaborators.length > 0) {
+    containerBody.collaborators = validCollaborators
+  }
+
+  const extras: string[] = []
+  if (firstVideo && igOpts?.cover_image_url) extras.push('Cover applied')
+  if (validCollaborators.length > 0) {
+    extras.push(`Collaborators invited (${validCollaborators.map((u) => `@${u}`).join(', ')})`)
+  }
+
+  // Step 1: Create media container (with fallback retry if collaborators rejected by Meta)
+  let createRes = await fetch(`${graphBase}/media`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(containerBody),
   })
-  const createData = await createRes.json().catch(() => ({}))
+  let createData = await createRes.json().catch(() => ({}))
+
+  if (
+    (!createRes.ok || !createData.id) &&
+    validCollaborators.length > 0 &&
+    /collaborator|invalid parameter|unsupported/i.test(String(createData?.error?.message || ''))
+  ) {
+    const { collaborators: _ignored, ...fallbackBody } = containerBody
+    createRes = await fetch(`${graphBase}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(fallbackBody),
+    })
+    createData = await createRes.json().catch(() => ({}))
+    const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
+    if (idx !== -1) extras.splice(idx, 1)
+    extras.push('Collaborators skipped by Meta')
+  }
 
   if (!createRes.ok || !createData.id) {
     return {
@@ -312,12 +415,37 @@ async function publishToInstagram(
     }
   }
 
+  const publishedId = String(publishResult.data.id)
+  if (post.first_comment?.trim()) {
+    try {
+      const commentRes = await fetch(
+        `${containerHost}/${encodeURIComponent(publishedId)}/comments`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: post.first_comment.trim().slice(0, 2200),
+            access_token: token,
+          }),
+        }
+      )
+      if (commentRes.ok) {
+        extras.push('First comment posted')
+      } else {
+        const cErr = await commentRes.json().catch(() => ({}))
+        extras.push(`First comment skipped (${cErr?.error?.message || commentRes.status})`)
+      }
+    } catch {
+      extras.push('First comment skipped')
+    }
+  }
+
   return {
     state: 'live',
     url: conn.account_handle
       ? `https://www.instagram.com/${conn.account_handle.replace(/^@/, '')}/`
       : undefined,
-    note: `Published live to Instagram (${conn.account_handle || conn.account_name})`,
+    note: `Published live to Instagram (${conn.account_handle || conn.account_name})${extras.length ? ` • ${extras.join(' • ')}` : ''}`,
     updated_at: now,
   }
 }
@@ -430,6 +558,8 @@ async function publishToLinkedIn(
   const firstVideo = post.media_files.find((f) => f.kind === 'video')
   const firstDocument = post.media_files.find((f) => f.kind === 'document')
   const images = post.media_files.filter((f) => f.kind === 'image').slice(0, 9)
+  const liOpts = post.platform_options?.linkedin
+  const linkedinExtras: string[] = []
 
   let content: Record<string, any> | undefined
 
@@ -448,6 +578,28 @@ async function publishToLinkedIn(
       return { state: 'failed', note: 'Uploaded video file is empty.', updated_at: now }
     }
 
+    let thumbBuffer: Buffer | null = null
+    if (liOpts?.cover_image_url) {
+      try {
+        const tRes = await fetch(liOpts.cover_image_url)
+        if (tRes.ok) {
+          const buf = Buffer.from(await tRes.arrayBuffer())
+          if (buf.byteLength > 0) thumbBuffer = buf
+        }
+      } catch {}
+    }
+
+    let srtBuffer: Buffer | null = null
+    if (liOpts?.captions_srt_url) {
+      try {
+        const sRes = await fetch(liOpts.captions_srt_url)
+        if (sRes.ok) {
+          const buf = Buffer.from(await sRes.arrayBuffer())
+          if (buf.byteLength > 0) srtBuffer = buf
+        }
+      } catch {}
+    }
+
     const initCall = await linkedinRestFetch(
       'https://api.linkedin.com/rest/videos?action=initializeUpload',
       token,
@@ -457,8 +609,8 @@ async function publishToLinkedIn(
           initializeUploadRequest: {
             owner: authorUrn,
             fileSizeBytes: videoBuffer.byteLength,
-            uploadCaptions: false,
-            uploadThumbnail: false,
+            uploadCaptions: Boolean(srtBuffer),
+            uploadThumbnail: Boolean(thumbBuffer),
           },
         },
       }
@@ -505,6 +657,36 @@ async function publishToLinkedIn(
       }
       const etag = putRes.headers.get('etag')
       if (etag) uploadedPartIds.push(etag)
+    }
+
+    if (thumbBuffer && initVal?.thumbnailUploadUrl) {
+      try {
+        const thumbHeaders: Record<string, string> = { 'Content-Type': 'image/jpeg' }
+        if (isLinkedInHostUrl(initVal.thumbnailUploadUrl)) {
+          thumbHeaders.Authorization = `Bearer ${token}`
+        }
+        const thumbPut = await fetch(initVal.thumbnailUploadUrl, {
+          method: 'PUT',
+          headers: thumbHeaders,
+          body: new Uint8Array(thumbBuffer),
+        })
+        if (thumbPut.ok) linkedinExtras.push('Cover image applied')
+      } catch {}
+    }
+
+    if (srtBuffer && initVal?.captionsUploadUrl) {
+      try {
+        const capHeaders: Record<string, string> = { 'Content-Type': 'text/plain' }
+        if (isLinkedInHostUrl(initVal.captionsUploadUrl)) {
+          capHeaders.Authorization = `Bearer ${token}`
+        }
+        const capPut = await fetch(initVal.captionsUploadUrl, {
+          method: 'PUT',
+          headers: capHeaders,
+          body: new Uint8Array(srtBuffer),
+        })
+        if (capPut.ok) linkedinExtras.push('SRT captions attached')
+      } catch {}
     }
 
     const finalizeCall = await linkedinRestFetch(
@@ -717,7 +899,7 @@ async function publishToLinkedIn(
         },
       }
     }
-  } else if (post.cta_url) {
+  } else if (post.cta_url && shouldIncludeCtaInCaption(post)) {
     // 3. Article CTA link fallback
     content = {
       article: {
@@ -758,12 +940,174 @@ async function publishToLinkedIn(
   }
 
   const postUrn = postCall.res.headers.get('x-restli-id') || ''
+  if (post.first_comment?.trim() && postUrn) {
+    const commentBody = {
+      actor: authorUrn,
+      object: postUrn,
+      message: {
+        text: stripMarkdownStars(post.first_comment.trim()).slice(0, 1250),
+      },
+    }
+    try {
+      let commentOk = false
+      let commentErrDetail = ''
+      const restComment = await linkedinRestFetch(
+        `https://api.linkedin.com/rest/socialActions/${encodeURIComponent(postUrn)}/comments`,
+        token,
+        { method: 'POST', body: commentBody }
+      )
+      if (restComment.res.ok) {
+        commentOk = true
+      } else {
+        commentErrDetail = String(restComment.res.status)
+        if ([400, 403, 404].includes(restComment.res.status)) {
+          const v2Res = await fetch(
+            `https://api.linkedin.com/v2/socialActions/${encodeURIComponent(postUrn)}/comments`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'X-Restli-Protocol-Version': '2.0.0',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(commentBody),
+            }
+          )
+          if (v2Res.ok) {
+            commentOk = true
+          } else {
+            commentErrDetail = String(v2Res.status)
+          }
+        }
+      }
+      linkedinExtras.push(commentOk ? 'First comment posted' : `First comment skipped (${commentErrDetail})`)
+    } catch {
+      linkedinExtras.push('First comment skipped')
+    }
+  }
+
   return {
     state: 'live',
     url: postUrn ? `https://www.linkedin.com/feed/update/${postUrn}/` : undefined,
-    note: `Published live to LinkedIn (${conn.account_name})`,
+    note: `Published live to LinkedIn (${conn.account_name})${linkedinExtras.length ? ` • ${linkedinExtras.join(' • ')}` : ''}`,
     updated_at: new Date().toISOString(),
   }
+}
+
+export function extractYouTubeVideoId(url?: string | null): string | null {
+  if (!url) return null
+  try {
+    const u = new URL(url)
+    if (u.hostname.includes('youtu.be')) {
+      return u.pathname.replace(/^\//, '').split('/')[0] || null
+    }
+    if (u.searchParams.get('v')) return u.searchParams.get('v')
+    const shortsMatch = u.pathname.match(/\/shorts\/([^/?]+)/)
+    if (shortsMatch?.[1]) return shortsMatch[1]
+  } catch {}
+  return null
+}
+
+export async function applyYouTubePostEnhancements(
+  db: any,
+  organizationSlug: string,
+  videoId: string,
+  opts: {
+    thumbnailUrl?: string | null
+    firstComment?: string | null
+    postComment?: boolean
+  }
+): Promise<{ thumbnailApplied: boolean; commentPosted: boolean; notes: string[] }> {
+  const notes: string[] = []
+  let thumbnailApplied = false
+  let commentPosted = false
+
+  if (!videoId || (!opts.thumbnailUrl && !(opts.postComment && opts.firstComment?.trim()))) {
+    return { thumbnailApplied, commentPosted, notes }
+  }
+
+  const { data: conn } = await db
+    .from('marketing_social_connections')
+    .select('*')
+    .eq('organization_slug', organizationSlug)
+    .eq('channel', 'youtube')
+    .eq('status', 'connected')
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (!conn) return { thumbnailApplied, commentPosted, notes }
+
+  const token = await refreshYouTubeAccessToken(conn as SocialConnectionRow, db)
+  if (!token) return { thumbnailApplied, commentPosted, notes }
+
+  if (opts.thumbnailUrl) {
+    try {
+      const imgRes = await fetch(opts.thumbnailUrl)
+      if (imgRes.ok) {
+        const imgBuf = await imgRes.arrayBuffer()
+        const contentType = imgRes.headers.get('content-type') || 'image/jpeg'
+        const thumbRes = await fetch(
+          `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(
+            videoId
+          )}&uploadType=media`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': contentType.startsWith('image/') ? contentType : 'image/jpeg',
+            },
+            body: imgBuf,
+          }
+        )
+        if (thumbRes.ok) {
+          thumbnailApplied = true
+          notes.push('Thumbnail applied')
+        } else {
+          const tErr = await thumbRes.json().catch(() => ({}))
+          notes.push(`Thumbnail skipped (${tErr?.error?.message || thumbRes.status})`)
+        }
+      }
+    } catch {
+      notes.push('Thumbnail skipped')
+    }
+  }
+
+  if (opts.postComment && opts.firstComment?.trim()) {
+    try {
+      const commentRes = await fetch(
+        'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            snippet: {
+              videoId,
+              topLevelComment: {
+                snippet: {
+                  textOriginal: opts.firstComment.trim().slice(0, 10000),
+                },
+              },
+            },
+          }),
+        }
+      )
+      if (commentRes.ok) {
+        commentPosted = true
+        notes.push('First comment posted')
+      } else {
+        const cErr = await commentRes.json().catch(() => ({}))
+        notes.push(`First comment skipped (${cErr?.error?.message || commentRes.status})`)
+      }
+    } catch {
+      notes.push('First comment skipped')
+    }
+  }
+
+  return { thumbnailApplied, commentPosted, notes }
 }
 
 async function publishToYouTube(
@@ -853,10 +1197,21 @@ async function publishToYouTube(
     }
   }
 
+  const enhancement = await applyYouTubePostEnhancements(
+    db,
+    conn.organization_slug,
+    String(data.id),
+    {
+      thumbnailUrl: post.platform_options?.youtube?.thumbnail_url,
+      firstComment: post.first_comment,
+      postComment: true,
+    }
+  )
+
   return {
     state: 'live',
     url: `https://youtu.be/${data.id}`,
-    note: `Uploaded live to YouTube (${conn.account_name})`,
+    note: `Uploaded live to YouTube (${conn.account_name})${enhancement.notes.length ? ` • ${enhancement.notes.join(' • ')}` : ''}`,
     updated_at: now,
   }
 }
@@ -891,13 +1246,29 @@ async function publishToTikTok(
   const r2Base = getR2PublicBaseUrl()
   const isVerifiedR2Url = Boolean(r2Base && firstVideo.url.startsWith(r2Base))
 
+  const ttOpts = post.platform_options?.tiktok
+  const buildTikTokPostInfo = (privacyLevel: string) => {
+    const info: Record<string, any> = {
+      title: `${post.title} ${post.hashtags || ''}`.trim().slice(0, 2200),
+      privacy_level: privacyLevel,
+    }
+    if (
+      typeof ttOpts?.cover_timestamp_sec === 'number' &&
+      !Number.isNaN(ttOpts.cover_timestamp_sec) &&
+      ttOpts.cover_timestamp_sec >= 0
+    ) {
+      info.video_cover_timestamp_ms = Math.round(ttOpts.cover_timestamp_sec * 1000)
+    }
+    if (ttOpts?.allow_comments === false) info.disable_comment = true
+    if (ttOpts?.allow_duet === false) info.disable_duet = true
+    if (ttOpts?.allow_stitch === false) info.disable_stitch = true
+    return info
+  }
+
   if (isVerifiedR2Url) {
     const pullPayload = useDirectPost
       ? {
-          post_info: {
-            title: `${post.title} ${post.hashtags || ''}`.trim().slice(0, 2200),
-            privacy_level: 'PUBLIC_TO_EVERYONE',
-          },
+          post_info: buildTikTokPostInfo('PUBLIC_TO_EVERYONE'),
           source_info: {
             source: 'PULL_FROM_URL',
             video_url: firstVideo.url,
@@ -962,10 +1333,7 @@ async function publishToTikTok(
 
   const payload = useDirectPost
     ? {
-        post_info: {
-          title: `${post.title} ${post.hashtags || ''}`.trim().slice(0, 2200),
-          privacy_level: 'SELF_ONLY',
-        },
+        post_info: buildTikTokPostInfo('SELF_ONLY'),
         source_info: sourceInfo,
       }
     : {

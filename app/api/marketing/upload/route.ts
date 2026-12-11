@@ -23,6 +23,9 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'text/plain',
   'text/markdown',
+  'application/x-subrip',
+  'text/srt',
+  'text/vtt',
 ])
 
 function sanitizeFileName(name: string): string {
@@ -35,7 +38,8 @@ function sanitizeFileName(name: string): string {
 function validateFileMeta(
   sizeBytes: number,
   mimeType: string,
-  useR2: boolean
+  useR2: boolean,
+  fileName = ''
 ): { error: string; code?: string } | null {
   const isVideo = mimeType.startsWith('video/')
   const maxBytes = useR2
@@ -55,14 +59,16 @@ function validateFileMeta(
     return { error: `File exceeds the ${maxLabel} upload limit.` }
   }
 
+  const isCaptionExt = /\.(srt|vtt)$/i.test(fileName)
   const isAllowed =
     ALLOWED_MIME_TYPES.has(mimeType) ||
     mimeType.startsWith('image/') ||
-    mimeType.startsWith('video/')
+    mimeType.startsWith('video/') ||
+    isCaptionExt
 
   if (!isAllowed) {
     return {
-      error: `Unsupported file type (${mimeType}). Upload images, videos (MP4/MOV/WebM), PDF, Word, PowerPoint, or Markdown files.`,
+      error: `Unsupported file type (${mimeType}). Upload images, videos (MP4/MOV/WebM), PDF, Word, PowerPoint, SRT/VTT captions, or Markdown files.`,
     }
   }
   return null
@@ -101,7 +107,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Invalid file metadata.' }, { status: 400 })
       }
 
-      const validationErr = validateFileMeta(sizeBytes, mimeType, useR2)
+      const validationErr = validateFileMeta(sizeBytes, mimeType, useR2, fileName)
       if (validationErr) {
         return NextResponse.json(
           { error: validationErr.error, code: validationErr.code, r2Configured: useR2 },
@@ -178,7 +184,7 @@ export async function POST(request: NextRequest) {
     }
 
     const mimeType = file.type || 'application/octet-stream'
-    const validationErr = validateFileMeta(file.size, mimeType, false)
+    const validationErr = validateFileMeta(file.size, mimeType, false, file.name || '')
     if (validationErr) {
       return NextResponse.json({ error: validationErr.error }, { status: 400 })
     }

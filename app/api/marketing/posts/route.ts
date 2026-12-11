@@ -13,7 +13,11 @@ import {
   type MarketingChannelId,
   type MarketingPostStatus,
 } from '@/lib/marketing-config'
-import { dispatchToConnectedSocialChannels } from '@/lib/social-publishers'
+import {
+  dispatchToConnectedSocialChannels,
+  applyYouTubePostEnhancements,
+  extractYouTubeVideoId,
+} from '@/lib/social-publishers'
 
 export const maxDuration = 60
 
@@ -35,12 +39,56 @@ const channelStatusOverrideSchema = z.object({
   updated_at: z.string(),
 })
 
+const platformOptionsSchema = z
+  .object({
+    omit_cta_from_caption: z.boolean().optional(),
+    instagram: z
+      .object({
+        cover_image_url: z.string().url().nullable().optional(),
+        cover_image_name: z.string().nullable().optional(),
+        collaborators: z.array(z.string()).max(3).optional(),
+        share_to_feed: z.boolean().optional(),
+      })
+      .optional(),
+    linkedin: z
+      .object({
+        cover_image_url: z.string().url().nullable().optional(),
+        cover_image_name: z.string().nullable().optional(),
+        captions_srt_url: z.string().url().nullable().optional(),
+        captions_srt_name: z.string().nullable().optional(),
+      })
+      .optional(),
+    facebook: z
+      .object({
+        cover_image_url: z.string().url().nullable().optional(),
+        cover_image_name: z.string().nullable().optional(),
+      })
+      .optional(),
+    youtube: z
+      .object({
+        thumbnail_url: z.string().url().nullable().optional(),
+        thumbnail_name: z.string().nullable().optional(),
+      })
+      .optional(),
+    tiktok: z
+      .object({
+        cover_timestamp_sec: z.number().min(0).max(3600).nullable().optional(),
+        allow_comments: z.boolean().optional(),
+        allow_duet: z.boolean().optional(),
+        allow_stitch: z.boolean().optional(),
+      })
+      .optional(),
+  })
+  .optional()
+
 const createPostSchema = z.object({
   organization_slug: z.string().default('cillah-dev'),
   title: z.string().trim().min(2, 'Please provide a post title or headline').max(220),
-  caption: z.string().trim().min(3, 'Please write your caption or article content'),
+  caption: z.string().trim().min(3, 'Please write your caption or content'),
   hashtags: z.string().optional().default(''),
   cta_url: z.string().optional().default(''),
+  first_comment: z.string().max(2200).nullable().optional(),
+  platform_options: platformOptionsSchema.nullable().optional(),
   channels: z
     .array(z.string())
     .min(1, 'Select at least one publishing channel')
@@ -303,6 +351,8 @@ export async function POST(request: NextRequest) {
       caption: input.caption,
       hashtags: input.hashtags || null,
       cta_url: input.cta_url || null,
+      first_comment: input.first_comment?.trim() || null,
+      platform_options: input.platform_options || {},
       channels: input.channels,
       media_files: input.media_files,
       status: finalStatus,
@@ -343,6 +393,40 @@ export async function POST(request: NextRequest) {
     }
 
     let finalPost = created
+    const directYtVideoId = extractYouTubeVideoId(prepublishedStatuses.youtube?.url)
+    if (
+      directYtVideoId &&
+      (finalStatus === 'published' || finalStatus === 'scheduled') &&
+      (created.platform_options?.youtube?.thumbnail_url ||
+        (finalStatus === 'published' && created.first_comment?.trim()))
+    ) {
+      const ytEnhancement = await applyYouTubePostEnhancements(
+        db,
+        input.organization_slug,
+        directYtVideoId,
+        {
+          thumbnailUrl: created.platform_options?.youtube?.thumbnail_url,
+          firstComment: created.first_comment,
+          postComment: finalStatus === 'published',
+        }
+      )
+      if (ytEnhancement.notes.length > 0 && finalPost.channel_statuses?.youtube) {
+        const nextYt = {
+          ...finalPost.channel_statuses.youtube,
+          note: `${finalPost.channel_statuses.youtube.note || 'YouTube'} • ${ytEnhancement.notes.join(' • ')}`,
+          updated_at: new Date().toISOString(),
+        }
+        const mergedYt = { ...(finalPost.channel_statuses || {}), youtube: nextYt }
+        const { data: syncedYt } = await db
+          .from('marketing_posts')
+          .update({ channel_statuses: mergedYt, updated_at: new Date().toISOString() })
+          .eq('id', created.id)
+          .select('*')
+          .single()
+        if (syncedYt) finalPost = syncedYt
+      }
+    }
+
     if (finalStatus === 'published') {
       const remainingSocialChannels = input.channels.filter(
         (ch) => !prepublishedStatuses[ch]
@@ -358,6 +442,8 @@ export async function POST(request: NextRequest) {
                 caption: created.caption,
                 hashtags: created.hashtags,
                 cta_url: created.cta_url,
+                first_comment: created.first_comment,
+                platform_options: created.platform_options,
                 media_files: created.media_files || [],
               }
             )
@@ -367,7 +453,7 @@ export async function POST(request: NextRequest) {
 
       if (Object.keys(socialResults).length > 0) {
         const mergedStatuses = {
-          ...(created.channel_statuses || {}),
+          ...(finalPost.channel_statuses || {}),
           ...socialResults,
         }
         const { data: synced } = await db
@@ -505,6 +591,8 @@ export async function PATCH(request: NextRequest) {
             caption: updated.caption,
             hashtags: updated.hashtags,
             cta_url: updated.cta_url,
+            first_comment: updated.first_comment,
+            platform_options: updated.platform_options,
             media_files: updated.media_files || [],
           }
         ),

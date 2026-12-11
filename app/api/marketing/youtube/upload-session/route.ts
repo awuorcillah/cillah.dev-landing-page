@@ -15,6 +15,7 @@ const createSessionSchema = z.object({
   description: z.string().optional().default(''),
   hashtags: z.string().optional().default(''),
   cta_url: z.string().optional().default(''),
+  omit_cta_from_caption: z.boolean().optional().default(false),
   mime_type: z.string().min(1).default('video/mp4'),
   size_bytes: z.number().positive('Video file size must be greater than 0'),
   publish_mode: z.enum(['now', 'schedule']).default('now'),
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
 
     const descParts = [input.description.trim()]
     if (input.hashtags.trim()) descParts.push(input.hashtags.trim())
-    if (input.cta_url.trim()) descParts.push(input.cta_url.trim())
+    if (input.cta_url.trim() && !input.omit_cta_from_caption) descParts.push(input.cta_url.trim())
     const fullDescription = descParts.filter(Boolean).join('\n\n').slice(0, 5000)
 
     const tags = input.hashtags

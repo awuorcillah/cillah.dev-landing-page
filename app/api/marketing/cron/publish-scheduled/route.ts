@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { getServiceRoleClient } from '@/lib/marketing-auth'
-import { dispatchToConnectedSocialChannels } from '@/lib/social-publishers'
+import {
+  dispatchToConnectedSocialChannels,
+  applyYouTubePostEnhancements,
+  extractYouTubeVideoId,
+} from '@/lib/social-publishers'
 
 export const maxDuration = 60
 
@@ -74,6 +78,8 @@ async function runScheduledPublisher() {
               caption: post.caption,
               hashtags: post.hashtags,
               cta_url: post.cta_url,
+              first_comment: post.first_comment,
+              platform_options: post.platform_options,
               media_files: post.media_files || [],
             }
           )
@@ -90,9 +96,25 @@ async function runScheduledPublisher() {
       existingStatuses.youtube?.state === 'scheduled' &&
       existingStatuses.youtube?.url
     ) {
+      let ytNote = existingStatuses.youtube.note || 'Published live on YouTube'
+      if (post.first_comment?.trim()) {
+        const ytVideoId = extractYouTubeVideoId(existingStatuses.youtube.url)
+        if (ytVideoId) {
+          const ytEnh = await applyYouTubePostEnhancements(
+            db,
+            post.organization_slug || 'cillah-dev',
+            ytVideoId,
+            { firstComment: post.first_comment, postComment: true }
+          )
+          if (ytEnh.notes.length > 0) {
+            ytNote = `${ytNote} • ${ytEnh.notes.join(' • ')}`
+          }
+        }
+      }
       mergedStatuses.youtube = {
         ...existingStatuses.youtube,
         state: 'live',
+        note: ytNote,
         updated_at: finishedIso,
       }
     }

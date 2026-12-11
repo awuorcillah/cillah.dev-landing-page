@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import {
@@ -27,6 +27,11 @@ import {
   Tablet,
   Hash,
   Link2,
+  MessageSquarePlus,
+  Users,
+  Subtitles,
+  Copy,
+  SlidersHorizontal,
 } from 'lucide-react'
 import {
   ACTIVE_MARKETING_CHANNELS,
@@ -36,6 +41,7 @@ import {
   slugifyTitle,
   type MarketingChannelId,
   type MarketingMediaFile,
+  type MarketingPlatformOptions,
   type MarketingPostRecord,
   type RoleTierPermissions,
 } from '@/lib/marketing-config'
@@ -88,8 +94,26 @@ export default function MarketingPostComposer({
   const [caption, setCaption] = useState('')
   const [hashtags, setHashtags] = useState('')
   const [ctaUrl, setCtaUrl] = useState('')
+  const [firstComment, setFirstComment] = useState('')
+  const [omitCtaFromCaption, setOmitCtaFromCaption] = useState(true)
   const [websiteCategory, setWebsiteCategory] = useState('Marketing & Automation')
   const [websiteFeatured, setWebsiteFeatured] = useState(false)
+
+  // Smart Conditional Platform Options
+  type PlatformOptionTab = 'instagram' | 'linkedin' | 'facebook' | 'youtube' | 'tiktok'
+  const [igCover, setIgCover] = useState<{ url: string; name: string } | null>(null)
+  const [igCollaboratorsInput, setIgCollaboratorsInput] = useState('')
+  const [igShareToFeed, setIgShareToFeed] = useState(true)
+  const [liCover, setLiCover] = useState<{ url: string; name: string } | null>(null)
+  const [liCaptionsSrt, setLiCaptionsSrt] = useState<{ url: string; name: string } | null>(null)
+  const [fbCover, setFbCover] = useState<{ url: string; name: string } | null>(null)
+  const [ytThumbnail, setYtThumbnail] = useState<{ url: string; name: string } | null>(null)
+  const [ttCoverSec, setTtCoverSec] = useState('')
+  const [ttAllowComments, setTtAllowComments] = useState(true)
+  const [ttAllowDuet, setTtAllowDuet] = useState(true)
+  const [ttAllowStitch, setTtAllowStitch] = useState(true)
+  const [activePlatformTab, setActivePlatformTab] = useState<PlatformOptionTab>('instagram')
+  const [uploadingAuxKey, setUploadingAuxKey] = useState<string | null>(null)
 
   // Publish Mode & Schedule
   const [publishMode, setPublishMode] = useState<'now' | 'schedule' | 'draft'>('now')
@@ -101,6 +125,27 @@ export default function MarketingPostComposer({
   const includesWebsiteChannel =
     selectedChannels.includes('website_articles') ||
     selectedChannels.includes('website_use_cases')
+
+  const hasAnyVideo =
+    mediaFiles.some((f) => f.kind === 'video') || Boolean(directVideoFile)
+  const hasSocialChannel = selectedChannels.some(
+    (ch) => ch !== 'website_articles' && ch !== 'website_use_cases'
+  )
+  const showFirstComment = selectedChannels.length === 0 || hasSocialChannel
+
+  const relevantTabs: PlatformOptionTab[] = []
+  if (selectedChannels.includes('instagram')) relevantTabs.push('instagram')
+  if (selectedChannels.includes('linkedin') && hasAnyVideo) relevantTabs.push('linkedin')
+  if (selectedChannels.includes('facebook') && hasAnyVideo) relevantTabs.push('facebook')
+  if (selectedChannels.includes('youtube')) relevantTabs.push('youtube')
+  if (selectedChannels.includes('tiktok')) relevantTabs.push('tiktok')
+
+  const relevantTabsKey = relevantTabs.join(',')
+  useEffect(() => {
+    if (relevantTabs.length > 0 && !relevantTabs.includes(activePlatformTab)) {
+      setActivePlatformTab(relevantTabs[0])
+    }
+  }, [relevantTabsKey])
 
   const tightestCharLimit = selectedChannels.reduce((min, id) => {
     const cfg = getChannelConfig(id)
@@ -255,6 +300,166 @@ export default function MarketingPostComposer({
     })
   }
 
+  const convertImageToJpegFile = (file: File): Promise<File> =>
+    new Promise((resolve) => {
+      if (file.type === 'image/jpeg') {
+        resolve(file)
+        return
+      }
+      const img = new Image()
+      const objectUrl = URL.createObjectURL(file)
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas')
+          canvas.width = img.naturalWidth || 1080
+          canvas.height = img.naturalHeight || 1920
+          const ctx = canvas.getContext('2d')
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl)
+            resolve(file)
+            return
+          }
+          ctx.fillStyle = '#0E0F12'
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          ctx.drawImage(img, 0, 0)
+          canvas.toBlob(
+            (blob) => {
+              URL.revokeObjectURL(objectUrl)
+              if (!blob) {
+                resolve(file)
+                return
+              }
+              const jpegName = file.name.replace(/\.[^.]+$/, '') + '.jpg'
+              resolve(new File([blob], jpegName, { type: 'image/jpeg' }))
+            },
+            'image/jpeg',
+            0.92
+          )
+        } catch {
+          URL.revokeObjectURL(objectUrl)
+          resolve(file)
+        }
+      }
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl)
+        resolve(file)
+      }
+      img.src = objectUrl
+    })
+
+  const uploadAuxiliaryAsset = async (
+    rawFile: File,
+    auxKey: string,
+    options?: { convertToJpeg?: boolean }
+  ): Promise<{ url: string; name: string } | null> => {
+    if (!permissions.canUploadAndDraft) {
+      toast.error(`Your role (${permissions.label}) has read-only Insights access.`)
+      return null
+    }
+    setUploadingAuxKey(auxKey)
+    try {
+      const file = options?.convertToJpeg
+        ? await convertImageToJpegFile(rawFile)
+        : rawFile
+      const mimeType =
+        file.type ||
+        (/\.(srt|vtt)$/i.test(file.name) ? 'text/plain' : 'application/octet-stream')
+
+      const signRes = await fetch(
+        `/api/marketing/upload?org=${encodeURIComponent(organizationSlug)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: file.name,
+            content_type: mimeType,
+            size_bytes: file.size,
+          }),
+        }
+      )
+      const signJson = await signRes.json().catch(() => ({}))
+      if (!signRes.ok || !signJson.signedUrl || !signJson.file) {
+        toast.error(signJson.error || `Could not upload ${file.name}`)
+        return null
+      }
+
+      const headers: Record<string, string> = { 'Content-Type': mimeType }
+      if (signJson.provider !== 'r2') headers['x-upsert'] = 'true'
+
+      const putRes = await fetch(signJson.signedUrl, {
+        method: 'PUT',
+        headers,
+        body: file,
+      })
+      if (!putRes.ok) {
+        toast.error(`Storage upload failed for ${file.name}`)
+        return null
+      }
+
+      toast.success(`${file.name} attached`)
+      return { url: signJson.file.url, name: file.name }
+    } catch {
+      toast.error('Upload failed. Please try again.')
+      return null
+    } finally {
+      setUploadingAuxKey(null)
+    }
+  }
+
+  const parsedIgCollaborators = Array.from(
+    new Set(
+      igCollaboratorsInput
+        .split(/[\s,]+/)
+        .map((s) => s.trim().replace(/^@/, ''))
+        .filter((s) => /^[a-zA-Z0-9._]{1,30}$/.test(s))
+    )
+  ).slice(0, 3)
+
+  const buildPlatformOptionsPayload = (): MarketingPlatformOptions => {
+    const opts: MarketingPlatformOptions = {
+      omit_cta_from_caption: Boolean(firstComment.trim()) && omitCtaFromCaption,
+    }
+    if (selectedChannels.includes('instagram')) {
+      opts.instagram = {
+        cover_image_url: igCover?.url || null,
+        cover_image_name: igCover?.name || null,
+        collaborators: parsedIgCollaborators,
+        share_to_feed: igShareToFeed,
+      }
+    }
+    if (selectedChannels.includes('linkedin') && hasAnyVideo) {
+      opts.linkedin = {
+        cover_image_url: liCover?.url || null,
+        cover_image_name: liCover?.name || null,
+        captions_srt_url: liCaptionsSrt?.url || null,
+        captions_srt_name: liCaptionsSrt?.name || null,
+      }
+    }
+    if (selectedChannels.includes('facebook') && hasAnyVideo) {
+      opts.facebook = {
+        cover_image_url: fbCover?.url || null,
+        cover_image_name: fbCover?.name || null,
+      }
+    }
+    if (selectedChannels.includes('youtube')) {
+      opts.youtube = {
+        thumbnail_url: ytThumbnail?.url || null,
+        thumbnail_name: ytThumbnail?.name || null,
+      }
+    }
+    if (selectedChannels.includes('tiktok')) {
+      const parsedSec = ttCoverSec.trim() !== '' ? Number(ttCoverSec) : null
+      opts.tiktok = {
+        cover_timestamp_sec:
+          parsedSec !== null && !Number.isNaN(parsedSec) && parsedSec >= 0 ? parsedSec : null,
+        allow_comments: ttAllowComments,
+        allow_duet: ttAllowDuet,
+        allow_stitch: ttAllowStitch,
+      }
+    }
+    return opts
+  }
+
   const resetForm = () => {
     setMediaFiles([])
     setDirectVideoFile(null)
@@ -263,6 +468,19 @@ export default function MarketingPostComposer({
     setCaption('')
     setHashtags('')
     setCtaUrl('')
+    setFirstComment('')
+    setOmitCtaFromCaption(true)
+    setIgCover(null)
+    setIgCollaboratorsInput('')
+    setIgShareToFeed(true)
+    setLiCover(null)
+    setLiCaptionsSrt(null)
+    setFbCover(null)
+    setYtThumbnail(null)
+    setTtCoverSec('')
+    setTtAllowComments(true)
+    setTtAllowDuet(true)
+    setTtAllowStitch(true)
     setWebsiteFeatured(false)
     setScheduledAt('')
     setPublishMode('now')
@@ -275,6 +493,7 @@ export default function MarketingPostComposer({
       description: string
       hashtags: string
       ctaUrl: string
+      omitCtaFromCaption: boolean
       publishMode: 'now' | 'schedule'
       scheduledAt: string | null
     }
@@ -303,6 +522,7 @@ export default function MarketingPostComposer({
         description: params.description,
         hashtags: params.hashtags,
         cta_url: params.ctaUrl,
+        omit_cta_from_caption: params.omitCtaFromCaption,
         mime_type: mimeType,
         size_bytes: file.size,
         publish_mode: params.publishMode,
@@ -501,6 +721,7 @@ export default function MarketingPostComposer({
             description: cleanCaption,
             hashtags: hashtags.trim(),
             ctaUrl: ctaUrl.trim(),
+            omitCtaFromCaption: Boolean(firstComment.trim()) && omitCtaFromCaption,
             publishMode: publishMode === 'schedule' ? 'schedule' : 'now',
             scheduledAt: scheduledAtIso,
           })
@@ -542,6 +763,8 @@ export default function MarketingPostComposer({
           caption: cleanCaption,
           hashtags: hashtags.trim(),
           cta_url: ctaUrl.trim(),
+          first_comment: firstComment.trim() || null,
+          platform_options: buildPlatformOptionsPayload(),
           channels: selectedChannels,
           media_files: finalMediaFiles,
           publish_mode: publishMode,
@@ -933,6 +1156,388 @@ export default function MarketingPostComposer({
               </div>
             </div>
 
+            {/* First Comment (clean, universal reach-saver for links & CTAs) */}
+            {showFirstComment && (
+              <div className="rounded-xl bg-slate-950/80 border border-white/[0.07] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                    <MessageSquarePlus className="w-3.5 h-3.5 text-[#C9A66B]" />
+                    <span>First Comment</span>
+                    <span className="text-[11px] font-normal text-slate-500">
+                      (optional · auto-posts on LinkedIn, IG, FB &amp; YouTube)
+                    </span>
+                  </label>
+                  {selectedChannels.includes('tiktok') && firstComment.trim() && (
+                    <span className="text-[10px] text-cyan-300/90">
+                      TikTok: 1-click copy after publish
+                    </span>
+                  )}
+                </div>
+
+                <textarea
+                  rows={2}
+                  disabled={!permissions.canUploadAndDraft}
+                  value={firstComment}
+                  onChange={(e) => setFirstComment(e.target.value)}
+                  placeholder="Drop your booking link, extra context, or call-to-action as the first comment..."
+                  className="w-full rounded-lg bg-[#0B0D14] border border-slate-800/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]/60 leading-relaxed"
+                />
+
+                {firstComment.trim() && ctaUrl.trim() && (
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={omitCtaFromCaption}
+                      onChange={(e) => setOmitCtaFromCaption(e.target.checked)}
+                      className="rounded accent-[#C9A66B] w-3.5 h-3.5"
+                    />
+                    <span>Keep CTA link out of main caption (protects organic reach)</span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* Smart Conditional Platform Fine-Tuning (only rendered when relevant) */}
+            {relevantTabs.length > 0 && (() => {
+              const anyExistingCover = igCover || liCover || fbCover || ytThumbnail
+              const tabMeta: Record<PlatformOptionTab, { label: string; configured: boolean }> = {
+                instagram: {
+                  label: 'Instagram',
+                  configured: Boolean(
+                    (hasAnyVideo && igCover) ||
+                    parsedIgCollaborators.length > 0 ||
+                    (hasAnyVideo && !igShareToFeed)
+                  ),
+                },
+                linkedin: {
+                  label: 'LinkedIn',
+                  configured: Boolean(liCover || liCaptionsSrt),
+                },
+                facebook: {
+                  label: 'Facebook',
+                  configured: Boolean(fbCover),
+                },
+                youtube: {
+                  label: 'YouTube',
+                  configured: Boolean(ytThumbnail),
+                },
+                tiktok: {
+                  label: 'TikTok',
+                  configured: Boolean(
+                    ttCoverSec.trim() || !ttAllowComments || !ttAllowDuet || !ttAllowStitch
+                  ),
+                },
+              }
+
+              const renderCoverPicker = (
+                label: string,
+                hint: string,
+                auxKey: string,
+                current: { url: string; name: string } | null,
+                onChange: (val: { url: string; name: string } | null) => void
+              ) => {
+                const busy = uploadingAuxKey === auxKey
+                const reusableCover = !current ? anyExistingCover : null
+                return (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">{label}</span>
+                      <span className="text-[10px] text-slate-500">{hint}</span>
+                    </div>
+                    {current ? (
+                      <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#0B0D14] border border-[#C9A66B]/30">
+                        <img
+                          src={current.url}
+                          alt={current.name}
+                          className="w-10 h-10 rounded object-cover border border-white/10 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-medium text-slate-200 truncate">{current.name}</p>
+                          <p className="text-[10px] text-[#E5C992]">JPEG cover ready</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onChange(null)}
+                          className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
+                          aria-label={`Remove ${label}`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label
+                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-700 hover:border-[#C9A66B]/60 bg-[#0B0D14] text-xs text-slate-300 cursor-pointer transition-colors ${
+                            busy ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9A66B]" />
+                          ) : (
+                            <ImageIcon className="w-3.5 h-3.5 text-[#C9A66B]" />
+                          )}
+                          <span>{busy ? 'Uploading cover...' : 'Upload cover image'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            disabled={!permissions.canUploadAndDraft || busy}
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]
+                              e.target.value = ''
+                              if (!file) return
+                              const res = await uploadAuxiliaryAsset(file, auxKey, {
+                                convertToJpeg: true,
+                              })
+                              if (res) onChange(res)
+                            }}
+                          />
+                        </label>
+                        {reusableCover && (
+                          <button
+                            type="button"
+                            onClick={() => onChange(reusableCover)}
+                            className="px-2.5 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-[11px] text-slate-300 cursor-pointer transition-colors"
+                          >
+                            Use uploaded cover
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              }
+
+              return (
+                <div className="rounded-xl bg-slate-950/75 border border-white/[0.08] p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#C9A66B]" />
+                      <span>Platform Fine-Tuning</span>
+                    </div>
+
+                    {relevantTabs.length > 1 ? (
+                      <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[#0B0D14] border border-white/[0.06] p-0.5">
+                        {relevantTabs.map((tab) => {
+                          const active = activePlatformTab === tab
+                          const meta = tabMeta[tab]
+                          return (
+                            <button
+                              key={tab}
+                              type="button"
+                              onClick={() => setActivePlatformTab(tab)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                                active
+                                  ? 'bg-[#C9A66B]/20 text-[#E5C992] border border-[#C9A66B]/40'
+                                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                              }`}
+                            >
+                              <span>{meta.label}</span>
+                              {meta.configured && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#C9A66B]" />
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#C9A66B]/15 border border-[#C9A66B]/30 text-[11px] font-semibold text-[#E5C992]">
+                        {tabMeta[relevantTabs[0]].label}
+                      </span>
+                    )}
+                  </div>
+
+                  {activePlatformTab === 'instagram' && relevantTabs.includes('instagram') && (
+                    <div className="space-y-3 pt-1">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                            <Users className="w-3.5 h-3.5 text-pink-400" />
+                            <span>Collaborators (up to 3)</span>
+                          </label>
+                          <span className="text-[10px] text-slate-500">
+                            {parsedIgCollaborators.length}/3 invited
+                          </span>
+                        </div>
+                        <input
+                          type="text"
+                          disabled={!permissions.canUploadAndDraft}
+                          value={igCollaboratorsInput}
+                          onChange={(e) => setIgCollaboratorsInput(e.target.value)}
+                          placeholder="@cillah.ai, @partnerhandle"
+                          className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-pink-400/60"
+                        />
+                      </div>
+
+                      {hasAnyVideo && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
+                          {renderCoverPicker(
+                            'Reels Cover Image',
+                            'Auto-converted to JPEG',
+                            'ig-cover',
+                            igCover,
+                            setIgCover
+                          )}
+                          <div className="space-y-1.5">
+                            <span className="block text-[11px] font-semibold text-slate-300">
+                              Feed Visibility
+                            </span>
+                            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0B0D14] border border-slate-800 text-xs text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={igShareToFeed}
+                                onChange={(e) => setIgShareToFeed(e.target.checked)}
+                                className="rounded accent-pink-500 w-3.5 h-3.5"
+                              />
+                              <span>Share Reel to main profile grid</span>
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activePlatformTab === 'linkedin' && relevantTabs.includes('linkedin') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {renderCoverPicker(
+                        'Video Cover Image (optional)',
+                        'Shown before autoplay',
+                        'li-cover',
+                        liCover,
+                        setLiCover
+                      )}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            Subtitles (.srt)
+                          </span>
+                          <span className="text-[10px] text-slate-500">Optional closed captions</span>
+                        </div>
+                        {liCaptionsSrt ? (
+                          <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#0B0D14] border border-sky-500/30">
+                            <Subtitles className="w-4 h-4 text-sky-400 shrink-0" />
+                            <p className="text-xs font-medium text-slate-200 truncate flex-1">
+                              {liCaptionsSrt.name}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setLiCaptionsSrt(null)}
+                              className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
+                              aria-label="Remove SRT captions"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <label
+                            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-700 hover:border-sky-400/60 bg-[#0B0D14] text-xs text-slate-300 cursor-pointer transition-colors ${
+                              uploadingAuxKey === 'li-srt' ? 'opacity-60 pointer-events-none' : ''
+                            }`}
+                          >
+                            {uploadingAuxKey === 'li-srt' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                            ) : (
+                              <Subtitles className="w-3.5 h-3.5 text-sky-400" />
+                            )}
+                            <span>
+                              {uploadingAuxKey === 'li-srt' ? 'Uploading .srt...' : 'Attach .srt file'}
+                            </span>
+                            <input
+                              type="file"
+                              accept=".srt,.vtt,text/plain"
+                              className="hidden"
+                              disabled={!permissions.canUploadAndDraft || uploadingAuxKey === 'li-srt'}
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0]
+                                e.target.value = ''
+                                if (!file) return
+                                const res = await uploadAuxiliaryAsset(file, 'li-srt')
+                                if (res) setLiCaptionsSrt(res)
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {activePlatformTab === 'facebook' && relevantTabs.includes('facebook') && (
+                    <div className="pt-1">
+                      {renderCoverPicker(
+                        'Facebook Video Cover (optional)',
+                        'Preferred thumbnail',
+                        'fb-cover',
+                        fbCover,
+                        setFbCover
+                      )}
+                    </div>
+                  )}
+
+                  {activePlatformTab === 'youtube' && relevantTabs.includes('youtube') && (
+                    <div className="pt-1">
+                      {renderCoverPicker(
+                        'Custom Thumbnail (16:9)',
+                        'Under 2 MB · Auto-JPEG',
+                        'yt-thumb',
+                        ytThumbnail,
+                        setYtThumbnail
+                      )}
+                    </div>
+                  )}
+
+                  {activePlatformTab === 'tiktok' && relevantTabs.includes('tiktok') && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-[11px] font-semibold text-slate-300">
+                            Cover Frame (seconds)
+                          </label>
+                          <span className="text-[10px] text-slate-500">Default: 0s</span>
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          disabled={!permissions.canUploadAndDraft}
+                          value={ttCoverSec}
+                          onChange={(e) => setTtCoverSec(e.target.value)}
+                          placeholder="e.g. 1.5"
+                          className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold text-slate-300">
+                          Interaction Controls
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { label: 'Comments', val: ttAllowComments, set: setTtAllowComments },
+                            { label: 'Duet', val: ttAllowDuet, set: setTtAllowDuet },
+                            { label: 'Stitch', val: ttAllowStitch, set: setTtAllowStitch },
+                          ].map((item) => (
+                            <button
+                              key={item.label}
+                              type="button"
+                              onClick={() => item.set(!item.val)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                item.val
+                                  ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {item.val ? '✓ ' : '✕ '}
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+
             {/* Effortless 1-line Website Auto-Publish Notice (No URL slug / technical fields!) */}
             {includesWebsiteChannel && (
               <div className="rounded-xl bg-[#C9A66B]/10 border border-[#C9A66B]/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1246,6 +1851,22 @@ export default function MarketingPostComposer({
                     {/* Per-Channel Delivery Results (Live Links + Exact Failure Reasons) */}
                     {post.channel_statuses && Object.keys(post.channel_statuses).length > 0 && (
                       <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                        {post.first_comment && post.channels.includes('tiktok') && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(post.first_comment || '')
+                                toast.success('First comment copied for TikTok!')
+                              } catch {
+                                toast.error('Could not copy to clipboard.')
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" /> Copy First Comment
+                          </button>
+                        )}
                         {Object.entries(post.channel_statuses).map(([chId, st]) => {
                           if (!st) return null
                           const cfg = getChannelConfig(chId)
