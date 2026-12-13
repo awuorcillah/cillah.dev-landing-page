@@ -325,6 +325,114 @@ export async function POST(request: NextRequest) {
         )
       }
 
+      // Best-effort log outbound message/template to Unified Marketing Inbox
+      try {
+        const sentBody =
+          input.message_type === 'template'
+            ? `[Template: ${(input.template_name || '').trim()}]`
+            : (input.text || '').trim()
+        if (sentBody) {
+          const nowIso = new Date().toISOString()
+          const extThreadId = `wa-${cleanTo}`
+          const contactHandle = `+${cleanTo.replace(/^\+/, '')}`
+          const senderName = context.fullName || context.email.split('@')[0]
+
+          const { data: existingThread } = await db
+            .from('marketing_inbox_threads')
+            .select('id, contact_name, metadata')
+            .eq('organization_slug', input.org)
+            .eq('channel', 'whatsapp')
+            .eq('external_thread_id', extThreadId)
+            .maybeSingle()
+
+          const nextMetadata = {
+            ...((existingThread?.metadata || {}) as Record<string, any>),
+            phone_number_id: phoneNumberId,
+            waba_id: resolved.account.waba_id || (existingThread?.metadata as any)?.waba_id || null,
+            display_phone_number:
+              resolved.account.display_phone_number ||
+              (existingThread?.metadata as any)?.display_phone_number ||
+              null,
+            account_name: resolved.account.account_name || 'WhatsApp Business',
+            handler_mode: 'human',
+            assigned_to_name: senderName,
+            last_handled_by_email: context.email,
+            last_handled_by_name: senderName,
+            human_requested_reason: null,
+          }
+
+          let savedThreadId: string | null = null
+          if (existingThread?.id) {
+            const { data: updated } = await db
+              .from('marketing_inbox_threads')
+              .update({
+                external_account_id: phoneNumberId,
+                assigned_to_email: context.email,
+                last_message_preview: sentBody.slice(0, 280),
+                last_message_at: nowIso,
+                unread_count: 0,
+                status: 'open',
+                metadata: nextMetadata,
+                updated_at: nowIso,
+              })
+              .eq('id', existingThread.id)
+              .select('id')
+              .single()
+            savedThreadId = updated?.id || existingThread.id
+          } else {
+            const { data: inserted } = await db
+              .from('marketing_inbox_threads')
+              .upsert(
+                {
+                  organization_slug: input.org,
+                  channel: 'whatsapp',
+                  thread_type: 'dm',
+                  external_thread_id: extThreadId,
+                  external_account_id: phoneNumberId,
+                  contact_id: cleanTo,
+                  contact_name: contactHandle,
+                  contact_handle: contactHandle,
+                  assigned_to_email: context.email,
+                  last_message_preview: sentBody.slice(0, 280),
+                  last_message_at: nowIso,
+                  unread_count: 0,
+                  status: 'open',
+                  metadata: nextMetadata,
+                  updated_at: nowIso,
+                },
+                { onConflict: 'organization_slug,channel,external_thread_id' }
+              )
+              .select('id')
+              .single()
+            savedThreadId = inserted?.id || null
+          }
+
+          if (savedThreadId) {
+            await db.from('marketing_inbox_messages').upsert(
+              {
+                thread_id: savedThreadId,
+                organization_slug: input.org,
+                channel: 'whatsapp',
+                external_message_id: String(data?.messages?.[0]?.id || `wa-out-${Date.now()}`),
+                direction: 'outbound',
+                sender_name: senderName,
+                sender_id: context.userId,
+                body: sentBody,
+                sent_at: nowIso,
+                sent_by_email: context.email,
+                delivery_status: 'sent',
+              },
+              {
+                onConflict: 'organization_slug,channel,external_message_id',
+                ignoreDuplicates: true,
+              }
+            )
+          }
+        }
+      } catch (inboxLogErr) {
+        console.warn('[WhatsApp Cloud] Unified inbox outbound log skipped:', inboxLogErr)
+      }
+
       return NextResponse.json({
         ok: true,
         message_id: data?.messages?.[0]?.id || null,

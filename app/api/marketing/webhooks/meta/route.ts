@@ -9,6 +9,7 @@ import {
   type InboxMessageRecord,
   type InboxThreadRecord,
 } from '@/lib/social-inbox'
+import { processWhatsAppWebhookPayload } from '@/lib/whatsapp-inbox'
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
@@ -48,7 +49,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const objectType = String(body?.object || '').toLowerCase() // 'instagram' | 'page'
+    const objectType = String(body?.object || '').toLowerCase() // 'instagram' | 'page' | 'whatsapp_business_account'
     const entries: any[] = Array.isArray(body?.entry) ? body.entry : []
 
     if (entries.length === 0) {
@@ -56,6 +57,11 @@ export async function POST(request: NextRequest) {
     }
 
     const db = getServiceSupabase()
+
+    if (objectType === 'whatsapp_business_account') {
+      await processWhatsAppWebhookPayload(db, body)
+      return NextResponse.json({ received: true })
+    }
 
     for (const entry of entries) {
       const entryId = String(entry?.id || '').trim()

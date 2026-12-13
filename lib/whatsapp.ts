@@ -63,7 +63,7 @@ export async function sendWhatsAppInteractiveButtons({
   }
 
   try {
-    const res = await fetch(`https://graph.facebook.com/v18.0/${phoneNumberId}/messages`, {
+    const res = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -75,7 +75,12 @@ export async function sendWhatsAppInteractiveButtons({
     const data = await res.json()
     if (!res.ok) {
       console.error('[WhatsApp API] Meta Error:', data)
-      return { success: false, error: data.error?.message || 'Meta API request failed', data }
+      return {
+        success: false,
+        error: data?.error?.error_user_msg || data?.error?.message || `WhatsApp API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
     }
 
     return { success: true, data }
@@ -90,16 +95,20 @@ export async function sendWhatsAppInteractiveButtons({
  */
 export async function sendWhatsAppTextMessage({
   to,
-  text
+  text,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
 }: {
   to: string
   text: string
+  phoneNumberId?: string | null
+  accessToken?: string | null
 }) {
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
 
   if (!phoneNumberId || !accessToken) {
-    console.warn('[WhatsApp API] Missing WHATSAPP credentials in env')
+    console.warn('[WhatsApp API] Missing WHATSAPP credentials in env or org connection')
     return { success: false, error: 'WhatsApp API credentials missing' }
   }
 
@@ -121,7 +130,7 @@ export async function sendWhatsAppTextMessage({
   }
 
   try {
-    const res = await fetch(`https://graph.facebook.com/v18.0/${phoneNumberId}/messages`, {
+    const res = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -130,8 +139,19 @@ export async function sendWhatsAppTextMessage({
       body: JSON.stringify(payload)
     })
 
-    const data = await res.json()
-    return { success: res.ok, data }
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      return {
+        success: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `WhatsApp API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
+    }
+    return { success: true, data }
   } catch (err: any) {
     return { success: false, error: err.message }
   }

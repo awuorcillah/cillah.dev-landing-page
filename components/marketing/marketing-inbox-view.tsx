@@ -585,7 +585,11 @@ export default function MarketingInboxView({
 
     const activeSet = new Set<string>()
     for (const acct of connectedAccounts) {
-      activeSet.add(normalizeConnectionChannel(acct.channel))
+      const norm = normalizeConnectionChannel(acct.channel)
+      // LinkedIn only supports post publishing (no DM API), so hide its empty column unless threads exist or user selects it
+      if (norm !== 'linkedin') {
+        activeSet.add(norm)
+      }
     }
     for (const t of threads) {
       activeSet.add(t.channel)
@@ -929,6 +933,11 @@ export default function MarketingInboxView({
                             </span>
                             <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
                             <span>{meta.label}</span>
+                            {ch === 'linkedin' && (
+                              <span className="text-[9px] text-slate-500 font-normal">
+                                (Publishing only)
+                              </span>
+                            )}
                           </span>
                           <span className="text-[10px] text-slate-400">{count}</span>
                         </button>
@@ -1252,10 +1261,12 @@ export default function MarketingInboxView({
                         </p>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
                           {ch === 'whatsapp'
-                            ? 'WhatsApp chats arrive live as soon as customers message your WhatsApp Business API number (Meta blocks pulling old personal phone chats).'
-                            : colAccounts.length === 0
-                              ? `Connect ${col.label} via + Connect above.`
-                              : `New ${col.label} appear here automatically.`}
+                            ? 'WhatsApp chats & phone/WhatsApp Web replies (Coexistence) appear here live once your number is linked via WhatsApp Embedded Signup.'
+                            : ch === 'linkedin'
+                              ? 'LinkedIn is connected for post publishing only — LinkedIn restricts DM API access to Enterprise Partners.'
+                              : colAccounts.length === 0
+                                ? `Connect ${col.label} via + Connect above.`
+                                : `New ${col.label} appear here automatically.`}
                         </p>
                       </div>
                     ) : (

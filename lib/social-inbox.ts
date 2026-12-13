@@ -1482,7 +1482,7 @@ export async function dispatchInboxReply(
 }> {
   const fallbackId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
-  // 1. WhatsApp Cloud API
+  // 1. WhatsApp Cloud API (uses org's connected Cloud API / Coexistence account first, then env fallback)
   if (thread.channel === 'whatsapp') {
     const recipient = (thread.contact_id || '').trim()
     if (!recipient) {
@@ -1492,20 +1492,62 @@ export async function dispatchInboxReply(
         errorMessage: 'No recipient phone number on this WhatsApp thread.',
       }
     }
-    const res = await sendWhatsAppTextMessage({ to: recipient, text: replyText })
+
+    const { data: waRows } = await db
+      .from('marketing_social_connections')
+      .select('account_id, access_token_enc, metadata, updated_at')
+      .eq('organization_slug', thread.organization_slug)
+      .eq('provider', 'whatsapp')
+      .eq('status', 'connected')
+      .order('updated_at', { ascending: false })
+
+    const cloudRows = (Array.isArray(waRows) ? waRows : []).filter(
+      (r: any) => r?.metadata?.mode === 'cloud_api'
+    )
+    const matchedWa =
+      (thread.external_account_id
+        ? cloudRows.find(
+            (r: any) =>
+              String(r?.metadata?.phone_number_id || '') === String(thread.external_account_id) ||
+              String(r?.account_id || '') === String(thread.external_account_id)
+          )
+        : null) || cloudRows[0]
+
+    const orgToken = matchedWa?.access_token_enc
+      ? decryptToken(matchedWa.access_token_enc)
+      : null
+    const orgPhoneId =
+      (matchedWa?.metadata?.phone_number_id
+        ? String(matchedWa.metadata.phone_number_id)
+        : null) ||
+      (thread.external_account_id ? String(thread.external_account_id) : null) ||
+      (thread.metadata?.phone_number_id ? String(thread.metadata.phone_number_id) : null)
+
+    const res = await sendWhatsAppTextMessage({
+      to: recipient,
+      text: replyText,
+      phoneNumberId: orgPhoneId,
+      accessToken: orgToken,
+    })
     if (res.success) {
       return {
         externalMessageId: String(res.data?.messages?.[0]?.id || fallbackId),
         deliveryStatus: 'sent',
       }
     }
+
+    const errText = typeof res.error === 'string' ? res.error : ''
+    const isWindowExpired =
+      Number((res as any).errorCode || 0) === 131047 ||
+      /24\s*hour|re-engagement/i.test(errText)
+
     return {
       externalMessageId: fallbackId,
       deliveryStatus: 'failed',
-      errorMessage:
-        typeof res.error === 'string'
-          ? res.error
-          : 'WhatsApp API could not deliver reply (check WHATSAPP_ACCESS_TOKEN).',
+      errorMessage: isWindowExpired
+        ? '24-hour WhatsApp service window expired. Send an approved WhatsApp Template from the WhatsApp Cloud panel, or reply from the WhatsApp Business app in Coexistence mode.'
+        : errText ||
+          'WhatsApp API could not deliver reply (check WhatsApp Cloud connection or WHATSAPP_ACCESS_TOKEN).',
     }
   }
 
