@@ -24,6 +24,7 @@ import MarketingConnectionsView, {
   type ProviderReadinessMap,
   type SanitizedSocialConnection,
 } from '@/components/marketing/marketing-connections-view'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import {
   ACTIVE_MARKETING_CHANNELS,
   MARKETING_ROLE_TIERS,
@@ -673,7 +674,7 @@ export default function MarketingHub({
                       }}
                       className="w-full flex items-start gap-2.5 px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left transition-colors cursor-pointer"
                     >
-                      <span className={`w-2.5 h-2.5 rounded-full ${item.dot} mt-1 shrink-0`} />
+                      <MarketingChannelLogo channel={item.provider} className="w-5 h-5 mt-0.5 shrink-0" />
                       <div>
                         <p className="text-xs font-bold text-white">{item.title}</p>
                         <p className="text-[10px] text-slate-400">{item.desc}</p>

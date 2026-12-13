@@ -34,6 +34,7 @@ import type {
   InboxThreadRecord,
 } from '@/lib/social-inbox'
 import { getThreadHandlerInfo, type InboxHandlerMode } from '@/lib/inbox-ai-handler'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 
 interface ConnectedInboxAccount {
   id: string
@@ -931,7 +932,7 @@ export default function MarketingInboxView({
                             >
                               {checked ? '✓' : ''}
                             </span>
-                            <span className={`w-2 h-2 rounded-full ${meta.dot}`} />
+                            <MarketingChannelLogo channel={ch} className="w-4 h-4 shrink-0" />
                             <span>{meta.label}</span>
                             {ch === 'linkedin' && (
                               <span className="text-[9px] text-slate-500 font-normal">
@@ -976,7 +977,7 @@ export default function MarketingInboxView({
                               >
                                 {checked ? '✓' : ''}
                               </span>
-                              <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} />
+                              <MarketingChannelLogo channel={normChannel} className="w-4 h-4 shrink-0" />
                               <span className="truncate">
                                 {acct.account_handle || acct.account_name}
                               </span>
@@ -1222,7 +1223,7 @@ export default function MarketingInboxView({
                     className={`px-4 py-3 border-b ${meta.headerBorder} ${meta.headerBg} flex items-center justify-between gap-2`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dot}`} />
+                      <MarketingChannelLogo channel={ch} className="w-6 h-6 shrink-0" />
                       <div className="min-w-0">
                         <h3 className={`text-xs font-black uppercase tracking-wider ${meta.headerText}`}>
                           {col.label}
@@ -1297,9 +1298,11 @@ export default function MarketingInboxView({
                               </div>
                             )}
                             <span
-                              className={`w-2.5 h-2.5 rounded-full ${meta.dot} border-2 border-[#0E1320] absolute -bottom-0.5 -right-0.5`}
+                              className="w-4 h-4 rounded-full bg-[#0E1320] p-[1px] absolute -bottom-0.5 -right-0.5 flex items-center justify-center"
                               title={meta.label}
-                            />
+                            >
+                              <MarketingChannelLogo channel={thread.channel} className="w-3.5 h-3.5" />
+                            </span>
                           </div>
 
                           <div className="min-w-0 flex-1 space-y-1.5">
@@ -1314,14 +1317,17 @@ export default function MarketingInboxView({
 
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
-                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase border ${meta.badge}`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[9px] font-bold uppercase border ${meta.badge}`}
                               >
-                                {meta.shortLabel}{' '}
-                                {thread.thread_type === 'email'
-                                  ? 'Email'
-                                  : thread.thread_type === 'comment'
-                                    ? 'Comment'
-                                    : 'DM'}
+                                <MarketingChannelLogo channel={thread.channel} className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {meta.shortLabel}{' '}
+                                  {thread.thread_type === 'email'
+                                    ? 'Email'
+                                    : thread.thread_type === 'comment'
+                                      ? 'Comment'
+                                      : 'DM'}
+                                </span>
                               </span>
 
                               {pageLabel && (
@@ -1391,15 +1397,18 @@ export default function MarketingInboxView({
                       {activeThread.contact_name}
                     </p>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
                         }`}
                     >
-                      {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
-                      {activeThread.thread_type === 'email'
-                        ? 'Email'
-                        : activeThread.thread_type === 'comment'
-                          ? 'Comment'
-                          : 'DM'}
+                      <MarketingChannelLogo channel={activeThread.channel} className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
+                        {activeThread.thread_type === 'email'
+                          ? 'Email'
+                          : activeThread.thread_type === 'comment'
+                            ? 'Comment'
+                            : 'DM'}
+                      </span>
                     </span>
                     <HandlerTagBadge thread={activeThread} />
                   </div>
