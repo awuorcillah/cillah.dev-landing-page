@@ -55,7 +55,17 @@ interface MarketingPostComposerProps {
   onToggleChannel?: (channelId: MarketingChannelId) => void
   connectedChannels?: string[]
   onOpenConnections?: () => void
-  onPostsChanged: () => void
+  onPostsChanged: (opts?: { silent?: boolean }) => void
+}
+
+async function parseJsonSafe(res: Response): Promise<Record<string, any>> {
+  const text = await res.text()
+  if (!text) return {}
+  try {
+    return JSON.parse(text)
+  } catch {
+    return {}
+  }
 }
 
 export default function MarketingPostComposer({
@@ -146,6 +156,23 @@ export default function MarketingPostComposer({
       setActivePlatformTab(relevantTabs[0])
     }
   }, [relevantTabsKey])
+
+  const hasActiveBackgroundPublishing = posts.some((post) => {
+    const statuses = post.channel_statuses || {}
+    return Object.values(statuses).some((st) => {
+      if (st?.state !== 'publishing') return false
+      const updatedMs = st.updated_at ? new Date(st.updated_at).getTime() : 0
+      return !updatedMs || Date.now() - updatedMs < 6 * 60 * 1000
+    })
+  })
+
+  useEffect(() => {
+    if (!hasActiveBackgroundPublishing) return
+    const timer = window.setInterval(() => {
+      onPostsChanged({ silent: true })
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [hasActiveBackgroundPublishing, onPostsChanged])
 
   const tightestCharLimit = selectedChannels.reduce((min, id) => {
     const cfg = getChannelConfig(id)
@@ -778,14 +805,21 @@ export default function MarketingPostComposer({
         }),
       })
 
-      const json = await res.json()
+      const json = await parseJsonSafe(res)
       if (!res.ok) {
-        toast.error(json.error || 'Could not save marketing post.')
+        toast.error(
+          json.error || `Server error (HTTP ${res.status}) while saving post. Check Post History below.`
+        )
+        onPostsChanged({ silent: true })
         return
       }
 
       if (json.roleNotice) {
         toast.info(json.roleNotice)
+      } else if (json.publishingAsync) {
+        toast.success(
+          `Post saved! Publishing across ${selectedChannels.length} channel${selectedChannels.length > 1 ? 's' : ''} in the background — watch live status below.`
+        )
       } else if (publishMode === 'now') {
         const statuses = (json.post?.channel_statuses || {}) as Record<
           string,
@@ -818,7 +852,8 @@ export default function MarketingPostComposer({
       resetForm()
       onPostsChanged()
     } catch {
-      toast.error('Network error while saving post.')
+      toast.error('Connection interrupted while saving post — refreshing Post History to check status.')
+      onPostsChanged({ silent: true })
     } finally {
       setSubmitting(false)
       setYtUploadProgress(null)
@@ -839,17 +874,23 @@ export default function MarketingPostComposer({
           body: JSON.stringify({ id: postId, action }),
         }
       )
-      const json = await res.json()
+      const json = await parseJsonSafe(res)
       if (!res.ok) {
-        toast.error(json.error || 'Action failed.')
+        toast.error(json.error || `Action failed (HTTP ${res.status}).`)
+        onPostsChanged({ silent: true })
         return
       }
       toast.success(
-        action === 'move_to_draft' ? 'Moved back to drafts.' : 'Post published successfully!'
+        action === 'move_to_draft'
+          ? 'Moved back to drafts.'
+          : json.publishingAsync
+          ? 'Publishing started in the background — watch live channel statuses below.'
+          : 'Post published successfully!'
       )
       onPostsChanged()
     } catch {
-      toast.error('Failed to update post.')
+      toast.error('Failed to update post — refreshing Post History.')
+      onPostsChanged({ silent: true })
     } finally {
       setActionPostId(null)
     }
@@ -862,9 +903,9 @@ export default function MarketingPostComposer({
         `/api/marketing/posts?id=${encodeURIComponent(postId)}&org=${encodeURIComponent(organizationSlug)}`,
         { method: 'DELETE' }
       )
-      const json = await res.json()
+      const json = await parseJsonSafe(res)
       if (!res.ok) {
-        toast.error(json.error || 'Could not delete post.')
+        toast.error(json.error || `Could not delete post (HTTP ${res.status}).`)
         return
       }
       toast.success('Post deleted.')
@@ -1871,6 +1912,17 @@ export default function MarketingPostComposer({
                           if (!st) return null
                           const cfg = getChannelConfig(chId)
                           const label = cfg?.shortLabel || chId
+                          if (st.state === 'publishing') {
+                            return (
+                              <span
+                                key={chId}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#C9A66B]/15 border border-[#C9A66B]/35 text-[11px] font-semibold text-[#E5C992]"
+                              >
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                <span>{label}: Publishing…</span>
+                              </span>
+                            )
+                          }
                           if (st.state === 'failed') {
                             return (
                               <span
@@ -1880,6 +1932,47 @@ export default function MarketingPostComposer({
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                 <span>
                                   <strong>{label} failed:</strong> {st.note || 'Upload error'}
+                                </span>
+                              </span>
+                            )
+                          }
+                          if (st.state === 'dispatched') {
+                            const content = (
+                              <>
+                                <Send className="w-3 h-3 shrink-0" />
+                                <span>
+                                  <strong>{label}:</strong> {st.note || 'Dispatched'}
+                                </span>
+                              </>
+                            )
+                            return st.url && st.url.startsWith('http') ? (
+                              <a
+                                key={chId}
+                                href={st.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/35 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"
+                              >
+                                {content}
+                              </a>
+                            ) : (
+                              <span
+                                key={chId}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/35 text-[11px] font-semibold text-sky-300"
+                              >
+                                {content}
+                              </span>
+                            )
+                          }
+                          if (st.state === 'queued_webhook') {
+                            return (
+                              <span
+                                key={chId}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] text-slate-300"
+                              >
+                                <Clock className="w-3 h-3 shrink-0 text-slate-400" />
+                                <span>
+                                  <strong>{label}:</strong> {st.note || 'Queued'}
                                 </span>
                               </span>
                             )
@@ -1906,6 +1999,16 @@ export default function MarketingPostComposer({
                               >
                                 <ExternalLink className="w-3 h-3" /> View Live {label}
                               </Link>
+                            )
+                          }
+                          if (st.state === 'live') {
+                            return (
+                              <span
+                                key={chId}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300"
+                              >
+                                <CheckCircle2 className="w-3 h-3" /> {label}: Live
+                              </span>
                             )
                           }
                           return null

@@ -1470,7 +1470,8 @@ export async function dispatchToConnectedSocialChannels(
   db: any,
   organizationSlug: string,
   channels: string[],
-  post: PublishPostInput
+  post: PublishPostInput,
+  onChannelComplete?: (channel: string, status: ChannelDeliveryStatus) => Promise<void> | void
 ): Promise<Record<string, ChannelDeliveryStatus>> {
   const socialChannels = channels.filter(
     (c) => c !== 'website_articles' && c !== 'website_use_cases'
@@ -1495,35 +1496,50 @@ export async function dispatchToConnectedSocialChannels(
 
   await Promise.all(
     socialChannels.map(async (channel) => {
+      let channelStatus: ChannelDeliveryStatus
       const conn = connByChannel.get(channel)
       if (!conn) {
-        results[channel] = {
+        channelStatus = {
           state: 'queued_webhook',
           note: 'Account not connected yet — open Connected Accounts to link OAuth.',
           updated_at: now,
         }
-        return
+      } else {
+        try {
+          if (channel === 'facebook') {
+            channelStatus = await publishToFacebook(conn, post)
+          } else if (channel === 'instagram') {
+            channelStatus = await publishToInstagram(conn, post)
+          } else if (channel === 'linkedin') {
+            channelStatus = await publishToLinkedIn(conn, post)
+          } else if (channel === 'youtube') {
+            channelStatus = await publishToYouTube(conn, post, db)
+          } else if (channel === 'tiktok') {
+            channelStatus = await publishToTikTok(conn, post, db)
+          } else if (channel === 'whatsapp_status') {
+            channelStatus = await publishToWhatsAppStatus(conn, post)
+          } else {
+            channelStatus = {
+              state: 'queued_webhook',
+              note: `Channel "${channel}" is queued for webhook dispatch.`,
+              updated_at: now,
+            }
+          }
+        } catch (err: any) {
+          channelStatus = {
+            state: 'failed',
+            note: err?.message || `Unexpected error publishing to ${channel}.`,
+            updated_at: new Date().toISOString(),
+          }
+        }
       }
 
-      try {
-        if (channel === 'facebook') {
-          results[channel] = await publishToFacebook(conn, post)
-        } else if (channel === 'instagram') {
-          results[channel] = await publishToInstagram(conn, post)
-        } else if (channel === 'linkedin') {
-          results[channel] = await publishToLinkedIn(conn, post)
-        } else if (channel === 'youtube') {
-          results[channel] = await publishToYouTube(conn, post, db)
-        } else if (channel === 'tiktok') {
-          results[channel] = await publishToTikTok(conn, post, db)
-        } else if (channel === 'whatsapp_status') {
-          results[channel] = await publishToWhatsAppStatus(conn, post)
-        }
-      } catch (err: any) {
-        results[channel] = {
-          state: 'failed',
-          note: err?.message || `Unexpected error publishing to ${channel}.`,
-          updated_at: new Date().toISOString(),
+      results[channel] = channelStatus
+      if (onChannelComplete) {
+        try {
+          await onChannelComplete(channel, channelStatus)
+        } catch (cbErr) {
+          console.error(`[Social Publisher onChannelComplete Error] (${channel}):`, cbErr)
         }
       }
     })

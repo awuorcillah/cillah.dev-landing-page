@@ -204,8 +204,8 @@ export default function MarketingHub({
     return () => document.removeEventListener('mousedown', handleOutside)
   }, [])
 
-  const fetchPostsAndContext = useCallback(async () => {
-    setLoadingPosts(true)
+  const fetchPostsAndContext = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoadingPosts(true)
     try {
       const res = await fetch(
         `/api/marketing/posts?org=${encodeURIComponent(organizationSlug)}`
@@ -224,9 +224,11 @@ export default function MarketingHub({
         }
       }
     } catch {
-      toast.error('Failed to load Marketing Hub data.')
+      if (!opts?.silent) {
+        toast.error('Failed to load Marketing Hub data.')
+      }
     } finally {
-      setLoadingPosts(false)
+      if (!opts?.silent) setLoadingPosts(false)
     }
   }, [organizationSlug])
 

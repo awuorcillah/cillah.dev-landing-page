@@ -7,7 +7,7 @@ import {
   extractYouTubeVideoId,
 } from '@/lib/social-publishers'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET

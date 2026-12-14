@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import {
@@ -19,7 +19,7 @@ import {
   extractYouTubeVideoId,
 } from '@/lib/social-publishers'
 
-export const maxDuration = 60
+export const maxDuration = 300
 
 const validChannelIds = ACTIVE_MARKETING_CHANNELS.map((c) => c.id)
 
@@ -33,7 +33,16 @@ const mediaFileSchema = z.object({
 })
 
 const channelStatusOverrideSchema = z.object({
-  state: z.enum(['live', 'scheduled', 'queued_webhook', 'dispatched', 'pending_approval', 'draft', 'failed']),
+  state: z.enum([
+    'live',
+    'publishing',
+    'scheduled',
+    'queued_webhook',
+    'dispatched',
+    'pending_approval',
+    'draft',
+    'failed',
+  ]),
   url: z.string().optional(),
   note: z.string().optional(),
   updated_at: z.string(),
@@ -162,10 +171,10 @@ function buildChannelStatuses(
         }
       } else {
         statuses[channel] = {
-          state: webhookConfigured ? 'dispatched' : 'queued_webhook',
+          state: 'publishing',
           note: webhookConfigured
-            ? 'Dispatched to connected n8n social publisher'
-            : 'Saved & ready — connect n8n social webhook to auto-push live',
+            ? 'Publishing to channel & n8n webhook...'
+            : 'Publishing to channel...',
           updated_at: now,
         }
       }
@@ -173,6 +182,135 @@ function buildChannelStatuses(
   }
 
   return statuses
+}
+
+async function runSocialDispatchWithPersistence(params: {
+  db: any
+  postId: string
+  organizationSlug: string
+  channelsToDispatch: string[]
+  postRecord: any
+  initialStatuses: Record<string, ChannelDeliveryStatus>
+  directYtVideoId?: string | null
+  postCommentOnYt?: boolean
+}): Promise<Record<string, ChannelDeliveryStatus>> {
+  const {
+    db,
+    postId,
+    organizationSlug,
+    channelsToDispatch,
+    postRecord,
+    initialStatuses,
+    directYtVideoId,
+    postCommentOnYt = true,
+  } = params
+
+  const latestStatuses: Record<string, ChannelDeliveryStatus> = { ...initialStatuses }
+  let writeChain = Promise.resolve()
+
+  const persistPatch = (patch: Record<string, ChannelDeliveryStatus>) => {
+    writeChain = writeChain
+      .then(async () => {
+        Object.assign(latestStatuses, patch)
+        const { error } = await db
+          .from('marketing_posts')
+          .update({
+            channel_statuses: { ...latestStatuses },
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', postId)
+        if (error) {
+          console.error('[Marketing Channel Status Update Error]:', error.message)
+        }
+      })
+      .catch((err) => {
+        console.error('[Marketing Channel Status Persist Error]:', err)
+      })
+    return writeChain
+  }
+
+  const ytEnhancementTask =
+    directYtVideoId &&
+    (postRecord.platform_options?.youtube?.thumbnail_url ||
+      (postCommentOnYt && postRecord.first_comment?.trim()))
+      ? (async () => {
+          try {
+            const ytEnhancement = await applyYouTubePostEnhancements(
+              db,
+              organizationSlug,
+              directYtVideoId,
+              {
+                thumbnailUrl: postRecord.platform_options?.youtube?.thumbnail_url,
+                firstComment: postRecord.first_comment,
+                postComment: postCommentOnYt,
+              }
+            )
+            if (ytEnhancement.notes.length > 0 && latestStatuses.youtube) {
+              await persistPatch({
+                youtube: {
+                  ...latestStatuses.youtube,
+                  note: `${latestStatuses.youtube.note || 'YouTube'} • ${ytEnhancement.notes.join(' • ')}`,
+                  updated_at: new Date().toISOString(),
+                },
+              })
+            }
+          } catch (err) {
+            console.error('[YouTube Post Enhancement Error]:', err)
+          }
+        })()
+      : Promise.resolve()
+
+  const socialChannelsToDispatch = channelsToDispatch.filter(
+    (ch) => ch !== 'website_articles' && ch !== 'website_use_cases'
+  )
+
+  try {
+    await Promise.all([
+      ytEnhancementTask,
+      socialChannelsToDispatch.length > 0
+        ? dispatchToConnectedSocialChannels(
+            db,
+            organizationSlug,
+            socialChannelsToDispatch,
+            {
+              title: postRecord.title,
+              caption: postRecord.caption,
+              hashtags: postRecord.hashtags,
+              cta_url: postRecord.cta_url,
+              first_comment: postRecord.first_comment,
+              platform_options: postRecord.platform_options,
+              media_files: postRecord.media_files || [],
+            },
+            async (channel, status) => {
+              await persistPatch({ [channel]: status })
+            }
+          )
+        : Promise.resolve(),
+      postRecord.status === 'published'
+        ? dispatchSocialWebhookIfConfigured(postRecord)
+        : Promise.resolve(false),
+    ])
+  } catch (err) {
+    console.error('[Marketing Background Dispatch Error]:', err)
+  } finally {
+    const stuckPatch: Record<string, ChannelDeliveryStatus> = {}
+    const nowIso = new Date().toISOString()
+    for (const ch of socialChannelsToDispatch) {
+      if (latestStatuses[ch]?.state === 'publishing') {
+        stuckPatch[ch] = {
+          state: 'failed',
+          note: 'Publishing did not finish within the server execution window.',
+          updated_at: nowIso,
+        }
+      }
+    }
+    if (Object.keys(stuckPatch).length > 0) {
+      await persistPatch(stuckPatch)
+    }
+    await writeChain
+  }
+
+  return latestStatuses
 }
 
 async function dispatchSocialWebhookIfConfigured(post: any) {
@@ -394,77 +532,23 @@ export async function POST(request: NextRequest) {
 
     let finalPost = created
     const directYtVideoId = extractYouTubeVideoId(prepublishedStatuses.youtube?.url)
-    if (
+    const remainingSocialChannels =
+      finalStatus === 'published'
+        ? input.channels.filter(
+            (ch) =>
+              ch !== 'website_articles' &&
+              ch !== 'website_use_cases' &&
+              !prepublishedStatuses[ch]
+          )
+        : []
+    const needsYtEnhancement = Boolean(
       directYtVideoId &&
-      (finalStatus === 'published' || finalStatus === 'scheduled') &&
-      (created.platform_options?.youtube?.thumbnail_url ||
-        (finalStatus === 'published' && created.first_comment?.trim()))
-    ) {
-      const ytEnhancement = await applyYouTubePostEnhancements(
-        db,
-        input.organization_slug,
-        directYtVideoId,
-        {
-          thumbnailUrl: created.platform_options?.youtube?.thumbnail_url,
-          firstComment: created.first_comment,
-          postComment: finalStatus === 'published',
-        }
-      )
-      if (ytEnhancement.notes.length > 0 && finalPost.channel_statuses?.youtube) {
-        const nextYt = {
-          ...finalPost.channel_statuses.youtube,
-          note: `${finalPost.channel_statuses.youtube.note || 'YouTube'} • ${ytEnhancement.notes.join(' • ')}`,
-          updated_at: new Date().toISOString(),
-        }
-        const mergedYt = { ...(finalPost.channel_statuses || {}), youtube: nextYt }
-        const { data: syncedYt } = await db
-          .from('marketing_posts')
-          .update({ channel_statuses: mergedYt, updated_at: new Date().toISOString() })
-          .eq('id', created.id)
-          .select('*')
-          .single()
-        if (syncedYt) finalPost = syncedYt
-      }
-    }
+        (finalStatus === 'published' || finalStatus === 'scheduled') &&
+        (created.platform_options?.youtube?.thumbnail_url ||
+          (finalStatus === 'published' && created.first_comment?.trim()))
+    )
 
     if (finalStatus === 'published') {
-      const remainingSocialChannels = input.channels.filter(
-        (ch) => !prepublishedStatuses[ch]
-      )
-      const [socialResults] = await Promise.all([
-        remainingSocialChannels.length > 0
-          ? dispatchToConnectedSocialChannels(
-              db,
-              input.organization_slug,
-              remainingSocialChannels,
-              {
-                title: created.title,
-                caption: created.caption,
-                hashtags: created.hashtags,
-                cta_url: created.cta_url,
-                first_comment: created.first_comment,
-                platform_options: created.platform_options,
-                media_files: created.media_files || [],
-              }
-            )
-          : Promise.resolve({} as Record<string, ChannelDeliveryStatus>),
-        dispatchSocialWebhookIfConfigured(created),
-      ])
-
-      if (Object.keys(socialResults).length > 0) {
-        const mergedStatuses = {
-          ...(finalPost.channel_statuses || {}),
-          ...socialResults,
-        }
-        const { data: synced } = await db
-          .from('marketing_posts')
-          .update({ channel_statuses: mergedStatuses, updated_at: new Date().toISOString() })
-          .eq('id', created.id)
-          .select('*')
-          .single()
-        if (synced) finalPost = synced
-      }
-
       if (input.channels.includes('website_articles')) {
         revalidatePath('/articles')
         if (websiteSlug) revalidatePath(`/articles/${websiteSlug}`)
@@ -475,10 +559,44 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const hasBackgroundWork = remainingSocialChannels.length > 0 || needsYtEnhancement
+    let publishingAsync = false
+
+    if (hasBackgroundWork) {
+      const serviceDb = getServiceRoleClient()
+      const dispatchParams = {
+        db: serviceDb || db,
+        postId: created.id,
+        organizationSlug: input.organization_slug,
+        channelsToDispatch: remainingSocialChannels,
+        postRecord: created,
+        initialStatuses: created.channel_statuses || {},
+        directYtVideoId: needsYtEnhancement ? directYtVideoId : null,
+        postCommentOnYt: finalStatus === 'published',
+      }
+
+      if (serviceDb) {
+        publishingAsync = remainingSocialChannels.length > 0
+        after(async () => {
+          await runSocialDispatchWithPersistence(dispatchParams)
+        })
+      } else {
+        const mergedStatuses = await runSocialDispatchWithPersistence(dispatchParams)
+        finalPost = {
+          ...created,
+          channel_statuses: mergedStatuses,
+          updated_at: new Date().toISOString(),
+        }
+      }
+    } else if (finalStatus === 'published') {
+      await dispatchSocialWebhookIfConfigured(created)
+    }
+
     return NextResponse.json(
       {
         post: finalPost,
         roleNotice,
+        publishingAsync,
       },
       { status: 201 }
     )
@@ -561,12 +679,22 @@ export async function PATCH(request: NextRequest) {
       updates.status = 'draft'
     }
 
-    updates.channel_statuses = buildChannelStatuses(
-      existing.channels || [],
+    const existingChannels: string[] = Array.isArray(existing.channels) ? existing.channels : []
+    const existingStatuses: Record<string, ChannelDeliveryStatus> = existing.channel_statuses || {}
+    const builtStatuses = buildChannelStatuses(
+      existingChannels,
       nextStatus,
       existing.website_slug,
       Boolean(process.env.MARKETING_PUBLISH_WEBHOOK_URL)
     )
+    if (nextStatus === 'published') {
+      for (const ch of existingChannels) {
+        if (existingStatuses[ch]?.state === 'live') {
+          builtStatuses[ch] = existingStatuses[ch]
+        }
+      }
+    }
+    updates.channel_statuses = builtStatuses
 
     const { data: updated, error: updateError } = await db
       .from('marketing_posts')
@@ -580,39 +708,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     let finalUpdated = updated
+    let publishingAsync = false
     if (nextStatus === 'published') {
-      const [socialResults] = await Promise.all([
-        dispatchToConnectedSocialChannels(
-          db,
-          updated.organization_slug || orgSlug,
-          updated.channels || [],
-          {
-            title: updated.title,
-            caption: updated.caption,
-            hashtags: updated.hashtags,
-            cta_url: updated.cta_url,
-            first_comment: updated.first_comment,
-            platform_options: updated.platform_options,
-            media_files: updated.media_files || [],
-          }
-        ),
-        dispatchSocialWebhookIfConfigured(updated),
-      ])
-
-      if (Object.keys(socialResults).length > 0) {
-        const mergedStatuses = {
-          ...(updated.channel_statuses || {}),
-          ...socialResults,
-        }
-        const { data: synced } = await db
-          .from('marketing_posts')
-          .update({ channel_statuses: mergedStatuses, updated_at: new Date().toISOString() })
-          .eq('id', updated.id)
-          .select('*')
-          .single()
-        if (synced) finalUpdated = synced
-      }
-
       if ((updated.channels || []).includes('website_articles')) {
         revalidatePath('/articles')
         if (updated.website_slug) revalidatePath(`/articles/${updated.website_slug}`)
@@ -621,9 +718,43 @@ export async function PATCH(request: NextRequest) {
         revalidatePath('/use-cases')
         if (updated.website_slug) revalidatePath(`/use-cases/${updated.website_slug}`)
       }
+
+      const channelsToDispatch = existingChannels.filter(
+        (ch) =>
+          ch !== 'website_articles' &&
+          ch !== 'website_use_cases' &&
+          builtStatuses[ch]?.state === 'publishing'
+      )
+
+      if (channelsToDispatch.length > 0) {
+        const serviceDb = getServiceRoleClient()
+        const dispatchParams = {
+          db: serviceDb || db,
+          postId: updated.id,
+          organizationSlug: updated.organization_slug || orgSlug,
+          channelsToDispatch,
+          postRecord: updated,
+          initialStatuses: builtStatuses,
+        }
+        if (serviceDb) {
+          publishingAsync = true
+          after(async () => {
+            await runSocialDispatchWithPersistence(dispatchParams)
+          })
+        } else {
+          const mergedStatuses = await runSocialDispatchWithPersistence(dispatchParams)
+          finalUpdated = {
+            ...updated,
+            channel_statuses: mergedStatuses,
+            updated_at: new Date().toISOString(),
+          }
+        }
+      } else {
+        await dispatchSocialWebhookIfConfigured(updated)
+      }
     }
 
-    return NextResponse.json({ post: finalUpdated })
+    return NextResponse.json({ post: finalUpdated, publishingAsync })
   } catch (err: any) {
     console.error('[Marketing Patch Post Error]:', err)
     return NextResponse.json(

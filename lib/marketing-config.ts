@@ -36,7 +36,15 @@ export interface MarketingMediaFile {
 }
 
 export interface ChannelDeliveryStatus {
-  state: 'live' | 'scheduled' | 'queued_webhook' | 'dispatched' | 'pending_approval' | 'draft' | 'failed'
+  state:
+    | 'live'
+    | 'publishing'
+    | 'scheduled'
+    | 'queued_webhook'
+    | 'dispatched'
+    | 'pending_approval'
+    | 'draft'
+    | 'failed'
   url?: string
   note?: string
   updated_at: string
