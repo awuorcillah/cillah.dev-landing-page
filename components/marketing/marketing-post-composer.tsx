@@ -46,6 +46,9 @@ import {
   type RoleTierPermissions,
 } from '@/lib/marketing-config'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
+import MarketingAiDrawer, {
+  type MarketingAiDraftPayload,
+} from '@/components/marketing/marketing-ai-drawer'
 
 interface MarketingPostComposerProps {
   organizationSlug: string
@@ -132,6 +135,7 @@ export default function MarketingPostComposer({
   const [submitting, setSubmitting] = useState(false)
   const [queueFilter, setQueueFilter] = useState<'all' | 'published' | 'scheduled' | 'pending_approval' | 'draft'>('all')
   const [actionPostId, setActionPostId] = useState<string | null>(null)
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
 
   const includesWebsiteChannel =
     selectedChannels.includes('website_articles') ||
@@ -918,6 +922,63 @@ export default function MarketingPostComposer({
     }
   }
 
+  const handleApplyAiDraft = (draft: MarketingAiDraftPayload) => {
+    const appliedParts: string[] = []
+
+    if (draft.title && draft.title.trim()) {
+      setTitle(draft.title.trim())
+      appliedParts.push('Title')
+    }
+    if (draft.caption && draft.caption.trim()) {
+      setCaption(draft.caption.trim())
+      appliedParts.push('Caption')
+    }
+    if (draft.hashtags && draft.hashtags.trim()) {
+      setHashtags(draft.hashtags.trim())
+      appliedParts.push('Hashtags')
+    }
+    if (draft.first_comment && draft.first_comment.trim()) {
+      setFirstComment(draft.first_comment.trim())
+      appliedParts.push('First Comment')
+    }
+    if (draft.thumbnail_url && draft.thumbnail_url.trim()) {
+      const thumbAsset = {
+        url: draft.thumbnail_url.trim(),
+        name: draft.thumbnail_name || 'ai-thumbnail.png',
+      }
+      setIgCover(thumbAsset)
+      setFbCover(thumbAsset)
+      setLiCover(thumbAsset)
+      setYtThumbnail(thumbAsset)
+
+      const hasVideoAttached =
+        mediaFiles.some((f) => f.kind === 'video') || Boolean(directVideoFile)
+      const hasImageAttached = mediaFiles.some((f) => f.kind === 'image')
+      if (!hasVideoAttached && !hasImageAttached) {
+        setMediaFiles((prev) => [
+          ...prev,
+          {
+            name: thumbAsset.name,
+            url: thumbAsset.url,
+            path: `ai-generated/${thumbAsset.name}`,
+            mime_type: 'image/png',
+            size_bytes: 0,
+            kind: 'image',
+          },
+        ])
+      }
+      appliedParts.push('Thumbnail')
+    }
+
+    if (appliedParts.length > 0) {
+      toast.success(
+        `Applied ${appliedParts.join(', ')} to your post — review and click Post Now when ready!`
+      )
+    } else {
+      toast.info('Nothing to apply from this message.')
+    }
+  }
+
   const filteredQueue = posts.filter((p) =>
     queueFilter === 'all' ? true : p.status === queueFilter
   )
@@ -949,37 +1010,57 @@ export default function MarketingPostComposer({
         </div>
       )}
 
-      {/* STREAMLINED COMPOSER: Selected Channels pills -> Upload Media -> Title & Caption -> Schedule or Post Now */}
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Compact Selected Channels Strip (managed from top Channel ▾ dropdown) */}
-        {selectedChannels.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {selectedChannels.map((chId) => {
-              const cfg = getChannelConfig(chId)
-              if (!cfg) return null
-              return (
+      {/* STREAMLINED COMPOSER + SIDE-BY-SIDE AI STUDIO */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {selectedChannels.map((chId) => {
+            const cfg = getChannelConfig(chId)
+            if (!cfg) return null
+            return (
+              <span
+                key={chId}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0F1422] border border-white/10 text-[11px] font-semibold text-slate-200"
+              >
                 <span
-                  key={chId}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0F1422] border border-white/10 text-[11px] font-semibold text-slate-200"
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: cfg.accentHex }}
+                />
+                {cfg.label}
+                <button
+                  type="button"
+                  onClick={() => toggleChannel(chId)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                  aria-label={`Remove ${cfg.label}`}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: cfg.accentHex }}
-                  />
-                  {cfg.label}
-                  <button
-                    type="button"
-                    onClick={() => toggleChannel(chId)}
-                    className="text-slate-400 hover:text-white cursor-pointer"
-                    aria-label={`Remove ${cfg.label}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              )
-            })}
-          </div>
-        )}
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setAiDrawerOpen((prev) => !prev)}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer shrink-0 ${
+            aiDrawerOpen
+              ? 'bg-[#C9A66B] text-[#090B12] border-[#E5C687] shadow-lg shadow-[#C9A66B]/20'
+              : 'bg-[#0F1422] hover:bg-[#151C30] text-[#E5C992] border-[#C9A66B]/45'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>{aiDrawerOpen ? 'Hide ChatGPT AI Studio' : 'ChatGPT AI Studio'}</span>
+        </button>
+      </div>
+
+      <div
+        className={
+          aiDrawerOpen
+            ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px] lg:gap-5 lg:items-start space-y-5 lg:space-y-0'
+            : ''
+        }
+      >
+        <form onSubmit={handleSubmit} className="space-y-5 min-w-0">
 
         {/* UPLOAD MEDIA + WRITE TITLE & CAPTION RIGHT BELOW */}
         <section className="rounded-2xl bg-[#0F1422] border border-white/[0.08] p-4 sm:p-6 space-y-5 shadow-xl">
@@ -1756,6 +1837,50 @@ export default function MarketingPostComposer({
           </div>
         </section>
       </form>
+
+        {aiDrawerOpen && (
+          <>
+            <div className="hidden lg:block lg:sticky lg:top-4 lg:h-[calc(100vh-120px)]">
+              <MarketingAiDrawer
+                organizationSlug={organizationSlug}
+                open={aiDrawerOpen}
+                onClose={() => setAiDrawerOpen(false)}
+                selectedChannels={selectedChannels}
+                currentDraft={{
+                  title,
+                  caption,
+                  hashtags,
+                  firstComment,
+                  hasVideo: hasAnyVideo,
+                  mediaCount: mediaFiles.length + (directVideoFile ? 1 : 0),
+                }}
+                canApplyToComposer={permissions.canUploadAndDraft}
+                onApplyDraft={handleApplyAiDraft}
+              />
+            </div>
+            <div className="lg:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end">
+              <div className="w-full max-w-md h-full p-2">
+                <MarketingAiDrawer
+                  organizationSlug={organizationSlug}
+                  open={aiDrawerOpen}
+                  onClose={() => setAiDrawerOpen(false)}
+                  selectedChannels={selectedChannels}
+                  currentDraft={{
+                    title,
+                    caption,
+                    hashtags,
+                    firstComment,
+                    hasVideo: hasAnyVideo,
+                    mediaCount: mediaFiles.length + (directVideoFile ? 1 : 0),
+                  }}
+                  canApplyToComposer={permissions.canUploadAndDraft}
+                  onApplyDraft={handleApplyAiDraft}
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* PUBLISHING QUEUE & APPROVAL HISTORY */}
       <section className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">

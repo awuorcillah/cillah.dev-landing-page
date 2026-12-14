@@ -21,6 +21,7 @@ import {
   CreditCard,
   DollarSign,
   Globe,
+  KeyRound,
   Loader2,
   Megaphone,
   Save,
@@ -98,6 +99,15 @@ function OrganizationSettingsInner() {
   const [confirmDeleteText, setConfirmDeleteText] = useState('')
   const [deletingOrg, setDeletingOrg] = useState(false)
 
+  // AI Marketing Studio (BYO OpenAI Key) state
+  const [aiConfigured, setAiConfigured] = useState(false)
+  const [aiKeyLast4, setAiKeyLast4] = useState<string | null>(null)
+  const [aiKeyInput, setAiKeyInput] = useState('')
+  const [aiModelName, setAiModelName] = useState<'gpt-4o-mini' | 'gpt-4o' | 'gpt-4.1-mini' | 'gpt-4.1'>('gpt-4o-mini')
+  const [aiImageModel, setAiImageModel] = useState<'gpt-image-1' | 'dall-e-3'>('gpt-image-1')
+  const [aiBrandPrompt, setAiBrandPrompt] = useState('')
+  const [savingAiSettings, setSavingAiSettings] = useState(false)
+
   const loadSettings = useCallback(async () => {
     if (!orgSlug) return
     setLoading(true)
@@ -115,6 +125,19 @@ function OrganizationSettingsInner() {
       setData(json)
       setOrgName(json.organization?.name || '')
       setOrgWebsite(json.organization?.website || '')
+
+      const aiRes = await fetch(
+        `/api/marketing/ai/settings?org=${encodeURIComponent(orgSlug)}`,
+        { cache: 'no-store' }
+      ).catch(() => null)
+      if (aiRes && aiRes.ok) {
+        const aiJson = await aiRes.json().catch(() => ({}))
+        setAiConfigured(Boolean(aiJson?.configured))
+        setAiKeyLast4(aiJson?.keyLast4 || null)
+        if (aiJson?.modelName) setAiModelName(aiJson.modelName)
+        if (aiJson?.imageModel) setAiImageModel(aiJson.imageModel)
+        setAiBrandPrompt(aiJson?.brandSystemPrompt || '')
+      }
     } catch {
       setErrorMsg('Network error loading organization settings.')
     } finally {
@@ -228,6 +251,58 @@ function OrganizationSettingsInner() {
     setUpgradeSelection((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     )
+  }
+
+  const handleSaveAiSettings = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingAiSettings(true)
+    try {
+      const res = await fetch('/api/marketing/ai/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organization_slug: orgSlug,
+          openai_api_key: aiKeyInput.trim() || undefined,
+          model_name: aiModelName,
+          image_model: aiImageModel,
+          brand_system_prompt: aiBrandPrompt,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(json.error || 'Could not save OpenAI settings.')
+        return
+      }
+      setAiConfigured(Boolean(json.configured))
+      setAiKeyLast4(json.keyLast4 || null)
+      setAiKeyInput('')
+      toast.success('AI Marketing Studio settings saved!')
+    } catch {
+      toast.error('Network error saving AI settings.')
+    } finally {
+      setSavingAiSettings(false)
+    }
+  }
+
+  const handleRemoveAiKey = async () => {
+    setSavingAiSettings(true)
+    try {
+      const res = await fetch(
+        `/api/marketing/ai/settings?org=${encodeURIComponent(orgSlug)}`,
+        { method: 'DELETE' }
+      )
+      if (!res.ok) {
+        toast.error('Could not remove OpenAI key.')
+        return
+      }
+      setAiConfigured(false)
+      setAiKeyLast4(null)
+      toast.success('OpenAI API key removed.')
+    } catch {
+      toast.error('Network error removing OpenAI key.')
+    } finally {
+      setSavingAiSettings(false)
+    }
   }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -669,6 +744,116 @@ function OrganizationSettingsInner() {
           </div>
         )}
       </div>
+
+      {/* 2b. AI Marketing Studio (BYO OpenAI Key) */}
+      <form
+        onSubmit={handleSaveAiSettings}
+        className="rounded-3xl bg-[#0F1422] border border-white/10 p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#C9A66B]">
+            <KeyRound className="w-4 h-4" />
+            <span>AI Marketing Studio (BYO OpenAI Key)</span>
+          </div>
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+              aiConfigured
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                : 'bg-slate-800 text-slate-300 border-slate-700'
+            }`}
+          >
+            {aiConfigured ? `Connected (••••${aiKeyLast4})` : 'Not Connected'}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-400 leading-relaxed">
+          Paste your organization’s own OpenAI API key once so your marketing team can brainstorm captions, hashtags, and thumbnail images inside the Marketing Studio side panel. Your key is encrypted at rest and billed directly to your OpenAI account—while every user’s chat history stays 100% private.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-1 space-y-1.5">
+            <label className="text-xs text-slate-300 font-semibold block">
+              OpenAI API Key
+            </label>
+            <input
+              type="password"
+              value={aiKeyInput}
+              onChange={(e) => setAiKeyInput(e.target.value)}
+              placeholder={
+                aiConfigured ? `Saved (••••${aiKeyLast4}) — paste to replace` : 'sk-proj-...'
+              }
+              className="w-full h-10 px-3.5 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs text-slate-300 font-semibold block">Chat Model</label>
+            <select
+              value={aiModelName}
+              onChange={(e) => setAiModelName(e.target.value as any)}
+              className="w-full h-10 px-3 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
+            >
+              <option value="gpt-4o-mini">gpt-4o-mini (Fast &amp; Low Cost)</option>
+              <option value="gpt-4o">gpt-4o (Flagship Copy)</option>
+              <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+              <option value="gpt-4.1">gpt-4.1</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs text-slate-300 font-semibold block">Thumbnail Model</label>
+            <select
+              value={aiImageModel}
+              onChange={(e) => setAiImageModel(e.target.value as any)}
+              className="w-full h-10 px-3 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
+            >
+              <option value="gpt-image-1">gpt-image-1</option>
+              <option value="dall-e-3">dall-e-3</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs text-slate-300 font-semibold block">
+            Brand Voice System Prompt (Optional)
+          </label>
+          <textarea
+            rows={3}
+            value={aiBrandPrompt}
+            onChange={(e) => setAiBrandPrompt(e.target.value)}
+            placeholder="Describe your brand voice, target audience, banned phrases, or preferred CTA style..."
+            className="w-full p-3.5 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {aiConfigured ? (
+            <button
+              type="button"
+              disabled={savingAiSettings}
+              onClick={handleRemoveAiKey}
+              className="px-3.5 py-2 rounded-xl border border-rose-500/35 bg-rose-500/10 text-xs font-bold text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+            >
+              Disconnect OpenAI Key
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="submit"
+            disabled={savingAiSettings}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C9A66B] hover:bg-[#d8b87d] text-[#090B12] font-black text-xs transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {savingAiSettings ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            <span>Save AI Studio Settings</span>
+          </button>
+        </div>
+      </form>
 
       {/* 3. Danger Zone: Permanent Delete & Data Wipe */}
       <div className="rounded-3xl bg-rose-950/20 border border-rose-500/35 p-5 sm:p-6 space-y-4">

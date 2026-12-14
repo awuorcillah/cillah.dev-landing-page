@@ -249,6 +249,9 @@ export async function DELETE(request: NextRequest) {
 
     // Best-effort purge across all tenant-scoped tables (ignoring optional tables if absent)
     const wipeTasks: Array<PromiseLike<any>> = [
+      db.from('marketing_ai_messages').delete().eq('organization_slug', org.slug),
+      db.from('marketing_ai_conversations').delete().eq('organization_slug', org.slug),
+      db.from('marketing_org_ai_settings').delete().eq('organization_slug', org.slug),
       db.from('marketing_inbox_messages').delete().eq('organization_slug', org.slug),
       db.from('marketing_inbox_threads').delete().eq('organization_slug', org.slug),
       db.from('marketing_social_connections').delete().eq('organization_slug', org.slug),
