@@ -45,6 +45,7 @@ import {
   type MarketingPostRecord,
   type RoleTierPermissions,
 } from '@/lib/marketing-config'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 
 interface MarketingPostComposerProps {
   organizationSlug: string
@@ -1908,16 +1909,27 @@ export default function MarketingPostComposer({
                             <Copy className="w-3 h-3" /> Copy First Comment
                           </button>
                         )}
-                        {Object.entries(post.channel_statuses).map(([chId, st]) => {
+                        {Array.from(
+                          new Set([
+                            ...post.channels,
+                            ...Object.keys(post.channel_statuses || {}),
+                          ])
+                        ).map((chId) => {
+                          const st = post.channel_statuses?.[chId]
                           if (!st) return null
                           const cfg = getChannelConfig(chId)
                           const label = cfg?.shortLabel || chId
+                          const hasBrandLogo =
+                            chId !== 'website_articles' && chId !== 'website_use_cases'
                           if (st.state === 'publishing') {
                             return (
                               <span
                                 key={chId}
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#C9A66B]/15 border border-[#C9A66B]/35 text-[11px] font-semibold text-[#E5C992]"
                               >
+                                {hasBrandLogo && (
+                                  <MarketingChannelLogo channel={chId} className="w-3.5 h-3.5" />
+                                )}
                                 <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                                 <span>{label}: Publishing…</span>
                               </span>
@@ -1939,7 +1951,11 @@ export default function MarketingPostComposer({
                           if (st.state === 'dispatched') {
                             const content = (
                               <>
-                                <Send className="w-3 h-3 shrink-0" />
+                                {hasBrandLogo ? (
+                                  <MarketingChannelLogo channel={chId} className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Send className="w-3 h-3 shrink-0" />
+                                )}
                                 <span>
                                   <strong>{label}:</strong> {st.note || 'Dispatched'}
                                 </span>
@@ -1951,9 +1967,11 @@ export default function MarketingPostComposer({
                                 href={st.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                title={st.url}
                                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/35 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25"
                               >
                                 {content}
+                                <ExternalLink className="w-3 h-3 shrink-0" />
                               </a>
                             ) : (
                               <span
@@ -1985,10 +2003,18 @@ export default function MarketingPostComposer({
                                 href={st.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                                title={st.url}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/25 transition-colors"
                               >
-                                <ExternalLink className="w-3 h-3" />{' '}
-                                {st.state === 'scheduled' ? `View Scheduled on ${label}` : `View Live on ${label}`}
+                                {hasBrandLogo && (
+                                  <MarketingChannelLogo channel={chId} className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {st.state === 'scheduled'
+                                    ? `View Scheduled on ${label}`
+                                    : `View Live on ${label}`}
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
                               </a>
                             ) : (
                               <Link
@@ -2005,9 +2031,14 @@ export default function MarketingPostComposer({
                             return (
                               <span
                                 key={chId}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-bold text-emerald-300"
                               >
-                                <CheckCircle2 className="w-3 h-3" /> {label}: Live
+                                {hasBrandLogo ? (
+                                  <MarketingChannelLogo channel={chId} className="w-3.5 h-3.5" />
+                                ) : (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                )}
+                                <span>{label}: Live</span>
                               </span>
                             )
                           }

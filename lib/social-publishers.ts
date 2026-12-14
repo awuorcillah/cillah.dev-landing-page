@@ -249,9 +249,32 @@ async function publishToFacebook(
     }
   }
 
+  let exactFbUrl: string | undefined
+  if (postId) {
+    try {
+      const permRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(String(postId))}?fields=permalink_url&access_token=${encodeURIComponent(token)}`
+      )
+      const permData = await permRes.json().catch(() => ({}))
+      const rawPermalink =
+        typeof permData?.permalink_url === 'string' ? permData.permalink_url.trim() : ''
+      if (rawPermalink) {
+        exactFbUrl = rawPermalink.startsWith('http')
+          ? rawPermalink
+          : `https://www.facebook.com${rawPermalink.startsWith('/') ? '' : '/'}${rawPermalink}`
+      }
+    } catch {}
+  }
+
+  const fallbackFbUrl = postId
+    ? firstVideo
+      ? `https://www.facebook.com/${encodeURIComponent(pageId)}/videos/${encodeURIComponent(String(postId))}/`
+      : `https://www.facebook.com/${encodeURIComponent(String(postId))}`
+    : undefined
+
   return {
     state: 'live',
-    url: postId ? `https://www.facebook.com/${postId}` : undefined,
+    url: exactFbUrl || fallbackFbUrl,
     note: `Published live to Facebook Page (${conn.account_name})${extras.length ? ` • ${extras.join(' • ')}` : ''}`,
     updated_at: now,
   }
@@ -440,11 +463,34 @@ async function publishToInstagram(
     }
   }
 
+  let exactIgUrl: string | undefined
+  for (let pAttempt = 0; pAttempt < 2; pAttempt += 1) {
+    try {
+      const permRes = await fetch(
+        `${containerHost}/${encodeURIComponent(publishedId)}?fields=permalink,shortcode&access_token=${encodeURIComponent(token)}`
+      )
+      const permData = await permRes.json().catch(() => ({}))
+      if (permRes.ok && typeof permData?.permalink === 'string' && permData.permalink.startsWith('http')) {
+        exactIgUrl = permData.permalink
+        break
+      }
+      if (permRes.ok && typeof permData?.shortcode === 'string' && permData.shortcode) {
+        exactIgUrl = firstVideo
+          ? `https://www.instagram.com/reel/${permData.shortcode}/`
+          : `https://www.instagram.com/p/${permData.shortcode}/`
+        break
+      }
+    } catch {}
+    if (pAttempt === 0) await sleep(1500)
+  }
+
   return {
     state: 'live',
-    url: conn.account_handle
-      ? `https://www.instagram.com/${conn.account_handle.replace(/^@/, '')}/`
-      : undefined,
+    url:
+      exactIgUrl ||
+      (conn.account_handle
+        ? `https://www.instagram.com/${conn.account_handle.replace(/^@/, '')}/`
+        : undefined),
     note: `Published live to Instagram (${conn.account_handle || conn.account_name})${extras.length ? ` • ${extras.join(' • ')}` : ''}`,
     updated_at: now,
   }
@@ -939,7 +985,9 @@ async function publishToLinkedIn(
     }
   }
 
-  const postUrn = postCall.res.headers.get('x-restli-id') || ''
+  const postUrn =
+    postCall.res.headers.get('x-restli-id') ||
+    (typeof postCall.json?.id === 'string' ? postCall.json.id : '')
   if (post.first_comment?.trim() && postUrn) {
     const commentBody = {
       actor: authorUrn,
@@ -1216,6 +1264,49 @@ async function publishToYouTube(
   }
 }
 
+async function resolveTikTokPublishedUrl(
+  token: string,
+  publishId: string | undefined,
+  accountHandle: string | null | undefined,
+  useDirectPost: boolean
+): Promise<string | undefined> {
+  const cleanHandle = accountHandle
+    ? accountHandle.startsWith('@')
+      ? accountHandle
+      : `@${accountHandle}`
+    : undefined
+  const profileUrl = cleanHandle ? `https://www.tiktok.com/${cleanHandle}` : undefined
+  if (!useDirectPost || !publishId) return profileUrl
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await sleep(2000)
+    try {
+      const statusRes = await fetch('https://open.tiktokapis.com/v2/post/publish/status/fetch/', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({ publish_id: publishId }),
+      })
+      const statusJson = await statusRes.json().catch(() => ({}))
+      const rawIds = statusJson?.data?.publicaly_available_post_id
+      const videoId = Array.isArray(rawIds)
+        ? rawIds[0]
+        : typeof rawIds === 'string' || typeof rawIds === 'number'
+        ? rawIds
+        : null
+      if (videoId && cleanHandle) {
+        return `https://www.tiktok.com/${cleanHandle}/video/${String(videoId)}`
+      }
+      const statusStr = String(statusJson?.data?.status || '').toUpperCase()
+      if (statusStr === 'FAILED') break
+    } catch {}
+  }
+  return profileUrl
+}
+
 async function publishToTikTok(
   conn: SocialConnectionRow,
   post: PublishPostInput,
@@ -1299,11 +1390,16 @@ async function publishToTikTok(
       }
     }
 
+    const tikTokUrl = await resolveTikTokPublishedUrl(
+      token,
+      pullData?.data?.publish_id,
+      conn.account_handle,
+      useDirectPost
+    )
+
     return {
       state: useDirectPost ? 'live' : 'dispatched',
-      url: conn.account_handle
-        ? `https://www.tiktok.com/${conn.account_handle.startsWith('@') ? conn.account_handle : `@${conn.account_handle}`}`
-        : undefined,
+      url: tikTokUrl,
       note: useDirectPost
         ? `Published directly to TikTok from Cloudflare R2 (${conn.account_name})`
         : `Sent to TikTok Inbox/Drafts via Cloudflare R2 (${conn.account_name}) — open TikTok notifications to publish`,
@@ -1406,11 +1502,16 @@ async function publishToTikTok(
     }
   }
 
+  const tikTokUrl = await resolveTikTokPublishedUrl(
+    token,
+    data?.data?.publish_id,
+    conn.account_handle,
+    useDirectPost
+  )
+
   return {
     state: useDirectPost ? 'live' : 'dispatched',
-    url: conn.account_handle
-      ? `https://www.tiktok.com/${conn.account_handle.startsWith('@') ? conn.account_handle : `@${conn.account_handle}`}`
-      : undefined,
+    url: tikTokUrl,
     note: useDirectPost
       ? `Uploaded directly to TikTok (${conn.account_name})`
       : `Sent to TikTok Inbox/Drafts (${conn.account_name}) — open TikTok app notifications to publish`,
