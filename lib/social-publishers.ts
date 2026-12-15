@@ -1504,31 +1504,40 @@ async function publishToTikTok(
     const pullData = await pullRes.json().catch(() => ({}))
 
     if (!pullRes.ok || (pullData.error && pullData.error.code !== 'ok')) {
+      const pullErrCode = String(pullData?.error?.code || '').toLowerCase()
+      const pullErrMsg = String(pullData?.error?.message || '')
+      const isUrlOwnershipError =
+        pullErrCode === 'url_ownership_unverified' ||
+        /url ownership|pull_from_url|verify.*domain/i.test(pullErrMsg)
+
+      if (!isUrlOwnershipError) {
+        return {
+          state: 'failed',
+          note: pullErrMsg || `TikTok Pull-from-URL failed (HTTP ${pullRes.status}).`,
+          updated_at: now,
+        }
+      }
+      // Fall through to chunked FILE_UPLOAD when TikTok has not yet activated URL ownership for this domain
+    } else {
+      const tikTokUrl = await resolveTikTokPublishedUrl(
+        token,
+        pullData?.data?.publish_id,
+        conn.account_handle,
+        useDirectPost
+      )
+
       return {
-        state: 'failed',
-        note: pullData?.error?.message || `TikTok Pull-from-URL failed (HTTP ${pullRes.status}).`,
+        state: useDirectPost ? 'live' : 'dispatched',
+        url: tikTokUrl,
+        note: useDirectPost
+          ? `Published directly to TikTok from Cloudflare R2 (${conn.account_name})`
+          : `Sent to TikTok Inbox/Drafts via Cloudflare R2 (${conn.account_name}) — open TikTok notifications to publish`,
         updated_at: now,
       }
     }
-
-    const tikTokUrl = await resolveTikTokPublishedUrl(
-      token,
-      pullData?.data?.publish_id,
-      conn.account_handle,
-      useDirectPost
-    )
-
-    return {
-      state: useDirectPost ? 'live' : 'dispatched',
-      url: tikTokUrl,
-      note: useDirectPost
-        ? `Published directly to TikTok from Cloudflare R2 (${conn.account_name})`
-        : `Sent to TikTok Inbox/Drafts via Cloudflare R2 (${conn.account_name}) — open TikTok notifications to publish`,
-      updated_at: now,
-    }
   }
 
-  // Fallback for non-R2 videos (e.g. Supabase Storage <= 50 MB): stream via TikTok FILE_UPLOAD over HTTP/1.1
+  // Fallback for non-R2 videos or unverified PULL_FROM_URL domains: stream via TikTok chunked FILE_UPLOAD over HTTP/1.1
   const videoRes = await fetch(firstVideo.url)
   if (!videoRes.ok) {
     return {
@@ -1539,18 +1548,31 @@ async function publishToTikTok(
   }
   const videoBytes = await videoRes.arrayBuffer()
   const videoSize = videoBytes.byteLength
+  if (videoSize === 0) {
+    return {
+      state: 'failed',
+      note: 'Uploaded video file is empty.',
+      updated_at: now,
+    }
+  }
   const mimeType = firstVideo.mime_type || 'video/mp4'
+
+  const MAX_SINGLE_CHUNK = 64 * 1024 * 1024 // 64 MB TikTok max standard chunk
+  const MULTI_CHUNK_SIZE = 10 * 1024 * 1024 // 10 MB per chunk (between 5 MB min & 64 MB max)
+  const chunkSize = videoSize <= MAX_SINGLE_CHUNK ? videoSize : MULTI_CHUNK_SIZE
+  const totalChunkCount =
+    videoSize <= MAX_SINGLE_CHUNK ? 1 : Math.max(1, Math.floor(videoSize / chunkSize))
 
   const sourceInfo = {
     source: 'FILE_UPLOAD',
     video_size: videoSize,
-    chunk_size: videoSize,
-    total_chunk_count: 1,
+    chunk_size: chunkSize,
+    total_chunk_count: totalChunkCount,
   }
 
   const payload = useDirectPost
     ? {
-        post_info: buildTikTokPostInfo('SELF_ONLY'),
+        post_info: buildTikTokPostInfo('PUBLIC_TO_EVERYONE'),
         source_info: sourceInfo,
       }
     : {
@@ -1575,9 +1597,15 @@ async function publishToTikTok(
     }
   }
 
-  // Step 2: PUT the video binary directly to TikTok's signed upload_url over strict HTTP/1.1 (with retry on transient 502/503)
+  // Step 2: PUT video chunks sequentially to TikTok's signed upload_url over strict HTTP/1.1 (with retry on transient 502/503/504)
   const videoBuffer = Buffer.from(videoBytes)
-  const putTikTokBinary = (targetUrl: string): Promise<{ status: number; body: string }> =>
+  const putTikTokChunk = (
+    targetUrl: string,
+    chunkBuf: Buffer,
+    start: number,
+    end: number,
+    totalSize: number
+  ): Promise<{ status: number; body: string }> =>
     new Promise((resolve, reject) => {
       const parsedUrl = new URL(targetUrl)
       const req = https.request(
@@ -1588,8 +1616,8 @@ async function publishToTikTok(
           method: 'PUT',
           headers: {
             'Content-Type': mimeType,
-            'Content-Length': videoBuffer.length,
-            'Content-Range': `bytes 0-${videoBuffer.length - 1}/${videoBuffer.length}`,
+            'Content-Length': chunkBuf.length,
+            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
           },
         },
         (resp) => {
@@ -1603,23 +1631,29 @@ async function publishToTikTok(
         }
       )
       req.on('error', reject)
-      req.write(videoBuffer)
+      req.write(chunkBuf)
       req.end()
     })
 
-  let putResult = { status: 0, body: '' }
-  for (let attempt = 0; attempt < 3; attempt++) {
-    putResult = await putTikTokBinary(data.data.upload_url)
-    if (putResult.status >= 200 && putResult.status < 300) break
-    if (putResult.status !== 502 && putResult.status !== 503 && putResult.status !== 504) break
-    await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)))
-  }
+  for (let chunkIdx = 0; chunkIdx < totalChunkCount; chunkIdx += 1) {
+    const start = chunkIdx * chunkSize
+    const end = chunkIdx === totalChunkCount - 1 ? videoSize - 1 : start + chunkSize - 1
+    const chunkBuf = videoBuffer.subarray(start, end + 1)
 
-  if (putResult.status < 200 || putResult.status >= 300) {
-    return {
-      state: 'failed',
-      note: `TikTok binary video upload failed (HTTP ${putResult.status})${putResult.body ? `: ${putResult.body.slice(0, 140)}` : ''}`,
-      updated_at: now,
+    let putResult = { status: 0, body: '' }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      putResult = await putTikTokChunk(data.data.upload_url, chunkBuf, start, end, videoSize)
+      if (putResult.status >= 200 && putResult.status < 300) break
+      if (putResult.status !== 502 && putResult.status !== 503 && putResult.status !== 504) break
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)))
+    }
+
+    if (putResult.status < 200 || putResult.status >= 300) {
+      return {
+        state: 'failed',
+        note: `TikTok binary video upload failed on chunk ${chunkIdx + 1}/${totalChunkCount} (HTTP ${putResult.status})${putResult.body ? `: ${putResult.body.slice(0, 140)}` : ''}`,
+        updated_at: now,
+      }
     }
   }
 
@@ -1657,23 +1691,51 @@ async function publishToWhatsAppStatus(
   }
 
   const firstMedia = post.media_files.find((f) => f.kind === 'image' || f.kind === 'video')
+  const fullCaption = buildFullCopy(post).slice(0, 700)
+  const isEvolutionApi = /\/message\/sendstatus/i.test(gatewayUrl)
+
+  const headers: Record<string, string> = isEvolutionApi
+    ? {
+        apikey: token,
+        'Content-Type': 'application/json',
+      }
+    : {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      }
+
+  const body = isEvolutionApi
+    ? firstMedia
+      ? {
+          type: firstMedia.kind,
+          content: firstMedia.url,
+          caption: fullCaption,
+          allContacts: true,
+        }
+      : {
+          type: 'text',
+          content: fullCaption,
+          backgroundColor: '#0B141A',
+          font: 1,
+          allContacts: true,
+        }
+    : {
+        caption: fullCaption,
+        media: firstMedia?.url,
+        media_type: firstMedia?.kind || 'text',
+      }
+
   const res = await fetch(gatewayUrl, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      caption: buildFullCopy(post).slice(0, 700),
-      media: firstMedia?.url,
-      media_type: firstMedia?.kind || 'text',
-    }),
+    headers,
+    body: JSON.stringify(body),
   })
 
   if (!res.ok) {
+    const errText = await res.text().catch(() => '')
     return {
       state: 'failed',
-      note: `WhatsApp Status gateway error (${res.status}).`,
+      note: `WhatsApp Status gateway error (${res.status})${errText ? `: ${errText.slice(0, 120)}` : '.'}`,
       updated_at: now,
     }
   }
