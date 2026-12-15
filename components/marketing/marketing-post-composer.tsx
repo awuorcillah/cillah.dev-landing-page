@@ -32,6 +32,8 @@ import {
   Subtitles,
   Copy,
   SlidersHorizontal,
+  Pencil,
+  ShieldCheck,
 } from 'lucide-react'
 import {
   ACTIVE_MARKETING_CHANNELS,
@@ -49,6 +51,7 @@ import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import MarketingAiDrawer, {
   type MarketingAiDraftPayload,
 } from '@/components/marketing/marketing-ai-drawer'
+import { EditPostModal } from '@/components/marketing/edit-post-modal'
 
 interface MarketingPostComposerProps {
   organizationSlug: string
@@ -133,8 +136,9 @@ export default function MarketingPostComposer({
   const [publishMode, setPublishMode] = useState<'now' | 'schedule' | 'draft'>('now')
   const [scheduledAt, setScheduledAt] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const [queueFilter, setQueueFilter] = useState<'all' | 'published' | 'scheduled' | 'pending_approval' | 'draft'>('all')
+  const [queueFilter, setQueueFilter] = useState<'all' | 'pending_approval' | 'scheduled' | 'published'>('all')
   const [actionPostId, setActionPostId] = useState<string | null>(null)
+  const [editingPost, setEditingPost] = useState<MarketingPostRecord | null>(null)
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
 
   const includesWebsiteChannel =
@@ -697,6 +701,13 @@ export default function MarketingPostComposer({
         return
       }
       scheduledAtIso = parsedSchedule.toISOString()
+    } else if (publishMode === 'draft' && scheduledAt.trim()) {
+      const parsedSchedule = new Date(scheduledAt)
+      if (Number.isNaN(parsedSchedule.getTime())) {
+        toast.error('Please select a valid preferred date and time, or clear it.')
+        return
+      }
+      scheduledAtIso = parsedSchedule.toISOString()
     }
 
     const hasStoredVideo = mediaFiles.some((f) => f.kind === 'video')
@@ -851,7 +862,7 @@ export default function MarketingPostComposer({
           `Scheduled for ${new Date(scheduledAt).toLocaleString()} across ${selectedChannels.length} channel${selectedChannels.length > 1 ? 's' : ''}.`
         )
       } else {
-        toast.success('Saved as draft.')
+        toast.success('Submitted for approval! Waiting for a Marketing Admin to review and approve.')
       }
 
       resetForm()
@@ -867,7 +878,7 @@ export default function MarketingPostComposer({
 
   const handleQueueAction = async (
     postId: string,
-    action: 'approve_and_publish' | 'publish_now' | 'move_to_draft'
+    action: 'approve_and_publish' | 'approve_and_schedule' | 'publish_now' | 'move_to_draft'
   ) => {
     setActionPostId(postId)
     try {
@@ -887,7 +898,9 @@ export default function MarketingPostComposer({
       }
       toast.success(
         action === 'move_to_draft'
-          ? 'Moved back to drafts.'
+          ? 'Moved back to Awaiting Approval.'
+          : action === 'approve_and_schedule'
+          ? 'Post approved and scheduled!'
           : json.publishingAsync
           ? 'Publishing started in the background — watch live channel statuses below.'
           : 'Post published successfully!'
@@ -979,13 +992,21 @@ export default function MarketingPostComposer({
     }
   }
 
-  const filteredQueue = posts.filter((p) =>
-    queueFilter === 'all' ? true : p.status === queueFilter
-  )
+  const awaitingApprovalCount = posts.filter(
+    (p) => p.status === 'pending_approval' || p.status === 'draft'
+  ).length
+
+  const filteredQueue = posts.filter((p) => {
+    if (queueFilter === 'all') return true
+    if (queueFilter === 'pending_approval') {
+      return p.status === 'pending_approval' || p.status === 'draft'
+    }
+    return p.status === queueFilter
+  })
 
   const submitButtonLabel = () => {
     if (!permissions.canUploadAndDraft) return 'Insights-Only Role (Locked)'
-    if (publishMode === 'draft') return 'Save Draft'
+    if (publishMode === 'draft') return 'Submit for Approval'
     if (!permissions.canPublishDirectly) return 'Submit for Admin Approval'
     if (publishMode === 'schedule') {
       return `Schedule to ${selectedChannels.length} Channel${selectedChannels.length === 1 ? '' : 's'}`
@@ -1747,16 +1768,16 @@ export default function MarketingPostComposer({
               onClick={() => setPublishMode('draft')}
               className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
                 publishMode === 'draft'
-                  ? 'border-slate-500 bg-slate-800/70 ring-1 ring-slate-500/40'
+                  ? 'border-amber-500 bg-amber-500/15 ring-1 ring-amber-500/40'
                   : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
               }`}
             >
               <div className="flex items-center gap-2 text-sm font-bold text-white">
-                <Save className="w-4 h-4 text-slate-300" />
-                <span>Save as Draft</span>
+                <ShieldCheck className="w-4 h-4 text-amber-400" />
+                <span>Awaiting Approval</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                Store assets &amp; copy to finish later.
+                Upload finished content and hold it for Marketing Admin approval.
               </p>
             </button>
           </div>
@@ -1774,6 +1795,37 @@ export default function MarketingPostComposer({
                 onChange={(e) => setScheduledAt(e.target.value)}
                 className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400"
               />
+            </div>
+          )}
+
+          {publishMode === 'draft' && (
+            <div className="rounded-xl bg-slate-950 border border-amber-500/30 p-4 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 shrink-0">
+                  <Clock className="w-4 h-4" />
+                  <span>Preferred Publish Date &amp; Time (Optional — Nairobi EAT):</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="datetime-local"
+                    value={scheduledAt}
+                    onChange={(e) => setScheduledAt(e.target.value)}
+                    className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  {scheduledAt && (
+                    <button
+                      type="button"
+                      onClick={() => setScheduledAt('')}
+                      className="px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Leave blank for immediate publish on approval, or suggest a schedule slot for the Admin.
+              </p>
             </div>
           )}
 
@@ -1828,7 +1880,7 @@ export default function MarketingPostComposer({
               ) : publishMode === 'schedule' ? (
                 <CalendarClock className="w-4 h-4" />
               ) : publishMode === 'draft' ? (
-                <Save className="w-4 h-4" />
+                <ShieldCheck className="w-4 h-4" />
               ) : (
                 <Sparkles className="w-4 h-4" />
               )}
@@ -1896,23 +1948,27 @@ export default function MarketingPostComposer({
             {(
               [
                 ['all', 'All'],
-                ['published', 'Published'],
+                ['pending_approval', 'Awaiting Approval'],
                 ['scheduled', 'Scheduled'],
-                ['pending_approval', 'Pending Approval'],
-                ['draft', 'Drafts'],
+                ['published', 'Published'],
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setQueueFilter(key)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   queueFilter === key
                     ? 'bg-[#C9A66B]/20 text-[#E5C992] border border-[#C9A66B]/40'
                     : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
                 }`}
               >
-                {label}
+                <span>{label}</span>
+                {key === 'pending_approval' && awaitingApprovalCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                    {awaitingApprovalCount}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1950,32 +2006,76 @@ export default function MarketingPostComposer({
                 >
                   <div className="space-y-2 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                          post.status === 'published'
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                            : post.status === 'scheduled'
-                            ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
-                            : post.status === 'pending_approval'
-                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                            : post.status === 'failed'
-                            ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                            : 'bg-slate-800 text-slate-300 border-slate-700'
-                        }`}
-                      >
-                        {post.status === 'published' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : post.status === 'pending_approval' || post.status === 'failed' ? (
-                          <AlertCircle className="w-3 h-3" />
-                        ) : (
-                          <Clock className="w-3 h-3" />
-                        )}
-                        <span className="capitalize">{post.status.replace('_', ' ')}</span>
+                      {(() => {
+                        const isAwaiting =
+                          post.status === 'pending_approval' || post.status === 'draft'
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                              post.status === 'published'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                : post.status === 'scheduled'
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : isAwaiting
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : post.status === 'failed'
+                                ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                                : 'bg-slate-800 text-slate-300 border-slate-700'
+                            }`}
+                          >
+                            {post.status === 'published' ? (
+                              <CheckCircle2 className="w-3 h-3" />
+                            ) : post.status === 'failed' ? (
+                              <AlertCircle className="w-3 h-3" />
+                            ) : (
+                              <Clock className="w-3 h-3" />
+                            )}
+                            <span>
+                              {isAwaiting
+                                ? 'Awaiting Approval'
+                                : post.status.replace('_', ' ')}
+                            </span>
+                          </span>
+                        )
+                      })()}
+
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[11px] text-slate-300">
+                        <span className="text-slate-400">Author:</span>
+                        <span className="font-semibold text-white">
+                          {post.author_name || post.author_email}
+                        </span>
+                        {post.author_name &&
+                          post.author_email &&
+                          post.author_name.toLowerCase() !== post.author_email.toLowerCase() && (
+                            <span className="text-slate-500">({post.author_email})</span>
+                          )}
                       </span>
 
-                      <span className="text-[11px] text-slate-400">
-                        By {post.author_name || post.author_email}
-                      </span>
+                      {post.approved_by ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-300">
+                          <ShieldCheck className="w-3 h-3 shrink-0" />
+                          <span>
+                            Approved by: <strong>{post.approved_by}</strong>
+                            {post.approved_at
+                              ? ` · ${new Date(post.approved_at).toLocaleString()}`
+                              : ''}
+                          </span>
+                        </span>
+                      ) : (
+                        (post.status === 'pending_approval' || post.status === 'draft') && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>Approved by: Pending Admin Approval</span>
+                          </span>
+                        )
+                      )}
+
+                      {post.scheduled_at &&
+                        (post.status === 'pending_approval' || post.status === 'draft') && (
+                          <span className="text-[11px] text-sky-300 font-medium">
+                            Preferred slot: {new Date(post.scheduled_at).toLocaleString()}
+                          </span>
+                        )}
 
                       {post.scheduled_at && post.status === 'scheduled' && (
                         <span className="text-[11px] text-sky-300 font-medium">
@@ -2011,6 +2111,32 @@ export default function MarketingPostComposer({
                       {Array.isArray(post.media_files) && post.media_files.length > 0 && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-950 border border-slate-800 text-slate-300">
                           {post.media_files.length} attachment{post.media_files.length > 1 ? 's' : ''}
+                        </span>
+                      )}
+
+                      {Boolean(post.platform_options?.instagram?.collaborators?.length) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-pink-500/15 border border-pink-500/30 text-pink-300">
+                          <Users className="w-2.5 h-2.5" />
+                          {(post.platform_options?.instagram?.collaborators || [])
+                            .map((h) => (h.startsWith('@') ? h : `@${h}`))
+                            .join(', ')}
+                        </span>
+                      )}
+
+                      {Boolean(post.first_comment?.trim()) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-950 border border-slate-800 text-slate-300">
+                          <MessageSquarePlus className="w-2.5 h-2.5 text-[#C9A66B]" /> First comment
+                        </span>
+                      )}
+
+                      {Boolean(
+                        post.platform_options?.instagram?.cover_image_url ||
+                          post.platform_options?.facebook?.cover_image_url ||
+                          post.platform_options?.linkedin?.cover_image_url ||
+                          post.platform_options?.youtube?.thumbnail_url
+                      ) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-950 border border-slate-800 text-slate-300">
+                          <ImageIcon className="w-2.5 h-2.5 text-[#C9A66B]" /> Custom cover
                         </span>
                       )}
                     </div>
@@ -2200,18 +2326,45 @@ export default function MarketingPostComposer({
 
                   {/* Queue Action Buttons */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {post.status === 'pending_approval' && permissions.canApprove && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleQueueAction(post.id, 'approve_and_publish')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Publish
-                      </button>
-                    )}
+                    {post.status !== 'published' &&
+                      (post.status === 'scheduled'
+                        ? permissions.canSchedule
+                        : permissions.canUploadAndDraft) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setEditingPost(post)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" /> Edit
+                        </button>
+                      )}
 
-                    {(post.status === 'draft' || post.status === 'scheduled' || post.status === 'failed') &&
+                    {(post.status === 'pending_approval' || post.status === 'draft') &&
+                      permissions.canApprove && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleQueueAction(post.id, 'approve_and_publish')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Approve &amp; Publish
+                          </button>
+                          {post.scheduled_at && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleQueueAction(post.id, 'approve_and_schedule')}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 text-xs font-bold cursor-pointer"
+                            >
+                              <CalendarClock className="w-3.5 h-3.5" /> Approve &amp; Schedule
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                    {(post.status === 'scheduled' || post.status === 'failed') &&
                       permissions.canPublishDirectly && (
                         <button
                           type="button"
@@ -2241,6 +2394,14 @@ export default function MarketingPostComposer({
           </div>
         )}
       </section>
+
+      <EditPostModal
+        post={editingPost}
+        organizationSlug={organizationSlug}
+        permissions={permissions}
+        onClose={() => setEditingPost(null)}
+        onSaved={() => onPostsChanged()}
+      />
     </div>
   )
 }

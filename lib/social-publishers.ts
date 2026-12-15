@@ -1158,6 +1158,127 @@ export async function applyYouTubePostEnhancements(
   return { thumbnailApplied, commentPosted, notes }
 }
 
+export async function updateYouTubeScheduledVideo(
+  db: any,
+  organizationSlug: string,
+  videoId: string,
+  opts: {
+    title: string
+    caption: string
+    hashtags?: string | null
+    ctaUrl?: string | null
+    firstComment?: string | null
+    omitCtaFromCaption?: boolean
+    scheduledAt?: string | null
+    thumbnailUrl?: string | null
+  }
+): Promise<{ updated: boolean; notes: string[] }> {
+  const notes: string[] = []
+  let updated = false
+
+  if (!videoId) {
+    return { updated, notes }
+  }
+
+  try {
+    const { data: conn } = await db
+      .from('marketing_social_connections')
+      .select('*')
+      .eq('organization_slug', organizationSlug)
+      .eq('channel', 'youtube')
+      .eq('status', 'connected')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    if (!conn) return { updated, notes }
+
+    const token = await refreshYouTubeAccessToken(conn as SocialConnectionRow, db)
+    if (!token) return { updated, notes }
+
+    const getRes = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=${encodeURIComponent(
+        videoId
+      )}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    )
+    const getJson = await getRes.json().catch(() => ({}))
+    const existingItem = Array.isArray(getJson?.items) ? getJson.items[0] : null
+    const categoryId = String(existingItem?.snippet?.categoryId || '22')
+    const privacyStatus = String(existingItem?.status?.privacyStatus || 'private')
+
+    const fullDescription = buildFullCopy({
+      title: opts.title,
+      caption: opts.caption,
+      hashtags: opts.hashtags,
+      cta_url: opts.ctaUrl,
+      first_comment: opts.firstComment,
+      platform_options: { omit_cta_from_caption: opts.omitCtaFromCaption },
+      media_files: [],
+    }).slice(0, 5000)
+
+    const tags = (opts.hashtags || '')
+      .split(/[\s,#]+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .slice(0, 15)
+
+    const statusPayload: Record<string, any> = { privacyStatus }
+    if (privacyStatus === 'private' && opts.scheduledAt) {
+      const schedDate = new Date(opts.scheduledAt)
+      if (!Number.isNaN(schedDate.getTime()) && schedDate.getTime() > Date.now() + 60_000) {
+        statusPayload.publishAt = schedDate.toISOString()
+      }
+    }
+
+    const putRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/videos?part=snippet,status',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+        },
+        body: JSON.stringify({
+          id: videoId,
+          snippet: {
+            title: opts.title.slice(0, 100),
+            description: fullDescription,
+            tags,
+            categoryId,
+          },
+          status: statusPayload,
+        }),
+      }
+    )
+
+    if (putRes.ok) {
+      updated = true
+      notes.push('YouTube video metadata synced')
+    } else {
+      const putErr = await putRes.json().catch(() => ({}))
+      const errMsg = putErr?.error?.message || `HTTP ${putRes.status}`
+      notes.push(`YouTube sync skipped (${errMsg})`)
+    }
+
+    if (opts.thumbnailUrl) {
+      const thumbRes = await applyYouTubePostEnhancements(db, organizationSlug, videoId, {
+        thumbnailUrl: opts.thumbnailUrl,
+        postComment: false,
+      })
+      if (thumbRes.notes.length > 0) {
+        notes.push(...thumbRes.notes)
+      }
+    }
+  } catch (err: any) {
+    notes.push(`YouTube sync skipped (${err?.message || 'network error'})`)
+  }
+
+  return { updated, notes }
+}
+
 async function publishToYouTube(
   conn: SocialConnectionRow,
   post: PublishPostInput,

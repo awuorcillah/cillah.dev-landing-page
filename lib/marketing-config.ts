@@ -325,7 +325,7 @@ export const MARKETING_ROLE_TIERS: Record<MarketingRoleTier, RoleTierPermissions
     tier: 'marketing_admin',
     label: 'Marketing Admin',
     shortLabel: 'Admin',
-    description: 'Full access: publish now, schedule, approve drafts, manage team roles & view all insights.',
+    description: 'Full access: publish now, schedule, approve posts awaiting approval, manage team roles & view all insights.',
     badgeClass: 'bg-[#C9A66B]/20 text-[#E5C992] border-[#C9A66B]/40',
     canViewInsights: true,
     canUploadAndDraft: true,

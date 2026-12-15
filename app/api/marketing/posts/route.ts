@@ -17,6 +17,7 @@ import {
   dispatchToConnectedSocialChannels,
   applyYouTubePostEnhancements,
   extractYouTubeVideoId,
+  updateYouTubeScheduledVideo,
 } from '@/lib/social-publishers'
 
 export const maxDuration = 300
@@ -118,9 +119,40 @@ const createPostSchema = z.object({
 
 const patchPostSchema = z.object({
   id: z.string().uuid(),
-  action: z.enum(['approve_and_publish', 'approve_and_schedule', 'publish_now', 'move_to_draft']),
+  action: z.enum([
+    'approve_and_publish',
+    'approve_and_schedule',
+    'publish_now',
+    'move_to_draft',
+    'update_content',
+  ]),
   scheduled_at: z.string().nullable().optional(),
+  title: z.string().trim().min(2, 'Please provide a post title or headline').max(220).optional(),
+  caption: z.string().trim().min(3, 'Please write your caption or content').optional(),
+  hashtags: z.string().nullable().optional(),
+  cta_url: z.string().nullable().optional(),
+  first_comment: z.string().max(2200).nullable().optional(),
+  platform_options: platformOptionsSchema.nullable().optional(),
+  channels: z
+    .array(z.string())
+    .min(1, 'Select at least one publishing channel')
+    .refine(
+      (list) => list.every((ch) => validChannelIds.includes(ch as MarketingChannelId)),
+      'One or more selected channels are not supported'
+    )
+    .optional(),
+  media_files: z.array(mediaFileSchema).optional(),
+  website_featured: z.boolean().optional(),
 })
+
+function formatApproverIdentity(fullName?: string | null, email?: string | null): string | null {
+  const cleanName = (fullName || '').trim()
+  const cleanEmail = (email || '').trim()
+  if (cleanName && cleanEmail && cleanName.toLowerCase() !== cleanEmail.toLowerCase()) {
+    return `${cleanName} (${cleanEmail})`
+  }
+  return cleanName || cleanEmail || null
+}
 
 function buildChannelStatuses(
   channels: string[],
@@ -432,11 +464,11 @@ export async function POST(request: NextRequest) {
 
     // Server-side RBAC enforcement:
     // Content Creators cannot directly publish or schedule — automatically routed to pending_approval
-    let finalStatus: MarketingPostStatus = 'draft'
+    let finalStatus: MarketingPostStatus = 'pending_approval'
     let roleNotice: string | null = null
 
     if (input.publish_mode === 'draft') {
-      finalStatus = 'draft'
+      finalStatus = 'pending_approval'
     } else if (input.publish_mode === 'now') {
       if (context.permissions.canPublishDirectly) {
         finalStatus = 'published'
@@ -449,7 +481,20 @@ export async function POST(request: NextRequest) {
         finalStatus = 'scheduled'
       } else {
         finalStatus = 'pending_approval'
-        roleNotice = 'Scheduled draft submitted for Marketing Admin approval.'
+        roleNotice = 'Scheduled post submitted for Marketing Admin approval.'
+      }
+    }
+
+    let parsedScheduledAtIso: string | null = null
+    if (input.scheduled_at && input.scheduled_at.trim()) {
+      const d = new Date(input.scheduled_at)
+      if (!Number.isNaN(d.getTime())) {
+        parsedScheduledAtIso = d.toISOString()
+      } else if (input.publish_mode === 'schedule') {
+        return NextResponse.json(
+          { error: 'Please select a valid date and time for your scheduled post.' },
+          { status: 400 }
+        )
       }
     }
 
@@ -495,9 +540,12 @@ export async function POST(request: NextRequest) {
       media_files: input.media_files,
       status: finalStatus,
       publish_mode: input.publish_mode,
-      scheduled_at: input.scheduled_at ? new Date(input.scheduled_at).toISOString() : null,
+      scheduled_at: parsedScheduledAtIso,
       published_at: finalStatus === 'published' ? nowIso : null,
-      approved_by: finalStatus === 'published' || finalStatus === 'scheduled' ? context.email : null,
+      approved_by:
+        finalStatus === 'published' || finalStatus === 'scheduled'
+          ? formatApproverIdentity(context.fullName, context.email)
+          : null,
       approved_at: finalStatus === 'published' || finalStatus === 'scheduled' ? nowIso : null,
       website_slug: websiteSlug,
       website_teaser:
@@ -633,10 +681,179 @@ export async function PATCH(request: NextRequest) {
       .from('marketing_posts')
       .select('*')
       .eq('id', id)
+      .eq('organization_slug', orgSlug)
       .single()
 
     if (fetchError || !existing) {
       return NextResponse.json({ error: 'Post not found.' }, { status: 404 })
+    }
+
+    if (action === 'update_content') {
+      if (existing.status === 'published') {
+        return NextResponse.json(
+          { error: 'Published posts cannot be edited.' },
+          { status: 400 }
+        )
+      }
+
+      if (!context.permissions.canUploadAndDraft) {
+        return NextResponse.json(
+          { error: `Role "${context.permissions.label}" cannot edit posts.` },
+          { status: 403 }
+        )
+      }
+
+      if (existing.status === 'scheduled' && !context.permissions.canSchedule) {
+        return NextResponse.json(
+          { error: 'Only Marketing Admins or Publishers can edit scheduled posts.' },
+          { status: 403 }
+        )
+      }
+
+      if (existing.status !== 'scheduled') {
+        const isOwner = existing.author_email?.toLowerCase() === context.email
+        if (
+          !isOwner &&
+          !context.permissions.canPublishDirectly &&
+          !context.permissions.canApprove
+        ) {
+          return NextResponse.json(
+            { error: 'You do not have permission to edit this post.' },
+            { status: 403 }
+          )
+        }
+      }
+
+      const data = parsed.data
+      const nowIso = new Date().toISOString()
+      const nextTitle = data.title !== undefined ? data.title : existing.title
+      const nextCaption = data.caption !== undefined ? data.caption : existing.caption
+      const nextHashtags =
+        data.hashtags !== undefined ? (data.hashtags?.trim() || null) : existing.hashtags
+      const nextCtaUrl =
+        data.cta_url !== undefined ? (data.cta_url?.trim() || null) : existing.cta_url
+      const nextFirstComment =
+        data.first_comment !== undefined
+          ? (data.first_comment?.trim() || null)
+          : existing.first_comment
+      const nextPlatformOptions =
+        data.platform_options !== undefined
+          ? (data.platform_options ?? {})
+          : (existing.platform_options ?? {})
+      const nextChannels: string[] =
+        data.channels !== undefined
+          ? data.channels
+          : Array.isArray(existing.channels)
+          ? existing.channels
+          : []
+      const nextMediaFiles =
+        data.media_files !== undefined
+          ? data.media_files
+          : Array.isArray(existing.media_files)
+          ? existing.media_files
+          : []
+      const nextWebsiteFeatured =
+        data.website_featured !== undefined
+          ? data.website_featured
+          : Boolean(existing.website_featured)
+
+      let nextScheduledAt: string | null = existing.scheduled_at || null
+      if (scheduled_at !== undefined) {
+        if (scheduled_at && scheduled_at.trim()) {
+          const parsedDate = new Date(scheduled_at)
+          if (Number.isNaN(parsedDate.getTime())) {
+            return NextResponse.json(
+              { error: 'Please select a valid date and time for your scheduled post.' },
+              { status: 400 }
+            )
+          }
+          nextScheduledAt = parsedDate.toISOString()
+        } else if (existing.status !== 'scheduled') {
+          nextScheduledAt = null
+        }
+      }
+
+      const includesWebsite =
+        nextChannels.includes('website_articles') || nextChannels.includes('website_use_cases')
+      const nextWebsiteSlug = includesWebsite
+        ? existing.website_slug || slugifyTitle(nextTitle)
+        : existing.website_slug || null
+      const wordCount = nextCaption.trim().split(/\s+/).filter(Boolean).length
+      const nextWebsiteReadTime = includesWebsite
+        ? `${Math.max(1, Math.ceil(wordCount / 200))} min read`
+        : existing.website_read_time || '4 min read'
+      const nextWebsiteTeaser = includesWebsite
+        ? nextCaption.replace(/[#*_`>-]/g, '').replace(/\s+/g, ' ').slice(0, 155) +
+          (nextCaption.length > 155 ? '...' : '')
+        : existing.website_teaser || null
+
+      const existingStatuses: Record<string, ChannelDeliveryStatus> =
+        existing.channel_statuses || {}
+      const builtStatuses = buildChannelStatuses(
+        nextChannels,
+        existing.status as MarketingPostStatus,
+        nextWebsiteSlug,
+        Boolean(process.env.MARKETING_PUBLISH_WEBHOOK_URL)
+      )
+      for (const ch of nextChannels) {
+        if (existingStatuses[ch]?.url || existingStatuses[ch]?.state === 'live') {
+          builtStatuses[ch] = existingStatuses[ch]
+        }
+      }
+
+      const { data: updated, error: updateError } = await db
+        .from('marketing_posts')
+        .update({
+          title: nextTitle,
+          caption: nextCaption,
+          hashtags: nextHashtags,
+          cta_url: nextCtaUrl,
+          first_comment: nextFirstComment,
+          platform_options: nextPlatformOptions,
+          channels: nextChannels,
+          media_files: nextMediaFiles,
+          scheduled_at: nextScheduledAt,
+          website_slug: nextWebsiteSlug,
+          website_teaser: nextWebsiteTeaser,
+          website_read_time: nextWebsiteReadTime,
+          website_featured: nextWebsiteFeatured,
+          channel_statuses: builtStatuses,
+          updated_at: nowIso,
+        })
+        .eq('id', id)
+        .eq('organization_slug', orgSlug)
+        .select('*')
+        .single()
+
+      if (updateError) {
+        return NextResponse.json({ error: updateError.message }, { status: 500 })
+      }
+
+      let syncNotes: string[] = []
+      if (
+        existing.status === 'scheduled' &&
+        nextChannels.includes('youtube') &&
+        existingStatuses.youtube?.state === 'scheduled'
+      ) {
+        const ytVideoId = extractYouTubeVideoId(existingStatuses.youtube?.url)
+        if (ytVideoId) {
+          const prevThumbUrl = existing.platform_options?.youtube?.thumbnail_url || null
+          const nextThumbUrl = nextPlatformOptions?.youtube?.thumbnail_url || null
+          const ytSync = await updateYouTubeScheduledVideo(db, orgSlug, ytVideoId, {
+            title: nextTitle,
+            caption: nextCaption,
+            hashtags: nextHashtags,
+            ctaUrl: nextCtaUrl,
+            firstComment: nextFirstComment,
+            omitCtaFromCaption: Boolean(nextPlatformOptions?.omit_cta_from_caption),
+            scheduledAt: nextScheduledAt,
+            thumbnailUrl: nextThumbUrl && nextThumbUrl !== prevThumbUrl ? nextThumbUrl : null,
+          })
+          syncNotes = ytSync.notes
+        }
+      }
+
+      return NextResponse.json({ post: updated, syncNotes })
     }
 
     if (
@@ -645,6 +862,17 @@ export async function PATCH(request: NextRequest) {
     ) {
       return NextResponse.json(
         { error: 'Only Marketing Admins can approve pending posts.' },
+        { status: 403 }
+      )
+    }
+
+    if (
+      (existing.status === 'pending_approval' || existing.status === 'draft') &&
+      action === 'publish_now' &&
+      !context.permissions.canApprove
+    ) {
+      return NextResponse.json(
+        { error: 'Only Marketing Admins can approve and publish posts awaiting approval.' },
         { status: 403 }
       )
     }
@@ -659,24 +887,39 @@ export async function PATCH(request: NextRequest) {
     const nowIso = new Date().toISOString()
     let nextStatus: MarketingPostStatus = existing.status
     const updates: Record<string, any> = { updated_at: nowIso }
+    const approverIdentity = formatApproverIdentity(context.fullName, context.email)
 
     if (action === 'approve_and_publish' || action === 'publish_now') {
       nextStatus = 'published'
       updates.status = 'published'
       updates.published_at = nowIso
-      updates.approved_by = context.email
+      updates.approved_by = approverIdentity
       updates.approved_at = nowIso
     } else if (action === 'approve_and_schedule') {
+      const targetSchedule = scheduled_at?.trim() ? scheduled_at : existing.scheduled_at
+      if (!targetSchedule) {
+        return NextResponse.json(
+          { error: 'Set a schedule date and time before approving to schedule.' },
+          { status: 400 }
+        )
+      }
+      const parsedScheduleDate = new Date(targetSchedule)
+      if (Number.isNaN(parsedScheduleDate.getTime())) {
+        return NextResponse.json(
+          { error: 'Please select a valid schedule date and time.' },
+          { status: 400 }
+        )
+      }
       nextStatus = 'scheduled'
       updates.status = 'scheduled'
-      updates.scheduled_at = scheduled_at
-        ? new Date(scheduled_at).toISOString()
-        : existing.scheduled_at || nowIso
-      updates.approved_by = context.email
+      updates.scheduled_at = parsedScheduleDate.toISOString()
+      updates.approved_by = approverIdentity
       updates.approved_at = nowIso
     } else if (action === 'move_to_draft') {
-      nextStatus = 'draft'
-      updates.status = 'draft'
+      nextStatus = 'pending_approval'
+      updates.status = 'pending_approval'
+      updates.approved_by = null
+      updates.approved_at = null
     }
 
     const existingChannels: string[] = Array.isArray(existing.channels) ? existing.channels : []
