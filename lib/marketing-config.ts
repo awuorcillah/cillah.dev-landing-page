@@ -23,6 +23,7 @@ export type MarketingPostStatus =
   | 'draft'
   | 'pending_approval'
   | 'scheduled'
+  | 'publishing'
   | 'published'
   | 'failed'
 

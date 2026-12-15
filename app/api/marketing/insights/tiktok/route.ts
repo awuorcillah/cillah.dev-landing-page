@@ -13,6 +13,7 @@ interface TikTokVideoSummary {
   id: string
   title: string
   createTime: string
+  coverImageUrl?: string | null
   shareUrl?: string | null
   views: number
   likes: number
@@ -131,6 +132,7 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
       id: String(v.id || ''),
       title: String(v.title || 'TikTok Video'),
       createTime: ts,
+      coverImageUrl: v.cover_image_url || null,
       shareUrl: v.share_url || null,
       views,
       likes,
@@ -237,7 +239,7 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
       shares: totals.shares,
       engagements: totals.engagements,
       videosAnalyzed: videos.length,
-      recentVideos: videos.slice(0, 5),
+      recentVideos: videos.slice(0, 8),
     },
   })
 }

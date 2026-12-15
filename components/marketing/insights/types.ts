@@ -185,6 +185,16 @@ export interface YouTubeAnalyticsResponse {
     subscribersLost: number
     netSubscribers: number
     engagements: number
+    recentVideos?: {
+      id: string
+      title: string
+      publishedAt: string
+      thumbnailUrl?: string | null
+      permalink: string
+      views: number
+      likes: number
+      comments: number
+    }[]
   } | null
 }
 
@@ -212,6 +222,18 @@ export interface TikTokInsightsResponse {
     shares: number
     engagements: number
     videosAnalyzed: number
+    recentVideos?: {
+      id: string
+      title: string
+      createTime: string
+      coverImageUrl?: string | null
+      shareUrl?: string | null
+      views: number
+      likes: number
+      comments: number
+      shares: number
+      engagements: number
+    }[]
   } | null
 }
 
@@ -232,11 +254,31 @@ export interface InstagramInsightsResponse {
     mediaCount: number
   } | null
   analytics?: {
+    views?: number
     reach: number
+    shares?: number
+    saves?: number
+    profileViews?: number
     likes: number
     comments: number
     engagements: number
     postsAnalyzed: number
+    recentMedia?: {
+      id: string
+      caption: string
+      mediaType: string
+      mediaProductType?: string | null
+      thumbnailUrl?: string | null
+      timestamp: string
+      permalink?: string | null
+      views: number
+      reach: number
+      shares: number
+      saves: number
+      likes: number
+      comments: number
+      engagements: number
+    }[]
   } | null
 }
 
@@ -255,13 +297,28 @@ export interface FacebookInsightsResponse {
     followersCount: number
   } | null
   analytics?: {
+    views?: number
     reach: number
     pageViews: number
     pageEngagements: number
+    messagingConversations?: number
     likes: number
     comments: number
     shares: number
     engagements: number
     postsAnalyzed: number
+    recentPosts?: {
+      id: string
+      message: string
+      createdTime: string
+      permalinkUrl?: string | null
+      thumbnailUrl?: string | null
+      isReel?: boolean
+      views: number
+      likes: number
+      comments: number
+      shares: number
+      engagements: number
+    }[]
   } | null
 }

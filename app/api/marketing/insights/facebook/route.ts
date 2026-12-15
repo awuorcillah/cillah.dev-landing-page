@@ -11,10 +11,50 @@ interface FacebookPostSummary {
   message: string
   createdTime: string
   permalinkUrl?: string | null
+  thumbnailUrl?: string | null
+  isReel?: boolean
+  views: number
   likes: number
   comments: number
   shares: number
   engagements: number
+}
+
+async function fetchFacebookPostInsights(
+  postId: string,
+  accessToken: string
+): Promise<{ views: number; engagedUsers: number }> {
+  const tryFetch = async (metrics: string) => {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(
+        postId
+      )}/insights?metric=${metrics}&access_token=${encodeURIComponent(accessToken)}`,
+      { cache: 'no-store' }
+    ).catch(() => null)
+    if (!res) return null
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok || json?.error) return null
+    return Array.isArray(json?.data) ? json.data : []
+  }
+
+  let rows = await tryFetch('post_media_view,post_impressions_unique,post_engaged_users')
+  if (!rows) {
+    rows = await tryFetch('post_impressions_unique,post_engaged_users')
+  }
+  if (!rows) {
+    return { views: 0, engagedUsers: 0 }
+  }
+
+  let mediaViews = 0
+  let impressionsUnique = 0
+  let engagedUsers = 0
+  for (const m of rows) {
+    const val = Number(m?.values?.[0]?.value ?? 0)
+    if (m?.name === 'post_media_view') mediaViews = val
+    else if (m?.name === 'post_impressions_unique') impressionsUnique = val
+    else if (m?.name === 'post_engaged_users') engagedUsers = val
+  }
+  return { views: Math.max(mediaViews, impressionsUnique), engagedUsers }
 }
 
 async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: boolean) {
@@ -71,37 +111,56 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
   const profileUrl = `${graphBase}?fields=id,name,fan_count,followers_count,picture{url}&access_token=${encodeURIComponent(
     accessToken
   )}`
-  const postsUrl = `${graphBase}/posts?fields=id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)&limit=20&access_token=${encodeURIComponent(
+  const postsUrl = `${graphBase}/posts?fields=id,message,created_time,permalink_url,full_picture,shares,likes.summary(true),comments.summary(true)&limit=20&access_token=${encodeURIComponent(
     accessToken
   )}`
-  const primaryInsightsUrl = `${graphBase}/insights?metric=page_impressions_unique,page_post_engagements,page_views_total&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
+  const reelsUrl = `${graphBase}/video_reels?fields=id,description,created_time,permalink_url,picture,views,likes.summary(true),comments.summary(true)&limit=10&access_token=${encodeURIComponent(
+    accessToken
+  )}`
+  const primaryInsightsUrl = `${graphBase}/insights?metric=page_media_view,page_post_engagements,page_views_total&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
+    accessToken
+  )}`
+  const messagingInsightsUrl = `${graphBase}/insights?metric=page_messages_new_conversations_unique&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
     accessToken
   )}`
 
-  const [profileRes, postsRes, primaryInsightsRes] = await Promise.all([
+  const [profileRes, postsRes, reelsRes, primaryInsightsRes, messagingRes] = await Promise.all([
     fetch(profileUrl, { cache: 'no-store' }),
     fetch(postsUrl, { cache: 'no-store' }),
+    fetch(reelsUrl, { cache: 'no-store' }).catch(() => null),
     fetch(primaryInsightsUrl, { cache: 'no-store' }).catch(() => null),
+    fetch(messagingInsightsUrl, { cache: 'no-store' }).catch(() => null),
   ])
 
-  const [profileJson, postsJson, primaryInsightsJson] = await Promise.all([
+  const [profileJson, postsJson, reelsJson, primaryInsightsJson, messagingJson] = await Promise.all([
     profileRes.json().catch(() => ({})),
     postsRes.json().catch(() => ({})),
+    reelsRes ? reelsRes.json().catch(() => ({})) : Promise.resolve({}),
     primaryInsightsRes ? primaryInsightsRes.json().catch(() => ({})) : Promise.resolve({}),
+    messagingRes ? messagingRes.json().catch(() => ({})) : Promise.resolve({}),
   ])
 
   let insightsJson = primaryInsightsJson
   if (insightsJson?.error) {
-    const fallbackInsightsRes = await fetch(
-      `${graphBase}/insights?metric=page_impressions,page_post_engagements&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
+    const fallbackRes = await fetch(
+      `${graphBase}/insights?metric=page_impressions_unique,page_post_engagements,page_views_total&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
         accessToken
       )}`,
       { cache: 'no-store' }
     ).catch(() => null)
-    if (fallbackInsightsRes) {
-      const fbJson = await fallbackInsightsRes.json().catch(() => ({}))
-      if (!fbJson?.error) {
-        insightsJson = fbJson
+    const fallbackJson = fallbackRes ? await fallbackRes.json().catch(() => ({})) : {}
+    if (!fallbackJson?.error) {
+      insightsJson = fallbackJson
+    } else {
+      const minimalRes = await fetch(
+        `${graphBase}/insights?metric=page_post_engagements&period=day&since=${sinceSec}&until=${nowSec}&access_token=${encodeURIComponent(
+          accessToken
+        )}`,
+        { cache: 'no-store' }
+      ).catch(() => null)
+      const minimalJson = minimalRes ? await minimalRes.json().catch(() => ({})) : {}
+      if (!minimalJson?.error) {
+        insightsJson = minimalJson
       }
     }
   }
@@ -136,25 +195,73 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
   }
 
   const rawPosts: any[] = Array.isArray(postsJson?.data) ? postsJson.data : []
-  const posts: FacebookPostSummary[] = rawPosts.map((p) => {
+  const rawReels: any[] = Array.isArray(reelsJson?.data) ? reelsJson.data : []
+
+  // Fetch per-post insights safely for latest 8 posts
+  const perPostInsights = await Promise.all(
+    rawPosts.slice(0, 8).map((p) => fetchFacebookPostInsights(String(p.id || ''), accessToken))
+  )
+
+  const itemMap = new Map<string, FacebookPostSummary>()
+
+  rawPosts.forEach((p, idx) => {
+    const id = String(p.id || '')
+    if (!id) return
     const likes = Number(p?.likes?.summary?.total_count || 0)
     const comments = Number(p?.comments?.summary?.total_count || 0)
     const shares = Number(p?.shares?.count || 0)
-    return {
-      id: String(p.id || ''),
+    const postIns = perPostInsights[idx] || { views: 0, engagedUsers: 0 }
+    itemMap.set(id, {
+      id,
       message: String(p.message || 'Facebook Post').slice(0, 120),
       createdTime: p.created_time ? String(p.created_time) : new Date().toISOString(),
       permalinkUrl: p.permalink_url || null,
+      thumbnailUrl: p.full_picture || null,
+      isReel: false,
+      views: postIns.views,
       likes,
       comments,
       shares,
-      engagements: likes + comments + shares,
-    }
+      engagements: Math.max(likes + comments + shares, postIns.engagedUsers),
+    })
   })
+
+  for (const r of rawReels) {
+    const id = String(r.id || '')
+    if (!id) continue
+    const likes = Number(r?.likes?.summary?.total_count || 0)
+    const comments = Number(r?.comments?.summary?.total_count || 0)
+    const reelViews = Number(r.views || 0)
+    const existing = itemMap.get(id)
+    if (existing) {
+      existing.isReel = true
+      existing.views = Math.max(existing.views, reelViews)
+      existing.thumbnailUrl = existing.thumbnailUrl || r.picture || null
+      existing.permalinkUrl = existing.permalinkUrl || r.permalink_url || null
+    } else {
+      itemMap.set(id, {
+        id,
+        message: String(r.description || 'Facebook Reel').slice(0, 120),
+        createdTime: r.created_time ? String(r.created_time) : new Date().toISOString(),
+        permalinkUrl: r.permalink_url || null,
+        thumbnailUrl: r.picture || null,
+        isReel: true,
+        views: reelViews,
+        likes,
+        comments,
+        shares: 0,
+        engagements: likes + comments,
+      })
+    }
+  }
+
+  const posts = Array.from(itemMap.values()).sort((a, b) =>
+    b.createdTime.localeCompare(a.createdTime)
+  )
 
   const reachByDay = new Map<string, number>()
   const engagementsByDay = new Map<string, number>()
-  let totalReach = 0
+  let totalAccountMediaViews = 0
   let totalPageEngagements = 0
   let totalPageViews = 0
 
@@ -165,8 +272,12 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     for (const v of values) {
       const val = Number(v?.value || 0)
       const day = v?.end_time ? String(v.end_time).slice(0, 10) : ''
-      if (name === 'page_impressions_unique' || name === 'page_impressions') {
-        totalReach += val
+      if (
+        name === 'page_media_view' ||
+        name === 'page_impressions_unique' ||
+        name === 'page_impressions'
+      ) {
+        totalAccountMediaViews += val
         if (day) reachByDay.set(day, (reachByDay.get(day) || 0) + val)
       } else if (name === 'page_post_engagements') {
         totalPageEngagements += val
@@ -177,17 +288,29 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     }
   }
 
+  let messagingConversations = 0
+  const msgRows: any[] = Array.isArray(messagingJson?.data) ? messagingJson.data : []
+  for (const metric of msgRows) {
+    const values = Array.isArray(metric?.values) ? metric.values : []
+    for (const v of values) {
+      messagingConversations += Number(v?.value || 0)
+    }
+  }
+
   const postTotals = posts.reduce(
     (acc, item) => {
+      acc.views += item.views
       acc.likes += item.likes
       acc.comments += item.comments
       acc.shares += item.shares
       acc.engagements += item.engagements
       return acc
     },
-    { likes: 0, comments: 0, shares: 0, engagements: 0 }
+    { views: 0, likes: 0, comments: 0, shares: 0, engagements: 0 }
   )
 
+  const totalViews = Math.max(totalAccountMediaViews, postTotals.views)
+  const totalReach = Math.max(totalAccountMediaViews, totalViews)
   const combinedEngagements = Math.max(postTotals.engagements, totalPageEngagements)
 
   let syncedDays = 0
@@ -195,26 +318,33 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     const today = new Date().toISOString().slice(0, 10)
     const nowIso = new Date().toISOString()
 
-    const byDate = new Map<string, { reach: number; engagements: number; likes: number; comments: number; shares: number }>()
+    const byDate = new Map<
+      string,
+      { reach: number; engagements: number; likes: number; comments: number; shares: number }
+    >()
+    const ensureDay = (day: string) => {
+      const existing = byDate.get(day)
+      if (existing) return existing
+      const created = { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
+      byDate.set(day, created)
+      return created
+    }
+
     for (const [day, dayReach] of reachByDay.entries()) {
-      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
-      cur.reach += dayReach
-      byDate.set(day, cur)
+      ensureDay(day).reach += dayReach
     }
     for (const [day, dayEng] of engagementsByDay.entries()) {
-      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
-      cur.engagements += dayEng
-      byDate.set(day, cur)
+      ensureDay(day).engagements += dayEng
     }
     for (const item of posts) {
       const day = item.createdTime.slice(0, 10)
       if (!day) continue
-      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
+      const cur = ensureDay(day)
+      cur.reach = Math.max(cur.reach, item.views)
       cur.engagements = Math.max(cur.engagements, item.engagements)
       cur.likes += item.likes
       cur.comments += item.comments
       cur.shares += item.shares
-      byDate.set(day, cur)
     }
 
     if (byDate.size === 0 && (profile.followersCount > 0 || posts.length > 0)) {
@@ -239,6 +369,7 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
         .gte('metric_date', dates[0])
         .lte('metric_date', dates[dates.length - 1])
 
+      const latestDay = dates[dates.length - 1]
       const rows = dates.map((day) => {
         const stats = byDate.get(day)!
         return {
@@ -258,6 +389,9 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
             shares: stats.shares,
             vanity_likes: stats.likes,
             vanity_comments: stats.comments,
+            ...(day === latestDay && messagingConversations > 0
+              ? { story_replies_dms: messagingConversations }
+              : {}),
           },
           updated_at: nowIso,
         }
@@ -275,15 +409,17 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     profile,
     warning: insightsJson?.error?.message || postsErr || null,
     analytics: {
+      views: totalViews,
       reach: totalReach,
       pageViews: totalPageViews,
       pageEngagements: totalPageEngagements,
+      messagingConversations,
       likes: postTotals.likes,
       comments: postTotals.comments,
       shares: postTotals.shares,
       engagements: combinedEngagements,
       postsAnalyzed: posts.length,
-      recentPosts: posts.slice(0, 5),
+      recentPosts: posts.slice(0, 8),
     },
   })
 }

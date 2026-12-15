@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   UserPlus,
   Eye,
+  ExternalLink,
+  Film,
 } from 'lucide-react'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import { CHANNEL_PLAYBOOK_META, type InsightsChannelId } from '@/lib/marketing-insights-config'
@@ -37,6 +39,82 @@ function formatWatchMinutes(minutes: number): string {
   const m = Math.max(0, Math.round(minutes || 0))
   if (m >= 60) return `${(m / 60).toFixed(1)} hrs`
   return `${m.toLocaleString()} min`
+}
+
+interface ContentItemRow {
+  id: string
+  title: string
+  date: string
+  thumbnailUrl?: string | null
+  url?: string | null
+  views: number
+  shares?: number
+  saves?: number
+  likes?: number
+  comments?: number
+}
+
+function RecentContentList({ items }: { items: ContentItemRow[] }) {
+  if (!items || items.length === 0) return null
+
+  return (
+    <div className="pt-3 border-t border-slate-800/70 space-y-2">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        Recent Content ({items.length})
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="flex items-center gap-3 rounded-xl bg-slate-950/80 border border-slate-800/90 p-2.5 min-w-0"
+          >
+            {item.thumbnailUrl ? (
+              <img
+                src={item.thumbnailUrl}
+                alt={item.title}
+                className="w-11 h-11 rounded-lg object-cover border border-slate-800 shrink-0"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                <Film className="w-4 h-4 text-slate-500" />
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-white truncate">{item.title}</p>
+                {item.url && (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-slate-400 hover:text-[#E5C992] shrink-0"
+                    title="Open post"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400 mt-1">
+                <span>{item.date ? item.date.slice(0, 10) : ''}</span>
+                <span className="text-white font-semibold">
+                  {item.views.toLocaleString()} views
+                </span>
+                {typeof item.shares === 'number' && item.shares > 0 && (
+                  <span className="text-sky-300 font-semibold">{item.shares} shares</span>
+                )}
+                {typeof item.saves === 'number' && item.saves > 0 && (
+                  <span className="text-[#E5C992] font-semibold">{item.saves} saves</span>
+                )}
+                <span>
+                  {(item.likes || 0).toLocaleString()} likes · {(item.comments || 0).toLocaleString()} cmts
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function IgnoredNoiseFootnote({
@@ -201,26 +279,17 @@ export function ChannelSignalPanels({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <BenchmarkGauge
-              label="Swipe Rate"
-              value={ytRow.signals.avgSwipeRatePct}
-              target={70}
-              sublabel="Viewed vs swiped"
-            />
-            <BenchmarkGauge
-              label="Audience Retention"
-              value={
-                ytRow.signals.avgRetentionPct ||
-                ytData?.analytics?.averageViewPercentage ||
-                0
-              }
-              target={80}
-              sublabel="Watched to end"
-            />
-          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+                <span>Views</span>
+                <Eye className="w-3.5 h-3.5 text-red-400" />
+              </div>
+              <p className="text-lg font-black text-white mt-1.5">
+                {Math.max(ytRow.reach, ytData?.analytics?.views || 0).toLocaleString()}
+              </p>
+            </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
                 <span>Watch Time</span>
@@ -244,7 +313,18 @@ export function ChannelSignalPanels({
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>New Subscribers</span>
+                <span>Avg Retention</span>
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+              </div>
+              <p className="text-lg font-black text-white mt-1.5">
+                {(ytRow.signals.avgRetentionPct || ytData?.analytics?.averageViewPercentage || 0)}%
+              </p>
+              <p className="text-[10px] text-slate-500 mt-0.5">Target: 80%</p>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
+                <span>Subscribers</span>
                 <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <p className="text-lg font-black text-emerald-400 mt-1.5">
@@ -254,20 +334,12 @@ export function ChannelSignalPanels({
                   ytData?.analytics?.netSubscribers || 0
                 ).toLocaleString()}
               </p>
-            </div>
-
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Community Posts</span>
-                <MessageCircle className="w-3.5 h-3.5 text-sky-400" />
-              </div>
-              <p className="text-lg font-black text-white mt-1.5">
-                {ytRow.signals.communityPostsCount}
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                {(ytData?.channel?.subscriberCount || 0).toLocaleString()} total
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Target: 2–3/wk</p>
             </div>
 
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
                 <span>Leads &amp; Calls</span>
                 <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B]" />
@@ -277,6 +349,19 @@ export function ChannelSignalPanels({
               </p>
             </div>
           </div>
+
+          <RecentContentList
+            items={(ytData?.analytics?.recentVideos || []).map((v) => ({
+              id: v.id,
+              title: v.title,
+              date: v.publishedAt,
+              thumbnailUrl: v.thumbnailUrl,
+              url: v.permalink,
+              views: v.views,
+              likes: v.likes,
+              comments: v.comments,
+            }))}
+          />
 
           <IgnoredNoiseFootnote
             label="Ignored on Shorts (Likes, Comments, Shares)"
@@ -306,7 +391,7 @@ export function ChannelSignalPanels({
               </div>
               <p className="text-[11px] text-slate-400">
                 {(igData?.profile?.followerCount || igRow.signals.followerCountSnapshot || 0).toLocaleString()} followers ·{' '}
-                {Math.max(igRow.reach, igData?.analytics?.reach || 0).toLocaleString()} reach
+                {Math.max(igRow.reach, igData?.analytics?.views || 0, igData?.analytics?.reach || 0).toLocaleString()} views
               </p>
             </div>
           </div>
@@ -318,112 +403,65 @@ export function ChannelSignalPanels({
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            {/* Reels */}
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-pink-300">
-                Reels
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-slate-400 font-semibold">Views</span>
+              <p className="text-xl font-black text-white mt-1">
+                {Math.max(igRow.reach, igData?.analytics?.views || 0).toLocaleString()}
               </p>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Swipe Rate</span>
-                  <p className="text-base font-black text-white mt-0.5">
-                    {igRow.signals.avgSwipeRatePct}%
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Retention</span>
-                  <p className="text-base font-black text-white mt-0.5">
-                    {igRow.signals.avgRetentionPct}%
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-pink-500/25 p-2.5">
-                  <span className="text-[10px] text-pink-300">Shares</span>
-                  <p className="text-base font-black text-white mt-0.5">
-                    {igRow.signals.shares.toLocaleString()}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-[#C9A66B]/30 p-2.5">
-                  <span className="text-[10px] text-[#E5C992]">Saves</span>
-                  <p className="text-base font-black text-[#E5C992] mt-0.5">
-                    {igRow.signals.saves.toLocaleString()}
-                  </p>
-                </div>
-              </div>
             </div>
-
-            {/* Stories */}
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5C992]">
-                Stories
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-slate-400 font-semibold">Reach</span>
+              <p className="text-xl font-black text-white mt-1">
+                {(igData?.analytics?.reach || igRow.reach || 0).toLocaleString()}
               </p>
-              {(() => {
-                const followers =
-                  igRow.signals.followerCountSnapshot || igData?.profile?.followerCount || 0
-                const storyPct =
-                  followers > 0 && igRow.signals.storyViews > 0
-                    ? Number(((igRow.signals.storyViews / followers) * 100).toFixed(1))
-                    : 0
-                return (
-                  <BenchmarkGauge
-                    label="Story Views"
-                    value={storyPct}
-                    target={10}
-                    sublabel={`${igRow.signals.storyViews.toLocaleString()} / ${followers.toLocaleString()} followers`}
-                  />
-                )
-              })()}
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Drop-off</span>
-                  <p className="text-sm font-black text-white mt-0.5">
-                    {igRow.signals.avgStoryDropoffPct > 0
-                      ? `${igRow.signals.avgStoryDropoffPct}%`
-                      : '—'}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-emerald-500/25 p-2.5">
-                  <span className="text-[10px] text-emerald-300">Replies → DMs</span>
-                  <p className="text-sm font-black text-emerald-400 mt-0.5">
-                    {igRow.signals.storyRepliesDms.toLocaleString()}
-                  </p>
-                </div>
-              </div>
             </div>
-
-            {/* Profile */}
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                Profile
+            <div className="rounded-xl bg-slate-950/80 border border-pink-500/25 p-3.5">
+              <span className="text-[11px] text-pink-300 font-semibold">Shares</span>
+              <p className="text-xl font-black text-white mt-1">
+                {Math.max(igRow.signals.shares, igData?.analytics?.shares || 0).toLocaleString()}
               </p>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Profile Visits</span>
-                  <p className="text-base font-black text-white mt-0.5">
-                    {igRow.signals.profileVisits.toLocaleString()}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Followers</span>
-                  <p className="text-base font-black text-emerald-400 mt-0.5">
-                    {(igData?.profile?.followerCount || igRow.signals.followerCountSnapshot || 0).toLocaleString()}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Reach</span>
-                  <p className="text-base font-black text-white mt-0.5">
-                    {Math.max(igRow.reach, igData?.analytics?.reach || 0).toLocaleString()}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-900/90 border border-emerald-500/25 p-2.5">
-                  <span className="text-[10px] text-emerald-300">Leads &amp; Calls</span>
-                  <p className="text-base font-black text-emerald-400 mt-0.5">
-                    {(igRow.leads + igRow.signals.bookedCalls).toLocaleString()}
-                  </p>
-                </div>
-              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-[#C9A66B]/30 p-3.5">
+              <span className="text-[11px] text-[#E5C992] font-semibold">Saves</span>
+              <p className="text-xl font-black text-[#E5C992] mt-1">
+                {Math.max(igRow.signals.saves, igData?.analytics?.saves || 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-sky-300 font-semibold">Profile Visits</span>
+              <p className="text-xl font-black text-white mt-1">
+                {Math.max(igRow.signals.profileVisits, igData?.analytics?.profileViews || 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-emerald-300 font-semibold">Followers</span>
+              <p className="text-xl font-black text-emerald-400 mt-1">
+                {(igData?.profile?.followerCount || igRow.signals.followerCountSnapshot || 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-emerald-500/25 p-3.5 col-span-2 sm:col-span-1">
+              <span className="text-[11px] text-emerald-300 font-semibold">Leads &amp; Calls</span>
+              <p className="text-xl font-black text-emerald-400 mt-1">
+                {(igRow.leads + igRow.signals.bookedCalls).toLocaleString()}
+              </p>
             </div>
           </div>
+
+          <RecentContentList
+            items={(igData?.analytics?.recentMedia || []).map((m) => ({
+              id: m.id,
+              title: m.caption,
+              date: m.timestamp,
+              thumbnailUrl: m.thumbnailUrl,
+              url: m.permalink,
+              views: m.views || m.reach,
+              shares: m.shares,
+              saves: m.saves,
+              likes: m.likes,
+              comments: m.comments,
+            }))}
+          />
 
           <IgnoredNoiseFootnote
             label="Muted Likes & Comments"
@@ -464,40 +502,49 @@ export function ChannelSignalPanels({
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-[#E5C992] font-semibold">Watch Time</span>
-              <p className="text-xl font-black text-white mt-1">
-                {formatWatchMinutes(ttRow.signals.watchTimeMinutes)}
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-sky-300 font-semibold">Retention</span>
-              <p className="text-xl font-black text-white mt-1">
-                {ttRow.signals.avgRetentionPct}%
-              </p>
-            </div>
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-emerald-300 font-semibold">New Followers</span>
+              <span className="text-[11px] text-emerald-300 font-semibold">Followers</span>
               <p className="text-xl font-black text-emerald-400 mt-1">
-                +{ttRow.signals.followersGained.toLocaleString()}
+                {(ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-sky-300 font-semibold">Shares</span>
+              <p className="text-xl font-black text-white mt-1">
+                {Math.max(ttRow.signals.shares, ttData?.analytics?.shares || 0).toLocaleString()}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
+              <span className="text-[11px] text-[#E5C992] font-semibold">Likes &amp; Comments</span>
+              <p className="text-xl font-black text-white mt-1">
+                {((ttData?.analytics?.likes || 0) + (ttData?.analytics?.comments || 0)).toLocaleString()}
+              </p>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                {(ttData?.analytics?.likes || 0).toLocaleString()} likes · {(ttData?.analytics?.comments || 0).toLocaleString()} cmts
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <BenchmarkGauge
-              label="Bio-Link Milestone (1,000 Followers)"
-              value={ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0}
-              target={1000}
-              unit=""
-              sublabel="Unlocks link in bio"
-            />
-            <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 flex items-center justify-between gap-3">
-              <p className="text-[11px] font-semibold text-slate-300">Comment-Reply Videos</p>
-              <span className="text-xl font-black text-cyan-300 shrink-0">
-                {ttRow.signals.commentReplyVideos}
-              </span>
-            </div>
-          </div>
+          <BenchmarkGauge
+            label="Bio-Link Milestone (1,000 Followers)"
+            value={ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0}
+            target={1000}
+            unit=""
+            sublabel="Unlocks link in bio"
+          />
+
+          <RecentContentList
+            items={(ttData?.analytics?.recentVideos || []).map((v) => ({
+              id: v.id,
+              title: v.title,
+              date: v.createTime,
+              thumbnailUrl: v.coverImageUrl,
+              url: v.shareUrl,
+              views: v.views,
+              shares: v.shares,
+              likes: v.likes,
+              comments: v.comments,
+            }))}
+          />
         </div>
       )}
 
@@ -516,16 +563,17 @@ export function ChannelSignalPanels({
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                {(fbData?.profile?.followersCount || 0).toLocaleString()} followers
+                {(fbData?.profile?.followersCount || 0).toLocaleString()} followers ·{' '}
+                {Math.max(fbRow.reach, fbData?.analytics?.views || 0, fbData?.analytics?.reach || 0).toLocaleString()} views
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-slate-400 font-semibold">Reels Retention</span>
+              <span className="text-[11px] text-slate-400 font-semibold">Views</span>
               <p className="text-xl font-black text-white mt-1">
-                {fbRow.signals.avgRetentionPct}%
+                {Math.max(fbRow.reach, fbData?.analytics?.views || 0, fbData?.analytics?.reach || 0).toLocaleString()}
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
@@ -535,21 +583,35 @@ export function ChannelSignalPanels({
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-[#E5C992] font-semibold">Repeat Views</span>
+              <span className="text-[11px] text-[#E5C992] font-semibold">Messaging Started</span>
               <p className="text-xl font-black text-white mt-1">
-                {fbRow.signals.repeatViews.toLocaleString()}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                {fbRow.signals.invitesSent.toLocaleString()} invites sent
+                {Math.max(fbRow.signals.storyRepliesDms, fbData?.analytics?.messagingConversations || 0).toLocaleString()}
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-emerald-500/30 p-3.5">
-              <span className="text-[11px] text-emerald-300 font-semibold">Quiet Conversions</span>
+              <span className="text-[11px] text-emerald-300 font-semibold">Engagements &amp; Deals</span>
               <p className="text-xl font-black text-emerald-400 mt-1">
-                {(fbRow.signals.quietConversions + fbRow.conversions + fbRow.leads).toLocaleString()}
+                {Math.max(
+                  fbRow.signals.quietConversions + fbRow.conversions + fbRow.leads,
+                  fbData?.analytics?.engagements || 0
+                ).toLocaleString()}
               </p>
             </div>
           </div>
+
+          <RecentContentList
+            items={(fbData?.analytics?.recentPosts || []).map((p) => ({
+              id: p.id,
+              title: p.message,
+              date: p.createdTime,
+              thumbnailUrl: p.thumbnailUrl,
+              url: p.permalinkUrl,
+              views: p.views,
+              shares: p.shares,
+              likes: p.likes,
+              comments: p.comments,
+            }))}
+          />
         </div>
       )}
 

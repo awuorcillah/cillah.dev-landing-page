@@ -8,6 +8,7 @@ import {
   Users,
   Bookmark,
   Eye,
+  Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
@@ -34,6 +35,7 @@ import {
 } from './insights/value-charts'
 import { ChannelSignalPanels } from './insights/channel-signal-panels'
 import { ExperimentGanttStrip } from './insights/experiment-gantt-strip'
+import { InsightsAiDrawer } from './insights/insights-ai-drawer'
 
 interface MarketingInsightsViewProps {
   organizationSlug: string
@@ -109,6 +111,7 @@ export default function MarketingInsightsView({
   const [ttData, setTtData] = useState<TikTokInsightsResponse | null>(null)
   const [igData, setIgData] = useState<InstagramInsightsResponse | null>(null)
   const [fbData, setFbData] = useState<FacebookInsightsResponse | null>(null)
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
 
   const lastSyncedRef = useRef<Record<string, number>>({})
   const requestSeqRef = useRef(0)
@@ -240,7 +243,17 @@ export default function MarketingInsightsView({
     const base = data?.channels || []
     return base.map((row) => {
       if (row.channel === 'instagram' && igData?.connected && igData.analytics) {
-        const reach = Math.max(row.reach, igData.analytics.reach || 0)
+        const reach = Math.max(
+          row.reach,
+          igData.analytics.reach || 0,
+          igData.analytics.views || 0
+        )
+        const shares = Math.max(row.signals.shares, igData.analytics.shares || 0)
+        const saves = Math.max(row.signals.saves, igData.analytics.saves || 0)
+        const profileVisits = Math.max(
+          row.signals.profileVisits,
+          igData.analytics.profileViews || 0
+        )
         const followers = Math.max(
           row.signals.followerCountSnapshot,
           igData.profile?.followerCount || 0
@@ -248,7 +261,19 @@ export default function MarketingInsightsView({
         return {
           ...row,
           reach,
-          signals: { ...row.signals, followerCountSnapshot: followers },
+          signals: {
+            ...row.signals,
+            shares,
+            saves,
+            profileVisits,
+            followerCountSnapshot: followers,
+            highIntentTotal:
+              saves +
+              shares +
+              row.signals.storyRepliesDms +
+              row.signals.highIntentComments +
+              row.signals.microYesReplies,
+          },
         }
       }
       if (row.channel === 'youtube' && ytData?.connected && ytData.analytics) {
@@ -308,18 +333,27 @@ export default function MarketingInsightsView({
         }
       }
       if (row.channel === 'facebook' && fbData?.connected && fbData.analytics) {
-        const reach = Math.max(row.reach, fbData.analytics.reach || 0)
+        const reach = Math.max(
+          row.reach,
+          fbData.analytics.reach || 0,
+          fbData.analytics.views || 0
+        )
         const shares = Math.max(row.signals.shares, fbData.analytics.shares || 0)
+        const messaging = Math.max(
+          row.signals.storyRepliesDms,
+          fbData.analytics.messagingConversations || 0
+        )
         return {
           ...row,
           reach,
           signals: {
             ...row.signals,
             shares,
+            storyRepliesDms: messaging,
             highIntentTotal:
               row.signals.saves +
               shares +
-              row.signals.storyRepliesDms +
+              messaging +
               row.signals.highIntentComments +
               row.signals.microYesReplies,
           },
@@ -396,6 +430,62 @@ export default function MarketingInsightsView({
   const activeDurationLabel =
     DURATION_OPTIONS.find((d) => d.value === range)?.label || '30 Days'
 
+  const insightsSnapshot = useMemo(() => {
+    const recentContent: Record<string, any[]> = {}
+    if ((selectedChannel === 'all' || selectedChannel === 'youtube') && ytData?.analytics?.recentVideos?.length) {
+      recentContent.youtube = ytData.analytics.recentVideos
+    }
+    if ((selectedChannel === 'all' || selectedChannel === 'instagram') && igData?.analytics?.recentMedia?.length) {
+      recentContent.instagram = igData.analytics.recentMedia
+    }
+    if ((selectedChannel === 'all' || selectedChannel === 'tiktok') && ttData?.analytics?.recentVideos?.length) {
+      recentContent.tiktok = ttData.analytics.recentVideos
+    }
+    if ((selectedChannel === 'all' || selectedChannel === 'facebook') && fbData?.analytics?.recentPosts?.length) {
+      recentContent.facebook = fbData.analytics.recentPosts
+    }
+
+    return {
+      selectedChannel: activeChannelLabel,
+      duration: activeDurationLabel,
+      totals: {
+        bookedCalls: effectiveTotals.bookedCalls,
+        wonDeals: effectiveTotals.conversions + effectiveTotals.quietConversions,
+        crmLeads: effectiveTotals.leads,
+        emailSignups: effectiveTotals.emailSignups,
+        highIntentActions: effectiveTotals.highIntent,
+        reachOrViews: effectiveTotals.reach,
+        avgRetentionPct: effectiveAvgRetention,
+      },
+      channels: effectiveFilteredRows.map((c) => ({
+        channel: c.shortLabel,
+        reachOrViews: c.reach,
+        highIntentActions: c.signals.highIntentTotal,
+        saves: c.signals.saves,
+        shares: c.signals.shares,
+        profileVisits: c.signals.profileVisits,
+        messagingConversations: c.signals.storyRepliesDms,
+        retentionPct: c.signals.avgRetentionPct,
+        leads: c.leads,
+        emailSignups: c.signals.emailSignups,
+        bookedCalls: c.signals.bookedCalls,
+        postsPublished: c.postsPublished,
+      })),
+      recentContent,
+    }
+  }, [
+    selectedChannel,
+    activeChannelLabel,
+    activeDurationLabel,
+    effectiveTotals,
+    effectiveAvgRetention,
+    effectiveFilteredRows,
+    ytData,
+    igData,
+    ttData,
+    fbData,
+  ])
+
   const LOGO_CHANNELS = new Set([
     'instagram',
     'facebook',
@@ -461,6 +551,17 @@ export default function MarketingInsightsView({
                 ))}
               </select>
             </div>
+
+            {/* Ask AI Analyst Button */}
+            <button
+              type="button"
+              onClick={() => setAiDrawerOpen(true)}
+              title="Ask ChatGPT about the numbers on your screen"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C9A66B] hover:bg-[#d8b87d] text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Ask AI</span>
+            </button>
 
             {/* Unified Sync + Refresh Button */}
             <button
@@ -653,6 +754,15 @@ export default function MarketingInsightsView({
           />
         </>
       )}
+
+      <InsightsAiDrawer
+        open={aiDrawerOpen}
+        organizationSlug={organizationSlug}
+        activeChannelLabel={activeChannelLabel}
+        activeDurationLabel={activeDurationLabel}
+        insightsSnapshot={insightsSnapshot}
+        onClose={() => setAiDrawerOpen(false)}
+      />
     </div>
   )
 }
