@@ -2,11 +2,6 @@
 
 import { useState } from 'react'
 import {
-  Youtube,
-  Instagram,
-  Film,
-  Globe,
-  Linkedin,
   PhoneCall,
   AlertCircle,
   Bookmark,
@@ -20,6 +15,7 @@ import {
   UserPlus,
   Eye,
 } from 'lucide-react'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import { CHANNEL_PLAYBOOK_META, type InsightsChannelId } from '@/lib/marketing-insights-config'
 import { BenchmarkGauge } from './value-charts'
 import type {
@@ -178,21 +174,16 @@ export function ChannelSignalPanels({
       {showYouTube && ytRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-red-500/25 p-5 space-y-4 shadow-xl">
           <div className="flex items-center gap-3 min-w-0">
-            {ytData?.channel?.avatarUrl ? (
-              <img
-                src={ytData.channel.avatarUrl}
-                alt={ytData.channel.title}
-                className="w-9 h-9 rounded-full border border-red-500/40 object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0">
-                <Youtube className="w-4 h-4 text-red-400" />
-              </div>
-            )}
+            <MarketingChannelLogo channel="youtube" className="w-9 h-9" />
             <div className="min-w-0">
-              <h4 className="text-sm font-extrabold text-white truncate">
-                {ytData?.channel?.title || 'YouTube'}
-              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-white">YouTube</h4>
+                {ytData?.channel?.title && (
+                  <span className="text-xs font-medium text-slate-400 truncate">
+                    · {ytData.channel.title}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400">
                 {ytData?.connected
                   ? `${(ytData.channel?.subscriberCount || 0).toLocaleString()} subscribers · ${(
@@ -303,21 +294,16 @@ export function ChannelSignalPanels({
       {showInstagram && igRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-pink-500/25 p-5 space-y-4 shadow-xl">
           <div className="flex items-center gap-3 min-w-0">
-            {igData?.profile?.avatarUrl ? (
-              <img
-                src={igData.profile.avatarUrl}
-                alt={igData.profile.displayName}
-                className="w-9 h-9 rounded-full border border-pink-500/40 object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-pink-500/15 border border-pink-500/30 flex items-center justify-center shrink-0">
-                <Instagram className="w-4 h-4 text-pink-400" />
-              </div>
-            )}
+            <MarketingChannelLogo channel="instagram" className="w-9 h-9" />
             <div className="min-w-0">
-              <h4 className="text-sm font-extrabold text-white truncate">
-                {igData?.profile?.username || igData?.profile?.displayName || 'Instagram'}
-              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-white">Instagram</h4>
+                {(igData?.profile?.username || igData?.profile?.displayName) && (
+                  <span className="text-xs font-medium text-slate-400 truncate">
+                    · {igData?.profile?.username || igData?.profile?.displayName}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400">
                 {(igData?.profile?.followerCount || igRow.signals.followerCountSnapshot || 0).toLocaleString()} followers ·{' '}
                 {Math.max(igRow.reach, igData?.analytics?.reach || 0).toLocaleString()} reach
@@ -454,21 +440,16 @@ export function ChannelSignalPanels({
       {showTikTok && ttRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-cyan-400/25 p-5 space-y-4 shadow-xl">
           <div className="flex items-center gap-3 min-w-0">
-            {ttData?.profile?.avatarUrl ? (
-              <img
-                src={ttData.profile.avatarUrl}
-                alt={ttData.profile.displayName}
-                className="w-9 h-9 rounded-full border border-cyan-400/40 object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
-                <Film className="w-4 h-4 text-cyan-300" />
-              </div>
-            )}
+            <MarketingChannelLogo channel="tiktok" className="w-9 h-9" />
             <div className="min-w-0">
-              <h4 className="text-sm font-extrabold text-white truncate">
-                {ttData?.profile?.displayName || 'TikTok'}
-              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-white">TikTok</h4>
+                {ttData?.profile?.displayName && (
+                  <span className="text-xs font-medium text-slate-400 truncate">
+                    · {ttData.profile.displayName}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400">
                 {(ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0).toLocaleString()} followers
               </p>
@@ -524,21 +505,16 @@ export function ChannelSignalPanels({
       {showFacebook && fbRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-blue-500/25 p-5 space-y-4 shadow-xl">
           <div className="flex items-center gap-3 min-w-0">
-            {fbData?.profile?.avatarUrl ? (
-              <img
-                src={fbData.profile.avatarUrl}
-                alt={fbData.profile.name}
-                className="w-9 h-9 rounded-full border border-blue-500/40 object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-9 h-9 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center shrink-0">
-                <Globe className="w-4 h-4 text-blue-400" />
-              </div>
-            )}
+            <MarketingChannelLogo channel="facebook" className="w-9 h-9" />
             <div className="min-w-0">
-              <h4 className="text-sm font-extrabold text-white truncate">
-                {fbData?.profile?.name || 'Facebook Page'}
-              </h4>
+              <div className="flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-extrabold text-white">Facebook</h4>
+                {fbData?.profile?.name && (
+                  <span className="text-xs font-medium text-slate-400 truncate">
+                    · {fbData.profile.name}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-400">
                 {(fbData?.profile?.followersCount || 0).toLocaleString()} followers
               </p>
@@ -581,9 +557,7 @@ export function ChannelSignalPanels({
       {showLinkedIn && liRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-sky-500/25 p-5 space-y-4 shadow-xl">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
-              <Linkedin className="w-4 h-4 text-sky-400" />
-            </div>
+            <MarketingChannelLogo channel="linkedin" className="w-9 h-9" />
             <div>
               <h4 className="text-sm font-extrabold text-white">LinkedIn</h4>
               <p className="text-[11px] text-slate-400">Saves, comments &amp; email list growth</p>

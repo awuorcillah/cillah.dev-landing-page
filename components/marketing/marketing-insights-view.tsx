@@ -10,6 +10,7 @@ import {
   Eye,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import type { RoleTierPermissions } from '@/lib/marketing-config'
 import {
   INSIGHTS_CHANNELS,
@@ -395,17 +396,30 @@ export default function MarketingInsightsView({
   const activeDurationLabel =
     DURATION_OPTIONS.find((d) => d.value === range)?.label || '30 Days'
 
+  const LOGO_CHANNELS = new Set([
+    'instagram',
+    'facebook',
+    'tiktok',
+    'linkedin',
+    'youtube',
+    'whatsapp_status',
+  ])
+
   return (
     <div className="space-y-6">
       {/* CLEAN CONTROL BAR */}
       <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 sm:p-5 shadow-xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            {activeChannelCfg && (
-              <span
-                className="w-3 h-3 rounded-full shrink-0"
-                style={{ backgroundColor: activeChannelCfg.accentHex }}
-              />
+            {selectedChannel !== 'all' && LOGO_CHANNELS.has(selectedChannel) ? (
+              <MarketingChannelLogo channel={selectedChannel} className="w-6 h-6" />
+            ) : (
+              activeChannelCfg && (
+                <span
+                  className="w-3 h-3 rounded-full shrink-0"
+                  style={{ backgroundColor: activeChannelCfg.accentHex }}
+                />
+              )
             )}
             <h3 className="text-lg font-extrabold text-white truncate">{activeChannelLabel}</h3>
           </div>
@@ -595,11 +609,15 @@ export default function MarketingInsightsView({
                         className="hover:bg-slate-800/40 transition-colors cursor-pointer"
                       >
                         <td className="py-3.5 px-4 font-bold text-white">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: row.accentHex }}
-                            />
+                          <div className="flex items-center gap-2.5">
+                            {LOGO_CHANNELS.has(row.channel) ? (
+                              <MarketingChannelLogo channel={row.channel} className="w-4 h-4" />
+                            ) : (
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: row.accentHex }}
+                              />
+                            )}
                             <span>{row.shortLabel}</span>
                           </div>
                         </td>
