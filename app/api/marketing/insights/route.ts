@@ -277,16 +277,18 @@ interface ChannelInsightRow {
 
 function getRangeCutoff(range: string): Date | null {
   const now = new Date()
-  if (range === '7d') {
-    now.setDate(now.getDate() - 7)
-    return now
+  const daysMap: Record<string, number> = {
+    '24h': 1,
+    '7d': 7,
+    '30d': 30,
+    '60d': 60,
+    '90d': 90,
+    '180d': 180,
+    '365d': 365,
   }
-  if (range === '30d') {
-    now.setDate(now.getDate() - 30)
-    return now
-  }
-  if (range === '90d') {
-    now.setDate(now.getDate() - 90)
+  const days = daysMap[range]
+  if (days) {
+    now.setDate(now.getDate() - days)
     return now
   }
   return null
@@ -307,28 +309,28 @@ function buildContextualFunnel(
 
   if (channelFilter === 'youtube') {
     return [
-      { label: 'Shorts Views / Reach', value: totals.reach, sublabel: 'Top-of-funnel impressions', color: '#38bdf8' },
-      { label: 'Hook Stop (Swipe %)', value: signals.avgSwipeRatePct, isPct: true, sublabel: 'Did the opening 1–3s stop the swipe?', color: '#C9A66B' },
-      { label: 'Attention Hold (%)', value: signals.avgRetentionPct, isPct: true, sublabel: 'Audience retention to end', color: '#a855f7' },
-      { label: 'Subscribers & Calls', value: signals.followersGained + bookedTotal, sublabel: `${signals.followersGained} net subs · ${bookedTotal} calls/won`, color: '#34d399' },
+      { label: 'Views / Reach', value: totals.reach, sublabel: 'People reached', color: '#38bdf8' },
+      { label: 'Hook Stop (%)', value: signals.avgSwipeRatePct, isPct: true, sublabel: 'Watched vs swiped away', color: '#C9A66B' },
+      { label: 'Retention (%)', value: signals.avgRetentionPct, isPct: true, sublabel: 'Watched to the end', color: '#a855f7' },
+      { label: 'Subscribers & Calls', value: signals.followersGained + bookedTotal, sublabel: `${signals.followersGained} new subs · ${bookedTotal} calls`, color: '#34d399' },
     ]
   }
 
   if (channelFilter === 'instagram') {
     return [
-      { label: 'Reels & Story Reach', value: Math.max(totals.reach, signals.storyViews), sublabel: 'Accounts reached', color: '#38bdf8' },
-      { label: 'Saves + Shares', value: signals.saves + signals.shares, sublabel: `${signals.saves} saves · ${signals.shares} shares (not likes)`, color: '#E1306C' },
-      { label: 'Story Replies → DMs', value: signals.storyRepliesDms, sublabel: 'Explicit consent into DM pipeline', color: '#C9A66B' },
-      { label: 'Qualified Leads & Calls', value: inboundTotal + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
+      { label: 'Reach', value: Math.max(totals.reach, signals.storyViews), sublabel: 'Accounts reached', color: '#38bdf8' },
+      { label: 'Saves & Shares', value: signals.saves + signals.shares, sublabel: `${signals.saves} saves · ${signals.shares} shares`, color: '#E1306C' },
+      { label: 'Story Replies → DMs', value: signals.storyRepliesDms, sublabel: 'DM conversations started', color: '#C9A66B' },
+      { label: 'Leads & Calls', value: inboundTotal + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
     ]
   }
 
   if (channelFilter === 'linkedin') {
     return [
-      { label: 'Post Reach', value: totals.reach, sublabel: '360 Brew expertise distribution', color: '#38bdf8' },
-      { label: 'Saves + Comments', value: signals.saves + signals.highIntentComments, sublabel: `${signals.saves} saves (#1 signal) · ${signals.highIntentComments} comments`, color: '#0A66C2' },
-      { label: 'Email List Signups', value: signals.emailSignups, sublabel: 'LinkedIn builds attention; Email = revenue', color: '#C9A66B' },
-      { label: 'Inbound Leads & Calls', value: totals.leads + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
+      { label: 'Post Reach', value: totals.reach, sublabel: 'People reached', color: '#38bdf8' },
+      { label: 'Saves & Comments', value: signals.saves + signals.highIntentComments, sublabel: `${signals.saves} saves · ${signals.highIntentComments} comments`, color: '#0A66C2' },
+      { label: 'Email Signups', value: signals.emailSignups, sublabel: 'Joined your email list', color: '#C9A66B' },
+      { label: 'Leads & Calls', value: totals.leads + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
     ]
   }
 
@@ -338,18 +340,18 @@ function buildContextualFunnel(
         ? Math.round((signals.outreachSent * signals.avgOpenRatePct) / 100)
         : 0
     return [
-      { label: 'Outreach Sent', value: signals.outreachSent, sublabel: `${signals.avgDeliverabilityPct || 0}% deliverability`, color: '#38bdf8' },
-      { label: 'Estimated Opens', value: estimatedOpened, sublabel: `${signals.avgOpenRatePct || 0}% open diagnostic`, color: '#C9A66B' },
-      { label: 'Micro-Yes Movement', value: signals.microYesReplies, sublabel: 'Interest, question, referral, or timed not-now', color: '#f59e0b' },
-      { label: 'Booked Decision-Maker Calls', value: bookedTotal, sublabel: `${signals.resolutionsAdvance} advanced`, color: '#34d399' },
+      { label: 'Messages Sent', value: signals.outreachSent, sublabel: `${signals.avgDeliverabilityPct || 0}% delivered`, color: '#38bdf8' },
+      { label: 'Opened', value: estimatedOpened, sublabel: `${signals.avgOpenRatePct || 0}% open rate`, color: '#C9A66B' },
+      { label: 'Positive Replies', value: signals.microYesReplies, sublabel: 'Interested replies', color: '#f59e0b' },
+      { label: 'Booked Calls', value: bookedTotal, sublabel: `${signals.resolutionsAdvance} advanced`, color: '#34d399' },
     ]
   }
 
   return [
-    { label: 'Attention & Reach', value: totals.reach, sublabel: 'Total accounts reached across channels', color: '#38bdf8' },
-    { label: 'High-Intent Signals', value: signals.highIntentTotal, sublabel: 'Saves + Shares + Story DMs + Micro-Yes (no likes)', color: '#C9A66B' },
-    { label: 'Inbound Leads & Email', value: inboundTotal, sublabel: `${totals.clicks.toLocaleString()} link clicks · ${signals.emailSignups} email signups`, color: '#a855f7' },
-    { label: 'Booked Calls & Won', value: bookedTotal, sublabel: `${signals.bookedCalls} booked calls · ${totals.conversions} won`, color: '#34d399' },
+    { label: 'Reach', value: totals.reach, sublabel: 'People reached across channels', color: '#38bdf8' },
+    { label: 'Saves, Shares & DMs', value: signals.highIntentTotal, sublabel: 'Real engagement actions', color: '#C9A66B' },
+    { label: 'Leads & Email Signups', value: inboundTotal, sublabel: `${totals.clicks.toLocaleString()} link clicks · ${signals.emailSignups} emails`, color: '#a855f7' },
+    { label: 'Booked Calls & Won', value: bookedTotal, sublabel: `${signals.bookedCalls} calls · ${totals.conversions} won`, color: '#34d399' },
   ]
 }
 

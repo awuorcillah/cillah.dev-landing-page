@@ -8,13 +8,10 @@ import {
   Globe,
   Linkedin,
   PhoneCall,
-  RefreshCw,
   AlertCircle,
   Bookmark,
-  Share2,
   MessageCircle,
   Clock,
-  Users,
   ShieldAlert,
   ChevronDown,
   ChevronUp,
@@ -22,7 +19,6 @@ import {
   CheckCircle2,
   UserPlus,
   Eye,
-  Sparkles,
 } from 'lucide-react'
 import { CHANNEL_PLAYBOOK_META, type InsightsChannelId } from '@/lib/marketing-insights-config'
 import { BenchmarkGauge } from './value-charts'
@@ -97,14 +93,6 @@ interface ChannelSignalPanelsProps {
   ttData: TikTokInsightsResponse | null
   igData: InstagramInsightsResponse | null
   fbData: FacebookInsightsResponse | null
-  syncingYt: boolean
-  syncingTt: boolean
-  syncingIg: boolean
-  syncingFb: boolean
-  onSyncYt: () => void
-  onSyncTt: () => void
-  onSyncIg: () => void
-  onSyncFb: () => void
 }
 
 export function ChannelSignalPanels({
@@ -114,14 +102,6 @@ export function ChannelSignalPanels({
   ttData,
   igData,
   fbData,
-  syncingYt,
-  syncingTt,
-  syncingIg,
-  syncingFb,
-  onSyncYt,
-  onSyncTt,
-  onSyncIg,
-  onSyncFb,
 }: ChannelSignalPanelsProps) {
   const byId = new Map(channels.map((c) => [c.channel, c]))
   const ytRow = byId.get('youtube')
@@ -194,52 +174,33 @@ export function ChannelSignalPanels({
 
   return (
     <div className="space-y-4">
-      {/* YOUTUBE SHORTS SIGNAL PANEL */}
+      {/* YOUTUBE */}
       {showYouTube && ytRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-red-500/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {ytData?.channel?.avatarUrl ? (
-                <img
-                  src={ytData.channel.avatarUrl}
-                  alt={ytData.channel.title}
-                  className="w-10 h-10 rounded-full border border-red-500/40 object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0">
-                  <Youtube className="w-5 h-5 text-red-400" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white truncate">
-                    {ytData?.channel?.title || 'YouTube (Shorts)'} — Hook &amp; Retention Read
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-300 border border-red-500/30">
-                    Role: {CHANNEL_PLAYBOOK_META.youtube.platformJob}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  {ytData?.connected
-                    ? `${(ytData.channel?.subscriberCount || 0).toLocaleString()} subscribers · ${(
-                        ytData.channel?.videoCount || 0
-                      ).toLocaleString()} videos`
-                    : 'Track strictly the 2 signals that matter: Swipe Rate (Hook) & Audience Retention (Hold).'}
-                </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {ytData?.channel?.avatarUrl ? (
+              <img
+                src={ytData.channel.avatarUrl}
+                alt={ytData.channel.title}
+                className="w-9 h-9 rounded-full border border-red-500/40 object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0">
+                <Youtube className="w-4 h-4 text-red-400" />
               </div>
-            </div>
-
-            {ytData?.connected && (
-              <button
-                type="button"
-                onClick={onSyncYt}
-                disabled={syncingYt}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingYt ? 'animate-spin' : ''}`} />
-                <span>{syncingYt ? 'Syncing...' : 'Sync YouTube'}</span>
-              </button>
             )}
+            <div className="min-w-0">
+              <h4 className="text-sm font-extrabold text-white truncate">
+                {ytData?.channel?.title || 'YouTube'}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                {ytData?.connected
+                  ? `${(ytData.channel?.subscriberCount || 0).toLocaleString()} subscribers · ${(
+                      ytData.channel?.videoCount || 0
+                    ).toLocaleString()} videos`
+                  : 'YouTube Shorts metrics'}
+              </p>
+            </div>
           </div>
 
           {ytData?.error && (
@@ -251,27 +212,27 @@ export function ChannelSignalPanels({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <BenchmarkGauge
-              label="1. Swipe Rate (Viewed vs. Swiped)"
+              label="Swipe Rate"
               value={ytRow.signals.avgSwipeRatePct}
               target={70}
-              sublabel="Hook: Did attention stop? Low = fix opening 1–3s"
+              sublabel="Viewed vs swiped"
             />
             <BenchmarkGauge
-              label="2. Audience Retention / Attention Rate"
+              label="Audience Retention"
               value={
                 ytRow.signals.avgRetentionPct ||
                 ytData?.analytics?.averageViewPercentage ||
                 0
               }
               target={80}
-              sublabel="Hold: Early drop = pacing or editing failure"
+              sublabel="Watched to end"
             />
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Watch Time (= Distribution)</span>
+                <span>Watch Time</span>
                 <Clock className="w-3.5 h-3.5 text-[#C9A66B]" />
               </div>
               <p className="text-lg font-black text-white mt-1.5">
@@ -283,16 +244,16 @@ export function ChannelSignalPanels({
                 )}
               </p>
               <p className="text-[10px] text-slate-500 mt-0.5">
-                Avg duration:{' '}
+                Avg:{' '}
                 {ytData?.analytics?.averageViewDurationSec
                   ? formatDurationSec(ytData.analytics.averageViewDurationSec)
-                  : 'Log via snapshot'}
+                  : '—'}
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Subscriber Conversion</span>
+                <span>New Subscribers</span>
                 <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <p className="text-lg font-black text-emerald-400 mt-1.5">
@@ -302,7 +263,6 @@ export function ChannelSignalPanels({
                   ytData?.analytics?.netSubscribers || 0
                 ).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Net subscribers gained</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
@@ -313,26 +273,23 @@ export function ChannelSignalPanels({
               <p className="text-lg font-black text-white mt-1.5">
                 {ytRow.signals.communityPostsCount}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Target: 2–3/week for depth</p>
+              <p className="text-[10px] text-slate-500 mt-0.5">Target: 2–3/wk</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Pipeline / Calls</span>
+                <span>Leads &amp; Calls</span>
                 <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B]" />
               </div>
               <p className="text-lg font-black text-white mt-1.5">
                 {(ytRow.leads + ytRow.signals.bookedCalls).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                {ytRow.signals.bookedCalls} booked calls · {ytRow.leads} leads
-              </p>
             </div>
           </div>
 
           <IgnoredNoiseFootnote
-            label="Muted Vanity Noise on Shorts (Likes, Comments, Shares — do not optimize)"
-            text={`${CHANNEL_PLAYBOOK_META.youtube.noiseIgnored} Stability rule: never delete underperforming Shorts or post over a VPN.`}
+            label="Ignored on Shorts (Likes, Comments, Shares)"
+            text={CHANNEL_PLAYBOOK_META.youtube.noiseIgnored}
             metrics={[
               { name: 'Likes', value: ytData?.analytics?.likes || ytRow.signals.vanityLikes },
               { name: 'Comments', value: ytData?.analytics?.comments || ytRow.signals.vanityComments },
@@ -342,48 +299,30 @@ export function ChannelSignalPanels({
         </div>
       )}
 
-      {/* INSTAGRAM 3-VIEW SIGNAL PANEL */}
+      {/* INSTAGRAM */}
       {showInstagram && igRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-pink-500/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {igData?.profile?.avatarUrl ? (
-                <img
-                  src={igData.profile.avatarUrl}
-                  alt={igData.profile.displayName}
-                  className="w-10 h-10 rounded-full border border-pink-500/40 object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-pink-500/15 border border-pink-500/30 flex items-center justify-center shrink-0">
-                  <Instagram className="w-5 h-5 text-pink-400" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white truncate">
-                    {igData?.profile?.username || igData?.profile?.displayName || 'Instagram'} — Reels, Stories &amp; DM Pipeline
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/15 text-pink-300 border border-pink-500/30">
-                    Role: {CHANNEL_PLAYBOOK_META.instagram.platformJob}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Conversion chain: Followers → Story Replies → DMs → Buyers
-                </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {igData?.profile?.avatarUrl ? (
+              <img
+                src={igData.profile.avatarUrl}
+                alt={igData.profile.displayName}
+                className="w-9 h-9 rounded-full border border-pink-500/40 object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-pink-500/15 border border-pink-500/30 flex items-center justify-center shrink-0">
+                <Instagram className="w-4 h-4 text-pink-400" />
               </div>
-            </div>
-
-            {igData?.connected && (
-              <button
-                type="button"
-                onClick={onSyncIg}
-                disabled={syncingIg}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/35 text-pink-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingIg ? 'animate-spin' : ''}`} />
-                <span>{syncingIg ? 'Syncing...' : 'Sync Instagram'}</span>
-              </button>
             )}
+            <div className="min-w-0">
+              <h4 className="text-sm font-extrabold text-white truncate">
+                {igData?.profile?.username || igData?.profile?.displayName || 'Instagram'}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                {(igData?.profile?.followerCount || igRow.signals.followerCountSnapshot || 0).toLocaleString()} followers ·{' '}
+                {Math.max(igRow.reach, igData?.analytics?.reach || 0).toLocaleString()} reach
+              </p>
+            </div>
           </div>
 
           {igData?.error && (
@@ -393,34 +332,33 @@ export function ChannelSignalPanels({
             </div>
           )}
 
-          {/* 3-View Split: Reels | Stories | Profile */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            {/* Reels 4 Metrics */}
+            {/* Reels */}
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-pink-300">
-                1. Reels (The Performance Read)
+                Reels
               </p>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Swipe Rate (Hook)</span>
+                  <span className="text-[10px] text-slate-400">Swipe Rate</span>
                   <p className="text-base font-black text-white mt-0.5">
                     {igRow.signals.avgSwipeRatePct}%
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Retention (Hold)</span>
+                  <span className="text-[10px] text-slate-400">Retention</span>
                   <p className="text-base font-black text-white mt-0.5">
                     {igRow.signals.avgRetentionPct}%
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-pink-500/25 p-2.5">
-                  <span className="text-[10px] text-pink-300">Shares (&ldquo;Worth Time&rdquo;)</span>
+                  <span className="text-[10px] text-pink-300">Shares</span>
                   <p className="text-base font-black text-white mt-0.5">
                     {igRow.signals.shares.toLocaleString()}
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-[#C9A66B]/30 p-2.5">
-                  <span className="text-[10px] text-[#E5C992]">Saves (&ldquo;Future Value&rdquo;)</span>
+                  <span className="text-[10px] text-[#E5C992]">Saves</span>
                   <p className="text-base font-black text-[#E5C992] mt-0.5">
                     {igRow.signals.saves.toLocaleString()}
                   </p>
@@ -428,10 +366,10 @@ export function ChannelSignalPanels({
               </div>
             </div>
 
-            {/* Stories 10% Benchmark + Drop-off */}
+            {/* Stories */}
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#E5C992]">
-                2. Stories (10% Health Benchmark)
+                Stories
               </p>
               {(() => {
                 const followers =
@@ -442,20 +380,20 @@ export function ChannelSignalPanels({
                     : 0
                 return (
                   <BenchmarkGauge
-                    label="Story Views vs. Followers"
+                    label="Story Views"
                     value={storyPct}
                     target={10}
-                    sublabel={`${igRow.signals.storyViews.toLocaleString()} views / ${followers.toLocaleString()} followers`}
+                    sublabel={`${igRow.signals.storyViews.toLocaleString()} / ${followers.toLocaleString()} followers`}
                   />
                 )
               })()}
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">Drop-off Clarity</span>
+                  <span className="text-[10px] text-slate-400">Drop-off</span>
                   <p className="text-sm font-black text-white mt-0.5">
                     {igRow.signals.avgStoryDropoffPct > 0
-                      ? `${igRow.signals.avgStoryDropoffPct}% drop`
-                      : 'Log drop-off'}
+                      ? `${igRow.signals.avgStoryDropoffPct}%`
+                      : '—'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-emerald-500/25 p-2.5">
@@ -467,10 +405,10 @@ export function ChannelSignalPanels({
               </div>
             </div>
 
-            {/* Profile Insights */}
+            {/* Profile */}
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-4 space-y-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                3. Profile &amp; Bio Conversion
+                Profile
               </p>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
@@ -486,13 +424,13 @@ export function ChannelSignalPanels({
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-                  <span className="text-[10px] text-slate-400">28d Reach</span>
+                  <span className="text-[10px] text-slate-400">Reach</span>
                   <p className="text-base font-black text-white mt-0.5">
                     {Math.max(igRow.reach, igData?.analytics?.reach || 0).toLocaleString()}
                   </p>
                 </div>
                 <div className="rounded-lg bg-slate-900/90 border border-emerald-500/25 p-2.5">
-                  <span className="text-[10px] text-emerald-300">DM Calls / Leads</span>
+                  <span className="text-[10px] text-emerald-300">Leads &amp; Calls</span>
                   <p className="text-base font-black text-emerald-400 mt-0.5">
                     {(igRow.leads + igRow.signals.bookedCalls).toLocaleString()}
                   </p>
@@ -502,114 +440,78 @@ export function ChannelSignalPanels({
           </div>
 
           <IgnoredNoiseFootnote
-            label="Muted Surface Signals (Views alone & Likes — Instagram is DM-driven)"
-            text={`${CHANNEL_PLAYBOOK_META.instagram.noiseIgnored} Archive flops instead of deleting; keep visual aesthetics & brand consistency high.`}
+            label="Muted Likes & Comments"
+            text={CHANNEL_PLAYBOOK_META.instagram.noiseIgnored}
             metrics={[
-              { name: 'Surface Likes', value: igData?.analytics?.likes || igRow.signals.vanityLikes },
+              { name: 'Likes', value: igData?.analytics?.likes || igRow.signals.vanityLikes },
               { name: 'Comments', value: igData?.analytics?.comments || igRow.signals.vanityComments },
             ]}
           />
         </div>
       )}
 
-      {/* TIKTOK 4 CORE METRICS + 1K BIO-LINK MILESTONE */}
+      {/* TIKTOK */}
       {showTikTok && ttRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-cyan-400/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {ttData?.profile?.avatarUrl ? (
-                <img
-                  src={ttData.profile.avatarUrl}
-                  alt={ttData.profile.displayName}
-                  className="w-10 h-10 rounded-full border border-cyan-400/40 object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
-                  <Film className="w-5 h-5 text-cyan-300" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white truncate">
-                    {ttData?.profile?.displayName || 'TikTok'} — 4 Core Signals
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-                    Role: {CHANNEL_PLAYBOOK_META.tiktok.platformJob}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Win the first 1–3 seconds · Never delete videos (set to Private to preserve delayed test waves)
-                </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {ttData?.profile?.avatarUrl ? (
+              <img
+                src={ttData.profile.avatarUrl}
+                alt={ttData.profile.displayName}
+                className="w-9 h-9 rounded-full border border-cyan-400/40 object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                <Film className="w-4 h-4 text-cyan-300" />
               </div>
-            </div>
-
-            {ttData?.connected && (
-              <button
-                type="button"
-                onClick={onSyncTt}
-                disabled={syncingTt}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingTt ? 'animate-spin' : ''}`} />
-                <span>{syncingTt ? 'Syncing...' : 'Sync TikTok'}</span>
-              </button>
             )}
+            <div className="min-w-0">
+              <h4 className="text-sm font-extrabold text-white truncate">
+                {ttData?.profile?.displayName || 'TikTok'}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                {(ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0).toLocaleString()} followers
+              </p>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-cyan-300 font-semibold">Views = Distribution</span>
+              <span className="text-[11px] text-cyan-300 font-semibold">Views</span>
               <p className="text-xl font-black text-white mt-1">
                 {Math.max(ttRow.reach, ttData?.analytics?.views || 0).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Early drop = 1–3s hook failed</p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-[#E5C992] font-semibold">Watch Time = Interest</span>
+              <span className="text-[11px] text-[#E5C992] font-semibold">Watch Time</span>
               <p className="text-xl font-black text-white mt-1">
                 {formatWatchMinutes(ttRow.signals.watchTimeMinutes)}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Signals curiosity &amp; depth</p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-sky-300 font-semibold">Retention = Execution</span>
+              <span className="text-[11px] text-sky-300 font-semibold">Retention</span>
               <p className="text-xl font-black text-white mt-1">
                 {ttRow.signals.avgRetentionPct}%
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Holding = format worked</p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-emerald-300 font-semibold">Followers = Conversion</span>
+              <span className="text-[11px] text-emerald-300 font-semibold">New Followers</span>
               <p className="text-xl font-black text-emerald-400 mt-1">
                 +{ttRow.signals.followersGained.toLocaleString()}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                {ttRow.signals.commentReplyVideos} comment-reply videos
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <BenchmarkGauge
-              label="1,000-Follower Bio-Link Unlock Milestone"
+              label="Bio-Link Milestone (1,000 Followers)"
               value={ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0}
               target={1000}
               unit=""
-              sublabel={
-                (ttData?.profile?.followerCount || ttRow.signals.followerCountSnapshot || 0) >= 1000
-                  ? 'Bio link unlocked!'
-                  : 'Unlocks clickable link in bio at 1,000 followers'
-              }
+              sublabel="Unlocks link in bio"
             />
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-300">
-                  Comment-Reply Video Accelerator
-                </p>
-                <p className="text-[10px] text-slate-400 mt-0.5">
-                  Replying to polarizing or curious comments is the #1 distribution lever.
-                </p>
-              </div>
+              <p className="text-[11px] font-semibold text-slate-300">Comment-Reply Videos</p>
               <span className="text-xl font-black text-cyan-300 shrink-0">
                 {ttRow.signals.commentReplyVideos}
               </span>
@@ -618,48 +520,29 @@ export function ChannelSignalPanels({
         </div>
       )}
 
-      {/* FACEBOOK QUIET BUYERS & REPEAT VIEWS PANEL */}
+      {/* FACEBOOK */}
       {showFacebook && fbRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-blue-500/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              {fbData?.profile?.avatarUrl ? (
-                <img
-                  src={fbData.profile.avatarUrl}
-                  alt={fbData.profile.name}
-                  className="w-10 h-10 rounded-full border border-blue-500/40 object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-10 h-10 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center shrink-0">
-                  <Globe className="w-5 h-5 text-blue-400" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white truncate">
-                    {fbData?.profile?.name || 'Facebook Page'} — Quiet Buyer &amp; Share Signals
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                    Role: {CHANNEL_PLAYBOOK_META.facebook.platformJob}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Always run on a Page (never personal profile) · Upload natively (never auto-crosspost from IG)
-                </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {fbData?.profile?.avatarUrl ? (
+              <img
+                src={fbData.profile.avatarUrl}
+                alt={fbData.profile.name}
+                className="w-9 h-9 rounded-full border border-blue-500/40 object-cover shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center shrink-0">
+                <Globe className="w-4 h-4 text-blue-400" />
               </div>
-            </div>
-
-            {fbData?.connected && (
-              <button
-                type="button"
-                onClick={onSyncFb}
-                disabled={syncingFb}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingFb ? 'animate-spin' : ''}`} />
-                <span>{syncingFb ? 'Syncing...' : 'Sync Facebook'}</span>
-              </button>
             )}
+            <div className="min-w-0">
+              <h4 className="text-sm font-extrabold text-white truncate">
+                {fbData?.profile?.name || 'Facebook Page'}
+              </h4>
+              <p className="text-[11px] text-slate-400">
+                {(fbData?.profile?.followersCount || 0).toLocaleString()} followers
+              </p>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -668,22 +551,20 @@ export function ChannelSignalPanels({
               <p className="text-xl font-black text-white mt-1">
                 {fbRow.signals.avgRetentionPct}%
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Emotion holds attention</p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <span className="text-[11px] text-blue-300 font-semibold">Shares</span>
               <p className="text-xl font-black text-white mt-1">
                 {Math.max(fbRow.signals.shares, fbData?.analytics?.shares || 0).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Users share what makes sense</p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-[#E5C992] font-semibold">Repeat Views / Return Visits</span>
+              <span className="text-[11px] text-[#E5C992] font-semibold">Repeat Views</span>
               <p className="text-xl font-black text-white mt-1">
                 {fbRow.signals.repeatViews.toLocaleString()}
               </p>
               <p className="text-[10px] text-slate-500 mt-0.5">
-                {fbRow.signals.invitesSent.toLocaleString()} / 1,000 daily invites sent
+                {fbRow.signals.invitesSent.toLocaleString()} invites sent
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-emerald-500/30 p-3.5">
@@ -691,159 +572,122 @@ export function ChannelSignalPanels({
               <p className="text-xl font-black text-emerald-400 mt-1">
                 {(fbRow.signals.quietConversions + fbRow.conversions + fbRow.leads).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">
-                Avg post dwell: {fbRow.signals.avgDwellSec}s
-              </p>
             </div>
-          </div>
-
-          <div className="rounded-xl bg-blue-500/5 border border-blue-500/20 px-4 py-2.5 text-[11px] text-blue-200/90 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-blue-400 shrink-0" />
-            <span>
-              <strong>Client Note — Low Comments ≠ Low ROI:</strong> Facebook&apos;s established buyer audience reads longer and converts quietly via DMs/forms without commenting publicly.
-            </span>
           </div>
         </div>
       )}
 
-      {/* LINKEDIN AUTHORITY -> EMAIL REVENUE PANEL */}
+      {/* LINKEDIN */}
       {showLinkedIn && liRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-sky-500/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
-                <Linkedin className="w-5 h-5 text-sky-400" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white">
-                    LinkedIn — Authority, Saves &amp; Email Conversion
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                    Role: {CHANNEL_PLAYBOOK_META.linkedin.platformJob}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  &ldquo;360 Brew&rdquo; ranks profile + posts + comments together · Personal Profiles (~65%) outperform Company Pages (~5%)
-                </p>
-              </div>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-sky-500/15 border border-sky-500/30 flex items-center justify-center shrink-0">
+              <Linkedin className="w-4 h-4 text-sky-400" />
+            </div>
+            <div>
+              <h4 className="text-sm font-extrabold text-white">LinkedIn</h4>
+              <p className="text-[11px] text-slate-400">Saves, comments &amp; email list growth</p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-xl bg-[#C9A66B]/10 border border-[#C9A66B]/40 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-[#E5C992] font-bold">
-                <span>Saves (#1 Signal)</span>
+                <span>Saves</span>
                 <Bookmark className="w-3.5 h-3.5" />
               </div>
               <p className="text-2xl font-black text-white mt-1">
                 {liRow.signals.saves.toLocaleString()}
               </p>
-              <p className="text-[10px] text-[#E5C992]/80 mt-0.5">Strongest LinkedIn signal</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Call-to-Engage Comments</span>
+                <span>Comments</span>
                 <MessageCircle className="w-3.5 h-3.5 text-sky-400" />
               </div>
               <p className="text-xl font-black text-white mt-1">
                 {liRow.signals.highIntentComments.toLocaleString()}
               </p>
               <p className="text-[10px] text-slate-500 mt-0.5">
-                +{liRow.signals.outboundComments} manual outbound
+                +{liRow.signals.outboundComments} outbound
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Read Retention (&gt;10s)</span>
+                <span>Read Retention</span>
                 <Eye className="w-3.5 h-3.5 text-purple-400" />
               </div>
               <p className="text-xl font-black text-white mt-1">
                 {liRow.signals.avgRetentionPct}%
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Hook + Hug + Open Loops</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-emerald-500/30 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-emerald-300 font-semibold">
-                <span>Email Signups (Revenue)</span>
+                <span>Email Signups</span>
                 <Mail className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <p className="text-xl font-black text-emerald-400 mt-1">
                 {liRow.signals.emailSignups.toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">Attention → Email List</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Inbound Calls / Leads</span>
+                <span>Leads &amp; Calls</span>
                 <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B]" />
               </div>
               <p className="text-xl font-black text-white mt-1">
                 {(liRow.leads + liRow.signals.bookedCalls).toLocaleString()}
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                {liRow.signals.bookedCalls} booked calls
-              </p>
             </div>
           </div>
 
           <BenchmarkGauge
-            label="Daily Connection Growth Target"
+            label="Daily Connections"
             value={liRow.signals.connectionRequestsSent}
             target={20}
             unit=""
-            sublabel="20 targeted connection requests/day expands guaranteed distribution"
+            sublabel="Target: 20/day"
           />
 
           <IgnoredNoiseFootnote
-            label="Ignored on LinkedIn (Follower count alone, Likes/Views without conversion, 'Follow me for more')"
+            label="Muted Likes & Raw Reach"
             text={CHANNEL_PLAYBOOK_META.linkedin.noiseIgnored}
             metrics={[
               { name: 'Likes', value: liRow.signals.vanityLikes },
-              { name: 'Raw Reach', value: liRow.reach },
+              { name: 'Reach', value: liRow.reach },
             ]}
           />
         </div>
       )}
 
-      {/* SELLING THE FUTURE OUTREACH PANEL (EMAIL · DMs · CALLS · IRL) */}
+      {/* OUTREACH */}
       {showOutreach && outRow && (
         <div className="rounded-2xl bg-slate-900/80 border border-amber-500/25 p-5 space-y-4 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
-                <PhoneCall className="w-5 h-5 text-amber-400" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-sm font-extrabold text-white">
-                    Selling the Future Outreach (Email · DMs · Calls · IRL)
-                  </h4>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                    North Star: Booked Decision-Maker Calls
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  &ldquo;Replies are not the goal. The goal is the conversation with the person who can decide.&rdquo;
-                </p>
-              </div>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+              <PhoneCall className="w-4 h-4 text-amber-400" />
+            </div>
+            <div>
+              <h4 className="text-sm font-extrabold text-white">
+                Outreach (Email · DMs · Calls · IRL)
+              </h4>
+              <p className="text-[11px] text-slate-400">Booked calls &amp; reply movement</p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/35 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-emerald-300 font-bold">
-                <span>Booked DM Calls</span>
+                <span>Booked Calls</span>
                 <CheckCircle2 className="w-3.5 h-3.5" />
               </div>
               <p className="text-2xl font-black text-emerald-400 mt-1">
                 {outRow.signals.bookedCalls.toLocaleString()}
               </p>
-              <p className="text-[10px] text-emerald-200/80 mt-0.5">North Star outcome</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
@@ -851,73 +695,53 @@ export function ChannelSignalPanels({
               <p className="text-xl font-black text-white mt-1">
                 {outRow.signals.avgDeliverabilityPct}%
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Check first if replies drop</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-slate-400 font-semibold">Open Rate Diagnostic</span>
+              <span className="text-[11px] text-slate-400 font-semibold">Open Rate</span>
               <p className="text-xl font-black text-white mt-1">
                 {outRow.signals.avgOpenRatePct}%
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Fix targeting, never get louder</p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-              <span className="text-[11px] text-amber-300 font-semibold">Micro-Yes Movement</span>
+              <span className="text-[11px] text-amber-300 font-semibold">Positive Replies</span>
               <p className="text-xl font-black text-white mt-1">
                 {outRow.signals.microYesReplies.toLocaleString()}
-              </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                {outRow.signals.outreachSent > 0
-                  ? `${((outRow.signals.microYesReplies / outRow.signals.outreachSent) * 100).toFixed(1)}% of ${outRow.signals.outreachSent} sent`
-                  : 'Real movement only'}
               </p>
             </div>
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
-              <span className="text-[11px] text-sky-300 font-semibold">Yes Flow &amp; Recovery</span>
+              <span className="text-[11px] text-sky-300 font-semibold">Same-Day Reply</span>
               <p className="text-xl font-black text-white mt-1">
                 {outRow.signals.avgSameDayReplyPct}%
-              </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">
-                Same-day reply · {outRow.signals.noShowsRecovered} no-shows recovered
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Day 7 Checkpoint</p>
-                <p className="text-[10px] text-slate-500">Escalate once if silent</p>
-              </div>
+              <span className="text-[11px] text-slate-400 font-semibold">Day 7 Follow-ups</span>
               <span className="text-lg font-black text-amber-300">
                 {outRow.signals.day7Escalated}
               </span>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Day 14 Checkpoint</p>
-                <p className="text-[10px] text-slate-500">Binary: Booked vs. Nurture/Close</p>
-              </div>
+              <span className="text-[11px] text-slate-400 font-semibold">Day 14 Resolved</span>
               <span className="text-lg font-black text-emerald-400">
                 {outRow.signals.day14ClosedOrNurture}
               </span>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] text-slate-400 font-semibold">Resolutions (No Drift)</p>
-                <p className="text-[10px] text-slate-500">Advance / Disqualify / Close Loop</p>
-              </div>
+              <span className="text-[11px] text-slate-400 font-semibold">No-Shows Recovered</span>
               <span className="text-lg font-black text-sky-300">
-                {outRow.signals.resolutionsAdvance} / {outRow.signals.resolutionsDisqualify} /{' '}
-                {outRow.signals.resolutionsCloseLoop}
+                {outRow.signals.noShowsRecovered}
               </span>
             </div>
           </div>
 
           <IgnoredNoiseFootnote
-            label="Explicitly Ignored in Outreach (Seen/read receipts, generic 'thanks', call length, politeness, 'vibe')"
+            label="Ignored Noise (Read receipts, generic 'thanks', vibe)"
             text={CHANNEL_PLAYBOOK_META.outreach.noiseIgnored}
           />
         </div>

@@ -26,15 +26,17 @@ interface YouTubeDailyRow {
 function getDateWindow(range: string): { startDate: string; endDate: string } {
   const end = new Date()
   const start = new Date(end)
-  if (range === '7d') {
-    start.setDate(end.getDate() - 7)
-  } else if (range === '90d') {
-    start.setDate(end.getDate() - 90)
-  } else if (range === 'all') {
-    start.setDate(end.getDate() - 365)
-  } else {
-    start.setDate(end.getDate() - 30)
+  const daysMap: Record<string, number> = {
+    '24h': 1,
+    '7d': 7,
+    '30d': 30,
+    '60d': 60,
+    '90d': 90,
+    '180d': 180,
+    '365d': 365,
+    all: 365,
   }
+  start.setDate(end.getDate() - (daysMap[range] ?? 30))
   return {
     startDate: start.toISOString().slice(0, 10),
     endDate: end.toISOString().slice(0, 10),

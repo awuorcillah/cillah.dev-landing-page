@@ -106,16 +106,11 @@ export function ConversionFunnelCard({ title, subtitle, stages }: ConversionFunn
 
   return (
     <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 shadow-xl flex flex-col justify-between">
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div>
-          <h4 className="text-sm font-bold text-white flex items-center gap-2">
-            <Filter className="w-4 h-4 text-[#C9A66B]" /> {title}
-          </h4>
-          <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
-        </div>
-        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#C9A66B]/15 text-[#E5C992] border border-[#C9A66B]/30 shrink-0">
-          Pipeline Proof
-        </span>
+      <div className="mb-4">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <Filter className="w-4 h-4 text-[#C9A66B]" /> {title}
+        </h4>
+        <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
       </div>
 
       <div className="space-y-3">
@@ -230,32 +225,25 @@ export function ValueAttributionDonut({
 
   const heading =
     mode === 'outreach_resolutions'
-      ? '3 Valid Call & Outreach Resolutions'
+      ? 'Call & Outreach Outcomes'
       : mode === 'signal_quality'
-      ? 'Commitment Signals vs. Surface Noise'
-      : 'Where Client Value Came From'
+      ? 'Real Actions vs. Likes'
+      : 'Where Leads Came From'
 
   const subtitle =
     mode === 'outreach_resolutions'
-      ? 'Positive drift = failure. Every thread resolves to Advance, Disqualify, or Close Loop.'
+      ? 'Advance, Disqualify, or Close Loop'
       : mode === 'signal_quality'
-      ? 'Saves, Shares & Story DMs carry the real weight — Likes are muted noise.'
-      : 'Attribution across Leads, Email Signups & Booked Calls by channel'
+      ? 'Saves, Shares & DMs vs. Likes'
+      : 'Leads & booked calls by channel'
 
   return (
     <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 shadow-xl flex flex-col justify-between">
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div>
-          <h4 className="text-sm font-bold text-white flex items-center gap-2">
-            <PieIcon className="w-4 h-4 text-[#C9A66B]" /> {heading}
-          </h4>
-          <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
-        </div>
-        {mode === 'outreach_resolutions' && (
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
-            No Positive Drift
-          </span>
-        )}
+      <div className="mb-3">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <PieIcon className="w-4 h-4 text-[#C9A66B]" /> {heading}
+        </h4>
+        <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
       </div>
 
       {slices.length > 0 && total > 0 ? (
@@ -333,10 +321,7 @@ export function ValueAttributionDonut({
       ) : (
         <div className="h-52 flex flex-col items-center justify-center text-center px-6 border border-dashed border-slate-800 rounded-xl bg-slate-950/50">
           <Target className="w-6 h-6 text-[#C9A66B] mb-2" />
-          <p className="text-xs font-semibold text-slate-200">No Value Attribution Slices Yet</p>
-          <p className="text-[11px] text-slate-400 mt-1 max-w-xs">
-            As CRM leads, Saves/Shares, Email signups, or Outreach resolutions are logged, the breakdown appears here.
-          </p>
+          <p className="text-xs font-semibold text-slate-200">No leads or conversions in this duration yet.</p>
         </div>
       )}
     </div>
@@ -360,14 +345,12 @@ export function MomentumAndRetentionChart({
         <div>
           <h4 className="text-sm font-bold text-white flex items-center gap-2">
             <Activity className="w-4 h-4 text-[#C9A66B]" />
-            {chartTab === 'attention'
-              ? 'Attention & Retention Curve'
-              : 'High-Intent Signals & Pipeline Value'}
+            {chartTab === 'attention' ? 'Reach & Retention' : 'Leads & Actions Over Time'}
           </h4>
           <p className="text-xs text-slate-400 mt-0.5">
             {chartTab === 'attention'
-              ? `Reach volume vs. Retention % for ${activeChannelLabel} (dual-axis prevents scale distortion)`
-              : `Saves, Shares, Story DMs, Leads & Booked Calls for ${activeChannelLabel}`}
+              ? `Daily reach and watch retention for ${activeChannelLabel}`
+              : `Saves, Shares, DMs, Leads & Calls for ${activeChannelLabel}`}
           </p>
         </div>
 
@@ -381,7 +364,7 @@ export function MomentumAndRetentionChart({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Attention &amp; Retention
+            Reach &amp; Retention
           </button>
           <button
             type="button"
@@ -392,7 +375,7 @@ export function MomentumAndRetentionChart({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Pipeline &amp; Value
+            Leads &amp; Actions
           </button>
         </div>
       </div>
@@ -484,13 +467,10 @@ export function MomentumAndRetentionChart({
           </ResponsiveContainer>
         </div>
       ) : (
-        <div className="h-64 flex flex-col items-center justify-center text-center px-6 border border-dashed border-slate-800 rounded-xl bg-slate-950/50">
-          <Sparkles className="w-7 h-7 text-[#C9A66B] mb-2" />
-          <p className="text-sm font-semibold text-slate-200">
-            Waiting for Daily Signal Snapshots
-          </p>
-          <p className="text-xs text-slate-400 mt-1 max-w-sm">
-            Use &ldquo;Log Signal Metrics&rdquo; above or sync connected channels to plot Retention % and Pipeline Value trends.
+        <div className="h-56 flex flex-col items-center justify-center text-center px-6 border border-dashed border-slate-800 rounded-xl bg-slate-950/50">
+          <Sparkles className="w-6 h-6 text-[#C9A66B] mb-2" />
+          <p className="text-xs font-semibold text-slate-200">
+            Daily trend data appears here automatically as activity comes in.
           </p>
         </div>
       )}
