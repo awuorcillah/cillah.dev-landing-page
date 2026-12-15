@@ -241,6 +241,31 @@ export default function MarketingInsightsView({
   // Merge live platform API stats into channel rows so numbers are always consistent across cards, funnel & table
   const effectiveChannelRows = useMemo<ChannelInsightRow[]>(() => {
     const base = data?.channels || []
+    const daysMap: Record<DurationRange, number | null> = {
+      '24h': 1,
+      '7d': 7,
+      '30d': 30,
+      '60d': 60,
+      '90d': 90,
+      '180d': 180,
+      '365d': 365,
+      all: null,
+    }
+    const cutoffMs = (() => {
+      const days = daysMap[range]
+      if (!days) return null
+      return Date.now() - days * 24 * 60 * 60 * 1000
+    })()
+
+    const countInRange = (timestamps: (string | undefined)[]) => {
+      if (!cutoffMs) return timestamps.filter(Boolean).length
+      return timestamps.filter((ts) => {
+        if (!ts) return false
+        const t = new Date(ts).getTime()
+        return Number.isFinite(t) && t >= cutoffMs
+      }).length
+    }
+
     return base.map((row) => {
       if (row.channel === 'instagram' && igData?.connected && igData.analytics) {
         const reach = Math.max(
@@ -258,8 +283,17 @@ export default function MarketingInsightsView({
           row.signals.followerCountSnapshot,
           igData.profile?.followerCount || 0
         )
+        const livePostsInRange = countInRange(
+          (igData.analytics.recentMedia || []).map((m) => m.timestamp)
+        )
+        const postsPublished = Math.max(
+          row.postsPublished,
+          livePostsInRange,
+          range === 'all' ? igData.profile?.mediaCount || 0 : 0
+        )
         return {
           ...row,
+          postsPublished,
           reach,
           signals: {
             ...row.signals,
@@ -291,8 +325,17 @@ export default function MarketingInsightsView({
           row.signals.followersGained,
           ytData.analytics.netSubscribers || 0
         )
+        const liveVideosInRange = countInRange(
+          (ytData.analytics.recentVideos || []).map((v) => v.publishedAt)
+        )
+        const postsPublished = Math.max(
+          row.postsPublished,
+          liveVideosInRange,
+          range === 'all' ? ytData.channel?.videoCount || 0 : 0
+        )
         return {
           ...row,
+          postsPublished,
           reach,
           signals: {
             ...row.signals,
@@ -316,8 +359,17 @@ export default function MarketingInsightsView({
           row.signals.followerCountSnapshot,
           ttData.profile?.followerCount || 0
         )
+        const liveVideosInRange = countInRange(
+          (ttData.analytics.recentVideos || []).map((v) => v.createTime)
+        )
+        const postsPublished = Math.max(
+          row.postsPublished,
+          liveVideosInRange,
+          range === 'all' ? ttData.profile?.videoCount || 0 : 0
+        )
         return {
           ...row,
+          postsPublished,
           reach,
           signals: {
             ...row.signals,
@@ -343,8 +395,13 @@ export default function MarketingInsightsView({
           row.signals.storyRepliesDms,
           fbData.analytics.messagingConversations || 0
         )
+        const livePostsInRange = countInRange(
+          (fbData.analytics.recentPosts || []).map((p) => p.createdTime)
+        )
+        const postsPublished = Math.max(row.postsPublished, livePostsInRange)
         return {
           ...row,
+          postsPublished,
           reach,
           signals: {
             ...row.signals,
@@ -361,7 +418,7 @@ export default function MarketingInsightsView({
       }
       return row
     })
-  }, [data?.channels, igData, ytData, ttData, fbData])
+  }, [data?.channels, igData, ytData, ttData, fbData, range])
 
   const effectiveFilteredRows = useMemo(
     () =>
