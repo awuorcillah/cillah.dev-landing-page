@@ -52,6 +52,7 @@ const channelStatusOverrideSchema = z.object({
 const platformOptionsSchema = z
   .object({
     omit_cta_from_caption: z.boolean().optional(),
+    schedule_timezone: z.string().max(100).nullable().optional(),
     instagram: z
       .object({
         cover_image_url: z.string().url().nullable().optional(),

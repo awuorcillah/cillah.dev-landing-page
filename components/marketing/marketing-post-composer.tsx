@@ -52,6 +52,13 @@ import MarketingAiDrawer, {
   type MarketingAiDraftPayload,
 } from '@/components/marketing/marketing-ai-drawer'
 import { EditPostModal } from '@/components/marketing/edit-post-modal'
+import { TimezonePicker } from '@/components/marketing/timezone-picker'
+import {
+  formatDateInTimeZone,
+  getSavedOrBrowserTimeZone,
+  savePreferredTimeZone,
+  zonedDateTimeLocalToIso,
+} from '@/lib/timezone-utils'
 
 interface MarketingPostComposerProps {
   organizationSlug: string
@@ -135,11 +142,21 @@ export default function MarketingPostComposer({
   // Publish Mode & Schedule
   const [publishMode, setPublishMode] = useState<'now' | 'schedule' | 'draft'>('now')
   const [scheduledAt, setScheduledAt] = useState('')
+  const [scheduleTimeZone, setScheduleTimeZone] = useState<string>('UTC')
   const [submitting, setSubmitting] = useState(false)
   const [queueFilter, setQueueFilter] = useState<'all' | 'pending_approval' | 'scheduled' | 'published'>('all')
   const [actionPostId, setActionPostId] = useState<string | null>(null)
   const [editingPost, setEditingPost] = useState<MarketingPostRecord | null>(null)
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
+
+  useEffect(() => {
+    setScheduleTimeZone(getSavedOrBrowserTimeZone())
+  }, [])
+
+  const handleTimeZoneChange = (tz: string) => {
+    setScheduleTimeZone(tz)
+    savePreferredTimeZone(tz)
+  }
 
   const includesWebsiteChannel =
     selectedChannels.includes('website_articles') ||
@@ -454,6 +471,7 @@ export default function MarketingPostComposer({
   const buildPlatformOptionsPayload = (): MarketingPlatformOptions => {
     const opts: MarketingPlatformOptions = {
       omit_cta_from_caption: Boolean(firstComment.trim()) && omitCtaFromCaption,
+      schedule_timezone: scheduleTimeZone,
     }
     if (selectedChannels.includes('instagram')) {
       opts.instagram = {
@@ -695,19 +713,19 @@ export default function MarketingPostComposer({
     }
     let scheduledAtIso: string | null = null
     if (publishMode === 'schedule') {
-      const parsedSchedule = new Date(scheduledAt)
-      if (!scheduledAt || Number.isNaN(parsedSchedule.getTime())) {
+      const converted = zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone)
+      if (!scheduledAt || !converted) {
         toast.error('Please select a valid date and time for your scheduled post.')
         return
       }
-      scheduledAtIso = parsedSchedule.toISOString()
+      scheduledAtIso = converted
     } else if (publishMode === 'draft' && scheduledAt.trim()) {
-      const parsedSchedule = new Date(scheduledAt)
-      if (Number.isNaN(parsedSchedule.getTime())) {
+      const converted = zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone)
+      if (!converted) {
         toast.error('Please select a valid preferred date and time, or clear it.')
         return
       }
-      scheduledAtIso = parsedSchedule.toISOString()
+      scheduledAtIso = converted
     }
 
     const hasStoredVideo = mediaFiles.some((f) => f.kind === 'video')
@@ -859,7 +877,7 @@ export default function MarketingPostComposer({
         }
       } else if (publishMode === 'schedule') {
         toast.success(
-          `Scheduled for ${new Date(scheduledAt).toLocaleString()} across ${selectedChannels.length} channel${selectedChannels.length > 1 ? 's' : ''}.`
+          `Scheduled for ${formatDateInTimeZone(scheduledAtIso, scheduleTimeZone)} across ${selectedChannels.length} channel${selectedChannels.length > 1 ? 's' : ''}.`
         )
       } else {
         toast.success('Submitted for approval! Waiting for a Marketing Admin to review and approve.')
@@ -1758,7 +1776,7 @@ export default function MarketingPostComposer({
                 <span>Schedule Post</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                Pick an exact Nairobi (EAT) date &amp; time slot.
+                Pick an exact date, time &amp; location timezone.
               </p>
             </button>
 
@@ -1783,34 +1801,59 @@ export default function MarketingPostComposer({
           </div>
 
           {publishMode === 'schedule' && (
-            <div className="rounded-xl bg-slate-950 border border-sky-500/30 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-sky-300 shrink-0">
-                <Clock className="w-4 h-4" />
-                <span>Schedule Date &amp; Time (Nairobi EAT):</span>
+            <div className="rounded-xl bg-slate-950 border border-sky-500/30 p-4 space-y-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-sky-300 shrink-0">
+                  <Clock className="w-4 h-4" />
+                  <span>Schedule Date &amp; Time:</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="datetime-local"
+                    required
+                    value={scheduledAt}
+                    onChange={(e) => setScheduledAt(e.target.value)}
+                    className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                  <TimezonePicker
+                    value={scheduleTimeZone}
+                    onChange={handleTimeZoneChange}
+                    accent="sky"
+                  />
+                </div>
               </div>
-              <input
-                type="datetime-local"
-                required
-                value={scheduledAt}
-                onChange={(e) => setScheduledAt(e.target.value)}
-                className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400"
-              />
+              {scheduledAt && zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone) && (
+                <p className="text-[11px] text-slate-400">
+                  Will publish at{' '}
+                  <span className="text-sky-300 font-medium">
+                    {formatDateInTimeZone(
+                      zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone),
+                      scheduleTimeZone
+                    )}
+                  </span>
+                </p>
+              )}
             </div>
           )}
 
           {publishMode === 'draft' && (
-            <div className="rounded-xl bg-slate-950 border border-amber-500/30 p-4 space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="rounded-xl bg-slate-950 border border-amber-500/30 p-4 space-y-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 shrink-0">
                   <Clock className="w-4 h-4" />
-                  <span>Preferred Publish Date &amp; Time (Optional — Nairobi EAT):</span>
+                  <span>Preferred Publish Date &amp; Time (Optional):</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="datetime-local"
                     value={scheduledAt}
                     onChange={(e) => setScheduledAt(e.target.value)}
                     className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <TimezonePicker
+                    value={scheduleTimeZone}
+                    onChange={handleTimeZoneChange}
+                    accent="amber"
                   />
                   {scheduledAt && (
                     <button
@@ -1824,7 +1867,7 @@ export default function MarketingPostComposer({
                 </div>
               </div>
               <p className="text-[11px] text-slate-400">
-                Leave blank for immediate publish on approval, or suggest a schedule slot for the Admin.
+                Leave blank for immediate publish on approval, or suggest a schedule slot in your chosen timezone.
               </p>
             </div>
           )}
@@ -2073,13 +2116,21 @@ export default function MarketingPostComposer({
                       {post.scheduled_at &&
                         (post.status === 'pending_approval' || post.status === 'draft') && (
                           <span className="text-[11px] text-sky-300 font-medium">
-                            Preferred slot: {new Date(post.scheduled_at).toLocaleString()}
+                            Preferred slot:{' '}
+                            {formatDateInTimeZone(
+                              post.scheduled_at,
+                              post.platform_options?.schedule_timezone || scheduleTimeZone
+                            )}
                           </span>
                         )}
 
                       {post.scheduled_at && post.status === 'scheduled' && (
                         <span className="text-[11px] text-sky-300 font-medium">
-                          Scheduled: {new Date(post.scheduled_at).toLocaleString()}
+                          Scheduled:{' '}
+                          {formatDateInTimeZone(
+                            post.scheduled_at,
+                            post.platform_options?.schedule_timezone || scheduleTimeZone
+                          )}
                         </span>
                       )}
 

@@ -52,6 +52,7 @@ export interface ChannelDeliveryStatus {
 
 export interface MarketingPlatformOptions {
   omit_cta_from_caption?: boolean
+  schedule_timezone?: string | null
   instagram?: {
     cover_image_url?: string | null
     cover_image_name?: string | null
@@ -196,7 +197,7 @@ export const MARKETING_CHANNELS: MarketingChannelConfig[] = [
     label: 'WhatsApp Status',
     shortLabel: 'WA Status',
     category: 'messaging',
-    description: '24h Status updates & Nairobi broadcasts',
+    description: '24h Status updates & broadcasts',
     accentHex: '#25D366',
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     selectedCardClass: 'border-emerald-500/70 bg-emerald-500/10 ring-1 ring-emerald-500/40',
@@ -249,7 +250,7 @@ export const MARKETING_CHANNELS: MarketingChannelConfig[] = [
     label: 'X (Twitter)',
     shortLabel: 'X',
     category: 'social',
-    description: 'Threads & real-time Kenya updates',
+    description: 'Threads & real-time updates',
     accentHex: '#94A3B8',
     badgeClass: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
     selectedCardClass: 'border-slate-400/70 bg-slate-500/10 ring-1 ring-slate-400/40',
@@ -272,10 +273,10 @@ export const MARKETING_CHANNELS: MarketingChannelConfig[] = [
   },
   {
     id: 'bulk_sms',
-    label: 'Bulk SMS (Kenya)',
+    label: 'Bulk SMS',
     shortLabel: 'SMS',
     category: 'outbound',
-    description: "Africa's Talking / Celcom alerts",
+    description: 'Bulk SMS alerts & campaigns',
     accentHex: '#10B981',
     badgeClass: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
     selectedCardClass: 'border-teal-500/70 bg-teal-500/10 ring-1 ring-teal-500/40',
@@ -288,7 +289,7 @@ export const MARKETING_CHANNELS: MarketingChannelConfig[] = [
     label: 'Google Business Profile',
     shortLabel: 'Google Maps',
     category: 'website',
-    description: 'Google Maps updates & Nairobi SEO',
+    description: 'Google Maps updates & local SEO',
     accentHex: '#34A853',
     badgeClass: 'bg-green-500/15 text-green-300 border-green-500/30',
     selectedCardClass: 'border-green-500/70 bg-green-500/10 ring-1 ring-green-500/40',

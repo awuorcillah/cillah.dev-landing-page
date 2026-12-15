@@ -31,6 +31,14 @@ import {
   type RoleTierPermissions,
 } from '@/lib/marketing-config'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
+import { TimezonePicker } from '@/components/marketing/timezone-picker'
+import {
+  formatDateInTimeZone,
+  getSavedOrBrowserTimeZone,
+  isoToZonedDateTimeLocal,
+  savePreferredTimeZone,
+  zonedDateTimeLocalToIso,
+} from '@/lib/timezone-utils'
 
 interface EditPostModalProps {
   post: MarketingPostRecord | null
@@ -41,16 +49,6 @@ interface EditPostModalProps {
 }
 
 type PlatformOptionTab = 'instagram' | 'linkedin' | 'facebook' | 'youtube' | 'tiktok'
-
-function toDateTimeLocalInput(iso?: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`
-}
 
 function convertImageToJpegFile(file: File): Promise<File> {
   return new Promise((resolve) => {
@@ -115,6 +113,7 @@ export function EditPostModal({
   const [omitCtaFromCaption, setOmitCtaFromCaption] = useState(true)
   const [channels, setChannels] = useState<MarketingChannelId[]>([])
   const [scheduledAt, setScheduledAt] = useState('')
+  const [scheduleTimeZone, setScheduleTimeZone] = useState<string>(() => getSavedOrBrowserTimeZone())
   const [mediaFiles, setMediaFiles] = useState<MarketingMediaFile[]>([])
   const [websiteFeatured, setWebsiteFeatured] = useState(false)
 
@@ -150,7 +149,9 @@ export function EditPostModal({
         : true
     )
     setChannels(Array.isArray(post.channels) ? [...post.channels] : [])
-    setScheduledAt(toDateTimeLocalInput(post.scheduled_at))
+    const initialTz = opts.schedule_timezone || getSavedOrBrowserTimeZone()
+    setScheduleTimeZone(initialTz)
+    setScheduledAt(isoToZonedDateTimeLocal(post.scheduled_at, initialTz))
     setMediaFiles(Array.isArray(post.media_files) ? [...post.media_files] : [])
     setWebsiteFeatured(Boolean(post.website_featured))
 
@@ -353,6 +354,7 @@ export function EditPostModal({
   const buildPlatformOptionsPayload = (): MarketingPlatformOptions => {
     const opts: MarketingPlatformOptions = {
       omit_cta_from_caption: Boolean(firstComment.trim()) && omitCtaFromCaption,
+      schedule_timezone: scheduleTimeZone,
     }
     if (channels.includes('instagram')) {
       opts.instagram = {
@@ -412,19 +414,19 @@ export function EditPostModal({
 
     let scheduledAtIso: string | null | undefined = undefined
     if (isScheduled) {
-      const parsedDate = new Date(scheduledAt)
-      if (!scheduledAt || Number.isNaN(parsedDate.getTime())) {
+      const converted = zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone)
+      if (!scheduledAt || !converted) {
         toast.error('Please select a valid schedule date and time.')
         return
       }
-      scheduledAtIso = parsedDate.toISOString()
+      scheduledAtIso = converted
     } else if (scheduledAt.trim()) {
-      const parsedDate = new Date(scheduledAt)
-      if (Number.isNaN(parsedDate.getTime())) {
+      const converted = zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone)
+      if (!converted) {
         toast.error('Please select a valid schedule date and time.')
         return
       }
-      scheduledAtIso = parsedDate.toISOString()
+      scheduledAtIso = converted
     } else if (isAwaitingApproval) {
       scheduledAtIso = null
     }
@@ -634,7 +636,7 @@ export function EditPostModal({
                 isScheduled ? 'border-sky-500/30' : 'border-amber-500/30'
               }`}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div
                   className={`flex items-center gap-2 font-semibold shrink-0 ${
                     isScheduled ? 'text-sky-300' : 'text-amber-300'
@@ -643,11 +645,11 @@ export function EditPostModal({
                   <Clock className="w-4 h-4" />
                   <span>
                     {isScheduled
-                      ? 'Schedule Date & Time (Nairobi EAT):'
-                      : 'Preferred Publish Date & Time (Optional — Nairobi EAT):'}
+                      ? 'Schedule Date & Time:'
+                      : 'Preferred Publish Date & Time (Optional):'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="datetime-local"
                     required={isScheduled}
@@ -656,6 +658,14 @@ export function EditPostModal({
                     className={`rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none ${
                       isScheduled ? 'focus:border-sky-400' : 'focus:border-amber-400'
                     }`}
+                  />
+                  <TimezonePicker
+                    value={scheduleTimeZone}
+                    onChange={(tz) => {
+                      setScheduleTimeZone(tz)
+                      savePreferredTimeZone(tz)
+                    }}
+                    accent={isScheduled ? 'sky' : 'amber'}
                   />
                   {isAwaitingApproval && scheduledAt && (
                     <button
@@ -668,6 +678,17 @@ export function EditPostModal({
                   )}
                 </div>
               </div>
+              {scheduledAt && zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone) && (
+                <p className="text-[11px] text-slate-400">
+                  Target time:{' '}
+                  <span className={isScheduled ? 'text-sky-300 font-medium' : 'text-amber-300 font-medium'}>
+                    {formatDateInTimeZone(
+                      zonedDateTimeLocalToIso(scheduledAt, scheduleTimeZone),
+                      scheduleTimeZone
+                    )}
+                  </span>
+                </p>
+              )}
               {isYouTubePreUploaded && (
                 <p className="text-[11px] text-slate-400">
                   YouTube title, description, schedule time &amp; thumbnail will also sync automatically.
