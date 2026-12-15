@@ -145,6 +145,17 @@ export function MarketingChannelLogo({
         </svg>
       )
 
+    case 'outreach':
+      return (
+        <svg viewBox="0 0 40 40" className={`${className} shrink-0`} aria-hidden="true">
+          <circle cx="20" cy="20" r="20" fill="#F59E0B" />
+          <path
+            fill="#FFFFFF"
+            d="M27.6 12.4 10.8 18.9c-.9.4-.9 1.7.1 2l4.4 1.4 1.6 4.9c.3.9 1.5 1.1 2.1.3l2.4-3.1 4.4 3.2c.8.6 1.9.1 2.1-.9l2.4-12.9c.2-1.1-.8-2-1.7-1.4Zm-3.1 3.7-7.7 6.8-.6 2.5-.9-2.8 9.2-6.5Z"
+          />
+        </svg>
+      )
+
     default:
       return (
         <svg viewBox="0 0 40 40" className={`${className} shrink-0`} aria-hidden="true">

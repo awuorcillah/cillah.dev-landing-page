@@ -57,6 +57,108 @@ async function fetchFacebookPostInsights(
   return { views: Math.max(mediaViews, impressionsUnique), engagedUsers }
 }
 
+function normalizeFbText(text?: string | null): string {
+  const cleaned = String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s#]/gu, '')
+    .trim()
+  if (!cleaned || cleaned === 'facebook post' || cleaned === 'facebook reel') return ''
+  return cleaned
+}
+
+function normalizeFbUrl(url?: string | null): string {
+  return String(url || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('?')[0]
+    .replace(/\/+$/, '')
+}
+
+function extractIdSuffix(id: string): string {
+  const s = String(id || '').trim()
+  const idx = s.indexOf('_')
+  return idx >= 0 ? s.slice(idx + 1) : s
+}
+
+function isSameFbPost(a: FacebookPostSummary, b: FacebookPostSummary): boolean {
+  if (a.id === b.id) return true
+  const sufA = extractIdSuffix(a.id)
+  const sufB = extractIdSuffix(b.id)
+  if (sufA && sufB && sufA === sufB) return true
+
+  const urlA = normalizeFbUrl(a.permalinkUrl)
+  const urlB = normalizeFbUrl(b.permalinkUrl)
+  if (urlA && urlB && urlA === urlB) return true
+
+  const tA = new Date(a.createdTime).getTime() || 0
+  const tB = new Date(b.createdTime).getTime() || 0
+  const diffMs = Math.abs(tA - tB)
+
+  const txtA = normalizeFbText(a.message)
+  const txtB = normalizeFbText(b.message)
+  if (txtA && txtB && diffMs <= 24 * 60 * 60 * 1000) {
+    if (
+      txtA === txtB ||
+      (txtA.length >= 24 && txtB.startsWith(txtA)) ||
+      (txtB.length >= 24 && txtA.startsWith(txtB))
+    ) {
+      return true
+    }
+  }
+
+  if (!txtA && !txtB && a.createdTime.slice(0, 10) === b.createdTime.slice(0, 10)) {
+    const sameThumb =
+      Boolean(a.thumbnailUrl && b.thumbnailUrl) && a.thumbnailUrl === b.thumbnailUrl
+    const sameMetricsWithZeroViews =
+      a.likes === b.likes &&
+      a.comments === b.comments &&
+      (a.views === 0 || b.views === 0)
+    if (diffMs <= 15 * 60 * 1000 || sameThumb || sameMetricsWithZeroViews) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function mergeFbPost(
+  target: FacebookPostSummary,
+  incoming: FacebookPostSummary
+): FacebookPostSummary {
+  const targetIsGeneric = !normalizeFbText(target.message)
+  const incomingIsGeneric = !normalizeFbText(incoming.message)
+  const message =
+    targetIsGeneric && !incomingIsGeneric ? incoming.message : target.message
+
+  const likes = Math.max(target.likes, incoming.likes)
+  const comments = Math.max(target.comments, incoming.comments)
+  const shares = Math.max(target.shares, incoming.shares)
+
+  return {
+    id: target.id,
+    message,
+    createdTime: target.createdTime || incoming.createdTime,
+    permalinkUrl:
+      incoming.isReel && incoming.permalinkUrl
+        ? incoming.permalinkUrl
+        : target.permalinkUrl || incoming.permalinkUrl,
+    thumbnailUrl: target.thumbnailUrl || incoming.thumbnailUrl,
+    isReel: Boolean(target.isReel || incoming.isReel),
+    views: Math.max(target.views, incoming.views),
+    likes,
+    comments,
+    shares,
+    engagements: Math.max(
+      target.engagements,
+      incoming.engagements,
+      likes + comments + shares
+    ),
+  }
+}
+
 async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: boolean) {
   const { context, supabase, error, status } = await resolveMarketingAuth(orgSlug)
   if (!context) {
@@ -202,7 +304,17 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     rawPosts.slice(0, 8).map((p) => fetchFacebookPostInsights(String(p.id || ''), accessToken))
   )
 
-  const itemMap = new Map<string, FacebookPostSummary>()
+  const dedupedPosts: FacebookPostSummary[] = []
+  const upsertFbPost = (candidate: FacebookPostSummary) => {
+    const matchIdx = dedupedPosts.findIndex((existing) =>
+      isSameFbPost(existing, candidate)
+    )
+    if (matchIdx >= 0) {
+      dedupedPosts[matchIdx] = mergeFbPost(dedupedPosts[matchIdx], candidate)
+    } else {
+      dedupedPosts.push(candidate)
+    }
+  }
 
   rawPosts.forEach((p, idx) => {
     const id = String(p.id || '')
@@ -211,7 +323,7 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     const comments = Number(p?.comments?.summary?.total_count || 0)
     const shares = Number(p?.shares?.count || 0)
     const postIns = perPostInsights[idx] || { views: 0, engagedUsers: 0 }
-    itemMap.set(id, {
+    upsertFbPost({
       id,
       message: String(p.message || 'Facebook Post').slice(0, 120),
       createdTime: p.created_time ? String(p.created_time) : new Date().toISOString(),
@@ -232,31 +344,25 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     const likes = Number(r?.likes?.summary?.total_count || 0)
     const comments = Number(r?.comments?.summary?.total_count || 0)
     const reelViews = Number(r.views || 0)
-    const existing = itemMap.get(id)
-    if (existing) {
-      existing.isReel = true
-      existing.views = Math.max(existing.views, reelViews)
-      existing.thumbnailUrl = existing.thumbnailUrl || r.picture || null
-      existing.permalinkUrl = existing.permalinkUrl || r.permalink_url || null
-    } else {
-      itemMap.set(id, {
-        id,
-        message: String(r.description || 'Facebook Reel').slice(0, 120),
-        createdTime: r.created_time ? String(r.created_time) : new Date().toISOString(),
-        permalinkUrl: r.permalink_url || null,
-        thumbnailUrl: r.picture || null,
-        isReel: true,
-        views: reelViews,
-        likes,
-        comments,
-        shares: 0,
-        engagements: likes + comments,
-      })
-    }
+    upsertFbPost({
+      id,
+      message: String(r.description || 'Facebook Reel').slice(0, 120),
+      createdTime: r.created_time ? String(r.created_time) : new Date().toISOString(),
+      permalinkUrl: r.permalink_url || null,
+      thumbnailUrl: r.picture || null,
+      isReel: true,
+      views: reelViews,
+      likes,
+      comments,
+      shares: 0,
+      engagements: likes + comments,
+    })
   }
 
-  const posts = Array.from(itemMap.values()).sort((a, b) =>
-    b.createdTime.localeCompare(a.createdTime)
+  const posts = dedupedPosts.sort(
+    (a, b) =>
+      (new Date(b.createdTime).getTime() || 0) -
+      (new Date(a.createdTime).getTime() || 0)
   )
 
   const reachByDay = new Map<string, number>()

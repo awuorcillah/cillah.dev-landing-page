@@ -67,6 +67,8 @@ export interface ValueAttributionSlice {
   role: string
   color: string
   value: number
+  signups: number
+  bookedConsultations: number
   leads: number
   bookedCalls: number
   conversions: number

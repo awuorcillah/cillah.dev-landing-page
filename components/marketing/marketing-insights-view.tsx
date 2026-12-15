@@ -840,6 +840,7 @@ export default function MarketingInsightsView({
               valueAttribution={data?.valueAttributionDonut || []}
               resolutions={data?.resolutionDonut || []}
               filteredSignals={effectiveFilteredSignals}
+              orgGoals={activeGoals}
             />
           </div>
 

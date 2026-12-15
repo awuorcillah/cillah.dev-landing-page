@@ -17,6 +17,8 @@ import {
   CartesianGrid,
 } from 'recharts'
 import { Target, Filter, PieChart as PieIcon, Activity, Sparkles } from 'lucide-react'
+import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
+import type { OrgInsightsGoals } from '@/lib/org-insights-goals'
 import type {
   ChannelSignalSummary,
   FunnelStageItem,
@@ -177,73 +179,143 @@ interface ValueAttributionDonutProps {
   valueAttribution: ValueAttributionSlice[]
   resolutions: ResolutionSlice[]
   filteredSignals: ChannelSignalSummary
+  orgGoals?: OrgInsightsGoals
 }
 
 export function ValueAttributionDonut({
   selectedChannel,
   valueAttribution,
   resolutions,
-  filteredSignals,
+  orgGoals,
 }: ValueAttributionDonutProps) {
+  const [metricTab, setMetricTab] = useState<'all' | 'secondary' | 'primary'>('all')
+  const primaryLabel = orgGoals?.primaryGoalLabel || 'Booked Consultations'
+  const secondaryLabel = orgGoals?.secondaryGoalLabel || 'Signups'
+
   const isOutreach = selectedChannel === 'outreach'
   const hasResolutions = resolutions.some((r) => r.value > 0)
+  const isResolutionsMode = isOutreach && hasResolutions
 
   interface DonutSlice {
+    channel: string
     name: string
     value: number
     color: string
-    extra?: string
+    signups: number
+    bookedConsultations: number
   }
 
-  const commitmentVsNoiseData: DonutSlice[] = [
-    { name: 'Saves', value: filteredSignals.saves, color: '#C9A66B' },
-    { name: 'Shares', value: filteredSignals.shares, color: '#38bdf8' },
-    { name: 'Story DMs / High-Intent', value: filteredSignals.storyRepliesDms + filteredSignals.highIntentComments, color: '#34d399' },
-    { name: 'Surface Likes (Noise)', value: filteredSignals.vanityLikes, color: '#475569' },
-  ].filter((d) => d.value > 0)
+  const scopedAttribution =
+    selectedChannel === 'all'
+      ? valueAttribution
+      : valueAttribution.filter((v) => v.channel === selectedChannel)
 
-  let mode: 'outreach_resolutions' | 'channel_attribution' | 'signal_quality' = 'channel_attribution'
-  if (isOutreach && hasResolutions) {
-    mode = 'outreach_resolutions'
-  } else if (selectedChannel !== 'all' && commitmentVsNoiseData.length > 0) {
-    mode = 'signal_quality'
-  }
+  const crmSlices: DonutSlice[] = scopedAttribution
+    .slice(0, 6)
+    .map((v) => {
+      const signups = v.signups ?? v.leads ?? 0
+      const bookedConsultations = v.bookedConsultations ?? v.bookedCalls ?? 0
+      const displayValue =
+        metricTab === 'secondary'
+          ? signups
+          : metricTab === 'primary'
+          ? bookedConsultations
+          : signups + bookedConsultations
+      return {
+        channel: v.channel,
+        name: v.shortLabel || v.label,
+        value: displayValue,
+        color: v.color,
+        signups,
+        bookedConsultations,
+      }
+    })
+    .filter((s) => s.value > 0)
 
-  const slices: DonutSlice[] =
-    mode === 'outreach_resolutions'
-      ? resolutions.filter((r) => r.value > 0)
-      : mode === 'signal_quality'
-      ? commitmentVsNoiseData
-      : valueAttribution.slice(0, 5).map((v) => ({
-          name: v.shortLabel,
-          value: v.value,
-          color: v.color,
-          extra: `${v.leads} leads · ${v.bookedCalls} calls`,
-        }))
+  const resolutionSlices: DonutSlice[] = resolutions
+    .filter((r) => r.value > 0)
+    .map((r) => ({
+      channel: 'outreach',
+      name: r.name,
+      value: r.value,
+      color: r.color,
+      signups: 0,
+      bookedConsultations: 0,
+    }))
 
+  const slices = isResolutionsMode ? resolutionSlices : crmSlices
   const total = slices.reduce((acc, s) => acc + s.value, 0)
 
-  const heading =
-    mode === 'outreach_resolutions'
-      ? 'Call & Outreach Outcomes'
-      : mode === 'signal_quality'
-      ? 'Real Actions vs. Likes'
-      : 'Where Leads Came From'
+  const heading = isResolutionsMode
+    ? 'Call & Outreach Outcomes'
+    : 'Where Customers Came From'
 
-  const subtitle =
-    mode === 'outreach_resolutions'
-      ? 'Advance, Disqualify, or Close Loop'
-      : mode === 'signal_quality'
-      ? 'Saves, Shares & DMs vs. Likes'
-      : 'Leads & booked calls by channel'
+  const subtitle = isResolutionsMode
+    ? 'Advance, Disqualify, or Close Loop'
+    : `${secondaryLabel} & ${primaryLabel} from CRM`
+
+  const centerLabel = isResolutionsMode
+    ? 'Resolutions'
+    : metricTab === 'secondary'
+    ? secondaryLabel
+    : metricTab === 'primary'
+    ? primaryLabel
+    : 'CRM Customers'
+
+  const emptyMetricLabel =
+    metricTab === 'secondary'
+      ? secondaryLabel.toLowerCase()
+      : metricTab === 'primary'
+      ? primaryLabel.toLowerCase()
+      : `${secondaryLabel.toLowerCase()} or ${primaryLabel.toLowerCase()}`
 
   return (
     <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 shadow-xl flex flex-col justify-between">
-      <div className="mb-3">
-        <h4 className="text-sm font-bold text-white flex items-center gap-2">
-          <PieIcon className="w-4 h-4 text-[#C9A66B]" /> {heading}
-        </h4>
-        <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
+      <div className="mb-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+        <div>
+          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+            <PieIcon className="w-4 h-4 text-[#C9A66B]" /> {heading}
+          </h4>
+          <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
+        </div>
+
+        {!isResolutionsMode && (
+          <div className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 self-start shrink-0">
+            <button
+              type="button"
+              onClick={() => setMetricTab('all')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                metricTab === 'all'
+                  ? 'bg-[#C9A66B] text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setMetricTab('secondary')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                metricTab === 'secondary'
+                  ? 'bg-purple-500/25 text-purple-200 border border-purple-500/40'
+                  : 'text-slate-400 hover:text-purple-200'
+              }`}
+            >
+              {secondaryLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMetricTab('primary')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                metricTab === 'primary'
+                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-emerald-200'
+              }`}
+            >
+              {primaryLabel}
+            </button>
+          </div>
+        )}
       </div>
 
       {slices.length > 0 && total > 0 ? (
@@ -263,7 +335,12 @@ export function ValueAttributionDonut({
                   stroke="none"
                 >
                   {slices.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
+                    <Cell
+                      key={entry.name}
+                      fill={entry.color}
+                      stroke={entry.channel === 'tiktok' ? '#25F4EE' : 'none'}
+                      strokeWidth={entry.channel === 'tiktok' ? 1.5 : 0}
+                    />
                   ))}
                 </Pie>
                 <Tooltip
@@ -277,14 +354,10 @@ export function ValueAttributionDonut({
                 />
               </PieChart>
             </ResponsiveContainer>
-            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
               <span className="text-xl font-black text-white">{total.toLocaleString()}</span>
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                {mode === 'outreach_resolutions'
-                  ? 'Resolutions'
-                  : mode === 'signal_quality'
-                  ? 'Signals'
-                  : 'Value Events'}
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold truncate max-w-[100px]">
+                {centerLabel}
               </span>
             </div>
           </div>
@@ -292,27 +365,66 @@ export function ValueAttributionDonut({
           <div className="space-y-2.5">
             {slices.map((slice) => {
               const pct = total > 0 ? Math.round((slice.value / total) * 100) : 0
+              const splitTotal = slice.signups + slice.bookedConsultations
+              const signupPct =
+                splitTotal > 0 ? Math.round((slice.signups / splitTotal) * 100) : 0
+              const consultPct = splitTotal > 0 ? 100 - signupPct : 0
+              const borderAccent = slice.channel === 'tiktok' ? '#25F4EE' : slice.color
+
               return (
                 <div
                   key={slice.name}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-slate-800/80 px-3 py-2"
+                  style={{ borderLeftWidth: 3, borderLeftColor: borderAccent }}
+                  className="rounded-xl bg-slate-950/75 border border-slate-800/80 px-3 py-2.5 space-y-1.5"
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: slice.color }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">{slice.name}</p>
-                      {'extra' in slice && slice.extra && (
-                        <p className="text-[10px] text-slate-400 truncate">{slice.extra}</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {!isResolutionsMode ? (
+                        <MarketingChannelLogo channel={slice.channel} className="w-6 h-6" />
+                      ) : (
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: slice.color }}
+                        />
                       )}
+                      <p className="text-xs font-bold text-white truncate">{slice.name}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-xs font-black text-white">
+                        {slice.value.toLocaleString()}
+                      </span>
+                      <span className="text-[10px] text-slate-400 ml-1.5">({pct}%)</span>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <span className="text-xs font-black text-white">{slice.value.toLocaleString()}</span>
-                    <span className="text-[10px] text-slate-400 ml-1.5">({pct}%)</span>
-                  </div>
+
+                  {!isResolutionsMode && (
+                    <>
+                      <div className="h-1.5 w-full rounded-full bg-slate-900 overflow-hidden flex">
+                        {slice.signups > 0 && (
+                          <div
+                            className="h-full bg-purple-500 transition-all duration-300"
+                            style={{ width: `${signupPct}%` }}
+                          />
+                        )}
+                        {slice.bookedConsultations > 0 && (
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-300"
+                            style={{ width: `${consultPct}%` }}
+                          />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px]">
+                        <span className="inline-flex items-center gap-1 text-purple-300 font-semibold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-400" />
+                          {slice.signups} {secondaryLabel}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          {slice.bookedConsultations} {primaryLabel}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               )
             })}
@@ -321,7 +433,9 @@ export function ValueAttributionDonut({
       ) : (
         <div className="h-52 flex flex-col items-center justify-center text-center px-6 border border-dashed border-slate-800 rounded-xl bg-slate-950/50">
           <Target className="w-6 h-6 text-[#C9A66B] mb-2" />
-          <p className="text-xs font-semibold text-slate-200">No leads or conversions in this duration yet.</p>
+          <p className="text-xs font-semibold text-slate-200">
+            No {emptyMetricLabel} recorded in CRM for this period yet.
+          </p>
         </div>
       )}
     </div>

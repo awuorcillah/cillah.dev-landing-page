@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   PhoneCall,
   AlertCircle,
@@ -16,6 +16,7 @@ import {
   Eye,
   ExternalLink,
   Film,
+  ArrowUpDown,
 } from 'lucide-react'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import { CHANNEL_PLAYBOOK_META, type InsightsChannelId } from '@/lib/marketing-insights-config'
@@ -53,67 +54,233 @@ interface ContentItemRow {
   saves?: number
   likes?: number
   comments?: number
+  bookedConsultations?: number
+  signups?: number
 }
 
-function RecentContentList({ items }: { items: ContentItemRow[] }) {
+type ContentSortKey =
+  | 'newest'
+  | 'views'
+  | 'shares'
+  | 'saves'
+  | 'primary_goal'
+  | 'secondary_goal'
+
+function formatContentTimestamp(iso?: string): string {
+  const raw = String(iso || '').trim()
+  if (!raw) return ''
+  const ms = Date.parse(raw)
+  if (!Number.isFinite(ms)) return raw.slice(0, 10)
+  const d = new Date(ms)
+  const datePart = d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+  const hasTime =
+    raw.includes('T') && !(d.getUTCHours() === 0 && d.getUTCMinutes() === 0)
+  if (!hasTime) return datePart
+  const timePart = d.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  return `${datePart} · ${timePart}`
+}
+
+function RecentContentList({
+  items,
+  primaryGoalLabel,
+  secondaryGoalLabel,
+}: {
+  items: ContentItemRow[]
+  primaryGoalLabel: string
+  secondaryGoalLabel: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const [sortBy, setSortBy] = useState<ContentSortKey>('newest')
+
+  const sortedItems = useMemo(() => {
+    const ts = (d?: string) => (d ? Date.parse(d) || 0 : 0)
+    return [...(items || [])].sort((a, b) => {
+      switch (sortBy) {
+        case 'views':
+          return (b.views || 0) - (a.views || 0) || ts(b.date) - ts(a.date)
+        case 'shares':
+          return (b.shares || 0) - (a.shares || 0) || ts(b.date) - ts(a.date)
+        case 'saves':
+          return (b.saves || 0) - (a.saves || 0) || ts(b.date) - ts(a.date)
+        case 'primary_goal':
+          return (
+            (b.bookedConsultations || 0) - (a.bookedConsultations || 0) ||
+            ts(b.date) - ts(a.date)
+          )
+        case 'secondary_goal':
+          return (
+            (b.signups || 0) - (a.signups || 0) || ts(b.date) - ts(a.date)
+          )
+        case 'newest':
+        default:
+          return ts(b.date) - ts(a.date)
+      }
+    })
+  }, [items, sortBy])
+
   if (!items || items.length === 0) return null
 
+  const allGoalZero =
+    (sortBy === 'primary_goal' &&
+      items.every((i) => (i.bookedConsultations || 0) === 0)) ||
+    (sortBy === 'secondary_goal' && items.every((i) => (i.signups || 0) === 0))
+
   return (
-    <div className="pt-3 border-t border-slate-800/70 space-y-2">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-        Recent Content ({items.length})
-      </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex items-center gap-3 rounded-xl bg-slate-950/80 border border-slate-800/90 p-2.5 min-w-0"
-          >
-            {item.thumbnailUrl ? (
-              <img
-                src={item.thumbnailUrl}
-                alt={item.title}
-                className="w-11 h-11 rounded-lg object-cover border border-slate-800 shrink-0"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
-                <Film className="w-4 h-4 text-slate-500" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-bold text-white truncate">{item.title}</p>
-                {item.url && (
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-slate-400 hover:text-[#E5C992] shrink-0"
-                    title="Open post"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400 mt-1">
-                <span>{item.date ? item.date.slice(0, 10) : ''}</span>
-                <span className="text-white font-semibold">
-                  {item.views.toLocaleString()} views
-                </span>
-                {typeof item.shares === 'number' && item.shares > 0 && (
-                  <span className="text-sky-300 font-semibold">{item.shares} shares</span>
-                )}
-                {typeof item.saves === 'number' && item.saves > 0 && (
-                  <span className="text-[#E5C992] font-semibold">{item.saves} saves</span>
-                )}
-                <span>
-                  {(item.likes || 0).toLocaleString()} likes · {(item.comments || 0).toLocaleString()} cmts
-                </span>
-              </div>
-            </div>
+    <div className="pt-3 border-t border-slate-800/70 space-y-2.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex items-center justify-between w-full rounded-xl bg-slate-950/70 hover:bg-slate-950 border border-slate-800 px-3.5 py-2.5 transition-colors cursor-pointer text-left"
+      >
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white">
+            Content ({items.length})
+          </span>
+          {!expanded && (
+            <span className="text-[11px] text-slate-400 truncate">
+              Click to view posts vertically &amp; filter by metric
+            </span>
+          )}
+        </div>
+        {expanded ? (
+          <ChevronUp className="w-4 h-4 text-[#E5C992] shrink-0" />
+        ) : (
+          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+        )}
+      </button>
+
+      {expanded && (
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-400">
+              <ArrowUpDown className="w-3.5 h-3.5 text-[#C9A66B]" />
+              Sort / Filter
+            </span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as ContentSortKey)}
+              aria-label="Sort or filter content by metric"
+              className="rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs font-semibold px-2.5 py-1.5 focus:outline-none focus:border-[#C9A66B] cursor-pointer"
+            >
+              <option value="newest">Newest First (Time Added)</option>
+              <option value="views">Most Views</option>
+              <option value="shares">Most Shared</option>
+              <option value="saves">Most Saves</option>
+              <option value="primary_goal">Most {primaryGoalLabel}</option>
+              <option value="secondary_goal">Most {secondaryGoalLabel}</option>
+            </select>
           </div>
-        ))}
-      </div>
+
+          {allGoalZero && (
+            <p className="text-[11px] text-slate-400 px-1">
+              Per-post {sortBy === 'primary_goal' ? primaryGoalLabel : secondaryGoalLabel}{' '}
+              populate automatically as visitors click tagged{' '}
+              <code className="text-[#E5C992]">?src=</code> links from individual posts.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2">
+            {sortedItems.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center gap-3 rounded-xl bg-slate-950/80 border border-slate-800/90 p-3 min-w-0"
+              >
+                {item.thumbnailUrl ? (
+                  <img
+                    src={item.thumbnailUrl}
+                    alt={item.title}
+                    className="w-12 h-12 rounded-lg object-cover border border-slate-800 shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                    <Film className="w-4 h-4 text-slate-500" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-white truncate">{item.title}</p>
+                    {item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-slate-400 hover:text-[#E5C992] shrink-0"
+                        title="Open post"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-400 mt-1.5">
+                    <span className="text-slate-400">
+                      {formatContentTimestamp(item.date)}
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        sortBy === 'views'
+                          ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
+                          : 'text-white'
+                      }`}
+                    >
+                      {item.views.toLocaleString()} views
+                    </span>
+                    {((typeof item.shares === 'number' && item.shares > 0) ||
+                      sortBy === 'shares') && (
+                      <span
+                        className={`font-semibold ${
+                          sortBy === 'shares'
+                            ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 rounded-md'
+                            : 'text-sky-300'
+                        }`}
+                      >
+                        {(item.shares || 0).toLocaleString()} shares
+                      </span>
+                    )}
+                    {((typeof item.saves === 'number' && item.saves > 0) ||
+                      sortBy === 'saves') && (
+                      <span
+                        className={`font-semibold ${
+                          sortBy === 'saves'
+                            ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
+                            : 'text-[#E5C992]'
+                        }`}
+                      >
+                        {(item.saves || 0).toLocaleString()} saves
+                      </span>
+                    )}
+                    {((typeof item.bookedConsultations === 'number' &&
+                      item.bookedConsultations > 0) ||
+                      sortBy === 'primary_goal') && (
+                      <span className="text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md font-semibold">
+                        {(item.bookedConsultations || 0).toLocaleString()}{' '}
+                        {primaryGoalLabel}
+                      </span>
+                    )}
+                    {((typeof item.signups === 'number' && item.signups > 0) ||
+                      sortBy === 'secondary_goal') && (
+                      <span className="text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded-md font-semibold">
+                        {(item.signups || 0).toLocaleString()} {secondaryGoalLabel}
+                      </span>
+                    )}
+                    <span>
+                      {(item.likes || 0).toLocaleString()} likes ·{' '}
+                      {(item.comments || 0).toLocaleString()} cmts
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -356,6 +523,8 @@ export function ChannelSignalPanels({
           </div>
 
           <RecentContentList
+            primaryGoalLabel={primaryLabel}
+            secondaryGoalLabel={secondaryLabel}
             items={(ytData?.analytics?.recentVideos || []).map((v) => ({
               id: v.id,
               title: v.title,
@@ -456,6 +625,8 @@ export function ChannelSignalPanels({
           </div>
 
           <RecentContentList
+            primaryGoalLabel={primaryLabel}
+            secondaryGoalLabel={secondaryLabel}
             items={(igData?.analytics?.recentMedia || []).map((m) => ({
               id: m.id,
               title: m.caption,
@@ -540,6 +711,8 @@ export function ChannelSignalPanels({
           />
 
           <RecentContentList
+            primaryGoalLabel={primaryLabel}
+            secondaryGoalLabel={secondaryLabel}
             items={(ttData?.analytics?.recentVideos || []).map((v) => ({
               id: v.id,
               title: v.title,
@@ -607,6 +780,8 @@ export function ChannelSignalPanels({
           </div>
 
           <RecentContentList
+            primaryGoalLabel={primaryLabel}
+            secondaryGoalLabel={secondaryLabel}
             items={(fbData?.analytics?.recentPosts || []).map((p) => ({
               id: p.id,
               title: p.message,

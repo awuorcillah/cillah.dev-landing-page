@@ -724,21 +724,34 @@ export async function GET(request: NextRequest) {
     wonConversions: totals.conversions + filteredSignals.quietConversions,
   }
 
+  const CRM_ATTRIBUTION_BRAND_COLORS: Record<string, string> = {
+    instagram: '#E1306C',
+    whatsapp_status: '#25D366',
+    tiktok: '#111114',
+    facebook: '#1877F2',
+    linkedin: '#0A66C2',
+    youtube: '#FF0000',
+    outreach: '#F59E0B',
+  }
+
   const valueAttributionDonut = allChannelsBreakdown
     .map((c) => {
-      const valueScore =
-        c.signals.bookedCalls +
-        c.leads +
-        c.signals.emailSignups +
-        c.conversions +
-        c.signals.quietConversions
+      const signups =
+        orgGoals.preset === 'saas_agency'
+          ? (c.signupLeads || 0) + c.signals.emailSignups
+          : c.leads + c.signals.emailSignups
+      const bookedConsultations =
+        Math.max(c.signals.bookedCalls, c.conversions) + c.signals.quietConversions
+      const totalCrm = signups + bookedConsultations
       return {
         channel: c.channel,
         label: c.label,
         shortLabel: c.shortLabel,
         role: c.platformRole,
-        color: c.accentHex,
-        value: valueScore > 0 ? valueScore : c.signals.highIntentTotal,
+        color: CRM_ATTRIBUTION_BRAND_COLORS[c.channel] || c.accentHex,
+        value: totalCrm,
+        signups,
+        bookedConsultations,
         leads: c.leads + c.signals.emailSignups,
         bookedCalls: c.signals.bookedCalls,
         conversions: c.conversions + c.signals.quietConversions,
