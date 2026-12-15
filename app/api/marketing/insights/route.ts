@@ -5,16 +5,263 @@ import {
   isMissingTableError,
 } from '@/lib/marketing-auth'
 import {
-  ACTIVE_MARKETING_CHANNELS,
-  normalizeLeadSourceToChannel,
-  type MarketingChannelId,
-} from '@/lib/marketing-config'
+  CHANNEL_PLAYBOOK_META,
+  INSIGHTS_CHANNELS,
+  normalizeLeadSourceToInsightsChannel,
+  sanitizeSignalMetrics,
+  type InsightsChannelId,
+  type SignalMetricsPayload,
+} from '@/lib/marketing-insights-config'
+
+export interface ChannelSignalSummary {
+  avgSwipeRatePct: number
+  avgRetentionPct: number
+  watchTimeMinutes: number
+  shares: number
+  saves: number
+  highIntentComments: number
+  profileVisits: number
+  followersGained: number
+  emailSignups: number
+  bookedCalls: number
+  communityPostsCount: number
+  storyViews: number
+  avgStoryDropoffPct: number
+  storyRepliesDms: number
+  followerCountSnapshot: number
+  commentReplyVideos: number
+  invitesSent: number
+  repeatViews: number
+  quietConversions: number
+  avgDwellSec: number
+  outboundComments: number
+  connectionRequestsSent: number
+  outreachSent: number
+  avgDeliverabilityPct: number
+  avgOpenRatePct: number
+  microYesReplies: number
+  day7Escalated: number
+  day14ClosedOrNurture: number
+  resolutionsAdvance: number
+  resolutionsDisqualify: number
+  resolutionsCloseLoop: number
+  avgSameDayReplyPct: number
+  noShowsRecovered: number
+  vanityLikes: number
+  vanityComments: number
+  highIntentTotal: number
+}
+
+interface ChannelSignalAccumulator {
+  swipeRateSum: number
+  swipeRateCount: number
+  retentionSum: number
+  retentionCount: number
+  storyDropoffSum: number
+  storyDropoffCount: number
+  dwellSum: number
+  dwellCount: number
+  deliverabilitySum: number
+  deliverabilityCount: number
+  openRateSum: number
+  openRateCount: number
+  sameDayReplySum: number
+  sameDayReplyCount: number
+  watchTimeMinutes: number
+  shares: number
+  saves: number
+  highIntentComments: number
+  profileVisits: number
+  followersGained: number
+  emailSignups: number
+  bookedCalls: number
+  communityPostsCount: number
+  latestStoryViews: number
+  storyRepliesDms: number
+  latestFollowerSnapshot: number
+  commentReplyVideos: number
+  invitesSent: number
+  repeatViews: number
+  quietConversions: number
+  outboundComments: number
+  connectionRequestsSent: number
+  outreachSent: number
+  microYesReplies: number
+  day7Escalated: number
+  day14ClosedOrNurture: number
+  resolutionsAdvance: number
+  resolutionsDisqualify: number
+  resolutionsCloseLoop: number
+  noShowsRecovered: number
+  vanityLikes: number
+  vanityComments: number
+}
+
+function createEmptyAccumulator(): ChannelSignalAccumulator {
+  return {
+    swipeRateSum: 0,
+    swipeRateCount: 0,
+    retentionSum: 0,
+    retentionCount: 0,
+    storyDropoffSum: 0,
+    storyDropoffCount: 0,
+    dwellSum: 0,
+    dwellCount: 0,
+    deliverabilitySum: 0,
+    deliverabilityCount: 0,
+    openRateSum: 0,
+    openRateCount: 0,
+    sameDayReplySum: 0,
+    sameDayReplyCount: 0,
+    watchTimeMinutes: 0,
+    shares: 0,
+    saves: 0,
+    highIntentComments: 0,
+    profileVisits: 0,
+    followersGained: 0,
+    emailSignups: 0,
+    bookedCalls: 0,
+    communityPostsCount: 0,
+    latestStoryViews: 0,
+    storyRepliesDms: 0,
+    latestFollowerSnapshot: 0,
+    commentReplyVideos: 0,
+    invitesSent: 0,
+    repeatViews: 0,
+    quietConversions: 0,
+    outboundComments: 0,
+    connectionRequestsSent: 0,
+    outreachSent: 0,
+    microYesReplies: 0,
+    day7Escalated: 0,
+    day14ClosedOrNurture: 0,
+    resolutionsAdvance: 0,
+    resolutionsDisqualify: 0,
+    resolutionsCloseLoop: 0,
+    noShowsRecovered: 0,
+    vanityLikes: 0,
+    vanityComments: 0,
+  }
+}
+
+function foldSignalIntoAcc(acc: ChannelSignalAccumulator, sig: SignalMetricsPayload) {
+  if (typeof sig.swipe_rate_pct === 'number' && sig.swipe_rate_pct > 0) {
+    acc.swipeRateSum += sig.swipe_rate_pct
+    acc.swipeRateCount += 1
+  }
+  if (typeof sig.retention_pct === 'number' && sig.retention_pct > 0) {
+    acc.retentionSum += sig.retention_pct
+    acc.retentionCount += 1
+  }
+  if (typeof sig.story_dropoff_pct === 'number' && sig.story_dropoff_pct > 0) {
+    acc.storyDropoffSum += sig.story_dropoff_pct
+    acc.storyDropoffCount += 1
+  }
+  if (typeof sig.normal_post_dwell_sec === 'number' && sig.normal_post_dwell_sec > 0) {
+    acc.dwellSum += sig.normal_post_dwell_sec
+    acc.dwellCount += 1
+  }
+  if (typeof sig.deliverability_pct === 'number' && sig.deliverability_pct > 0) {
+    acc.deliverabilitySum += sig.deliverability_pct
+    acc.deliverabilityCount += 1
+  }
+  if (typeof sig.open_rate_pct === 'number' && sig.open_rate_pct > 0) {
+    acc.openRateSum += sig.open_rate_pct
+    acc.openRateCount += 1
+  }
+  if (typeof sig.same_day_reply_pct === 'number' && sig.same_day_reply_pct > 0) {
+    acc.sameDayReplySum += sig.same_day_reply_pct
+    acc.sameDayReplyCount += 1
+  }
+  acc.watchTimeMinutes += Number(sig.watch_time_minutes || 0)
+  acc.shares += Number(sig.shares || 0)
+  acc.saves += Number(sig.saves || 0)
+  acc.highIntentComments += Number(sig.high_intent_comments || 0)
+  acc.profileVisits += Number(sig.profile_visits || 0)
+  acc.followersGained += Number(sig.followers_gained || 0)
+  acc.emailSignups += Number(sig.email_signups || 0)
+  acc.bookedCalls += Number(sig.booked_calls || 0)
+  acc.communityPostsCount += Number(sig.community_posts_count || 0)
+  if (typeof sig.story_views === 'number' && sig.story_views > 0) {
+    acc.latestStoryViews = sig.story_views
+  }
+  acc.storyRepliesDms += Number(sig.story_replies_dms || 0)
+  if (typeof sig.follower_count_snapshot === 'number' && sig.follower_count_snapshot > 0) {
+    acc.latestFollowerSnapshot = sig.follower_count_snapshot
+  }
+  acc.commentReplyVideos += Number(sig.comment_reply_videos || 0)
+  acc.invitesSent += Number(sig.invites_sent || 0)
+  acc.repeatViews += Number(sig.repeat_views || 0)
+  acc.quietConversions += Number(sig.quiet_conversions || 0)
+  acc.outboundComments += Number(sig.outbound_comments || 0)
+  acc.connectionRequestsSent += Number(sig.connection_requests_sent || 0)
+  acc.outreachSent += Number(sig.outreach_sent || 0)
+  acc.microYesReplies += Number(sig.micro_yes_replies || 0)
+  acc.day7Escalated += Number(sig.day7_escalated || 0)
+  acc.day14ClosedOrNurture += Number(sig.day14_closed_or_nurture || 0)
+  acc.resolutionsAdvance += Number(sig.resolutions_advance || 0)
+  acc.resolutionsDisqualify += Number(sig.resolutions_disqualify || 0)
+  acc.resolutionsCloseLoop += Number(sig.resolutions_close_loop || 0)
+  acc.noShowsRecovered += Number(sig.no_shows_recovered || 0)
+  acc.vanityLikes += Number(sig.vanity_likes || 0)
+  acc.vanityComments += Number(sig.vanity_comments || 0)
+}
+
+function finalizeSignals(acc: ChannelSignalAccumulator): ChannelSignalSummary {
+  const avg = (sum: number, count: number) =>
+    count > 0 ? Number((sum / count).toFixed(1)) : 0
+  const highIntentTotal =
+    acc.saves +
+    acc.shares +
+    acc.storyRepliesDms +
+    acc.highIntentComments +
+    acc.microYesReplies
+  return {
+    avgSwipeRatePct: avg(acc.swipeRateSum, acc.swipeRateCount),
+    avgRetentionPct: avg(acc.retentionSum, acc.retentionCount),
+    watchTimeMinutes: acc.watchTimeMinutes,
+    shares: acc.shares,
+    saves: acc.saves,
+    highIntentComments: acc.highIntentComments,
+    profileVisits: acc.profileVisits,
+    followersGained: acc.followersGained,
+    emailSignups: acc.emailSignups,
+    bookedCalls: acc.bookedCalls,
+    communityPostsCount: acc.communityPostsCount,
+    storyViews: acc.latestStoryViews,
+    avgStoryDropoffPct: avg(acc.storyDropoffSum, acc.storyDropoffCount),
+    storyRepliesDms: acc.storyRepliesDms,
+    followerCountSnapshot: acc.latestFollowerSnapshot,
+    commentReplyVideos: acc.commentReplyVideos,
+    invitesSent: acc.invitesSent,
+    repeatViews: acc.repeatViews,
+    quietConversions: acc.quietConversions,
+    avgDwellSec: avg(acc.dwellSum, acc.dwellCount),
+    outboundComments: acc.outboundComments,
+    connectionRequestsSent: acc.connectionRequestsSent,
+    outreachSent: acc.outreachSent,
+    avgDeliverabilityPct: avg(acc.deliverabilitySum, acc.deliverabilityCount),
+    avgOpenRatePct: avg(acc.openRateSum, acc.openRateCount),
+    microYesReplies: acc.microYesReplies,
+    day7Escalated: acc.day7Escalated,
+    day14ClosedOrNurture: acc.day14ClosedOrNurture,
+    resolutionsAdvance: acc.resolutionsAdvance,
+    resolutionsDisqualify: acc.resolutionsDisqualify,
+    resolutionsCloseLoop: acc.resolutionsCloseLoop,
+    avgSameDayReplyPct: avg(acc.sameDayReplySum, acc.sameDayReplyCount),
+    noShowsRecovered: acc.noShowsRecovered,
+    vanityLikes: acc.vanityLikes,
+    vanityComments: acc.vanityComments,
+    highIntentTotal,
+  }
+}
 
 interface ChannelInsightRow {
-  channel: MarketingChannelId
+  channel: InsightsChannelId
   label: string
   shortLabel: string
   accentHex: string
+  platformRole: string
   postsPublished: number
   postsScheduled: number
   impressions: number
@@ -25,6 +272,7 @@ interface ChannelInsightRow {
   leads: number
   conversions: number
   spendKes: number
+  signals: ChannelSignalSummary
 }
 
 function getRangeCutoff(range: string): Date | null {
@@ -42,6 +290,67 @@ function getRangeCutoff(range: string): Date | null {
     return now
   }
   return null
+}
+
+function buildContextualFunnel(
+  channelFilter: string,
+  totals: {
+    reach: number
+    clicks: number
+    leads: number
+    conversions: number
+  },
+  signals: ChannelSignalSummary
+) {
+  const inboundTotal = totals.leads + signals.emailSignups
+  const bookedTotal = signals.bookedCalls + totals.conversions
+
+  if (channelFilter === 'youtube') {
+    return [
+      { label: 'Shorts Views / Reach', value: totals.reach, sublabel: 'Top-of-funnel impressions', color: '#38bdf8' },
+      { label: 'Hook Stop (Swipe %)', value: signals.avgSwipeRatePct, isPct: true, sublabel: 'Did the opening 1–3s stop the swipe?', color: '#C9A66B' },
+      { label: 'Attention Hold (%)', value: signals.avgRetentionPct, isPct: true, sublabel: 'Audience retention to end', color: '#a855f7' },
+      { label: 'Subscribers & Calls', value: signals.followersGained + bookedTotal, sublabel: `${signals.followersGained} net subs · ${bookedTotal} calls/won`, color: '#34d399' },
+    ]
+  }
+
+  if (channelFilter === 'instagram') {
+    return [
+      { label: 'Reels & Story Reach', value: Math.max(totals.reach, signals.storyViews), sublabel: 'Accounts reached', color: '#38bdf8' },
+      { label: 'Saves + Shares', value: signals.saves + signals.shares, sublabel: `${signals.saves} saves · ${signals.shares} shares (not likes)`, color: '#E1306C' },
+      { label: 'Story Replies → DMs', value: signals.storyRepliesDms, sublabel: 'Explicit consent into DM pipeline', color: '#C9A66B' },
+      { label: 'Qualified Leads & Calls', value: inboundTotal + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
+    ]
+  }
+
+  if (channelFilter === 'linkedin') {
+    return [
+      { label: 'Post Reach', value: totals.reach, sublabel: '360 Brew expertise distribution', color: '#38bdf8' },
+      { label: 'Saves + Comments', value: signals.saves + signals.highIntentComments, sublabel: `${signals.saves} saves (#1 signal) · ${signals.highIntentComments} comments`, color: '#0A66C2' },
+      { label: 'Email List Signups', value: signals.emailSignups, sublabel: 'LinkedIn builds attention; Email = revenue', color: '#C9A66B' },
+      { label: 'Inbound Leads & Calls', value: totals.leads + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
+    ]
+  }
+
+  if (channelFilter === 'outreach') {
+    const estimatedOpened =
+      signals.outreachSent > 0 && signals.avgOpenRatePct > 0
+        ? Math.round((signals.outreachSent * signals.avgOpenRatePct) / 100)
+        : 0
+    return [
+      { label: 'Outreach Sent', value: signals.outreachSent, sublabel: `${signals.avgDeliverabilityPct || 0}% deliverability`, color: '#38bdf8' },
+      { label: 'Estimated Opens', value: estimatedOpened, sublabel: `${signals.avgOpenRatePct || 0}% open diagnostic`, color: '#C9A66B' },
+      { label: 'Micro-Yes Movement', value: signals.microYesReplies, sublabel: 'Interest, question, referral, or timed not-now', color: '#f59e0b' },
+      { label: 'Booked Decision-Maker Calls', value: bookedTotal, sublabel: `${signals.resolutionsAdvance} advanced`, color: '#34d399' },
+    ]
+  }
+
+  return [
+    { label: 'Attention & Reach', value: totals.reach, sublabel: 'Total accounts reached across channels', color: '#38bdf8' },
+    { label: 'High-Intent Signals', value: signals.highIntentTotal, sublabel: 'Saves + Shares + Story DMs + Micro-Yes (no likes)', color: '#C9A66B' },
+    { label: 'Inbound Leads & Email', value: inboundTotal, sublabel: `${totals.clicks.toLocaleString()} link clicks · ${signals.emailSignups} email signups`, color: '#a855f7' },
+    { label: 'Booked Calls & Won', value: bookedTotal, sublabel: `${signals.bookedCalls} booked calls · ${totals.conversions} won`, color: '#34d399' },
+  ]
 }
 
 export async function GET(request: NextRequest) {
@@ -134,14 +443,17 @@ export async function GET(request: NextRequest) {
   const leads = leadsRes.error ? [] : leadsRes.data || []
   const clicks = clicksRes.error ? [] : clicksRes.data || []
 
-  // Initialize per-channel map for all 8 active channels
-  const channelMap = new Map<MarketingChannelId, ChannelInsightRow>()
-  for (const ch of ACTIVE_MARKETING_CHANNELS) {
+  const channelMap = new Map<
+    InsightsChannelId,
+    Omit<ChannelInsightRow, 'signals'> & { acc: ChannelSignalAccumulator }
+  >()
+  for (const ch of INSIGHTS_CHANNELS) {
     channelMap.set(ch.id, {
       channel: ch.id,
       label: ch.label,
       shortLabel: ch.shortLabel,
       accentHex: ch.accentHex,
+      platformRole: CHANNEL_PLAYBOOK_META[ch.id].shortRole,
       postsPublished: 0,
       postsScheduled: 0,
       impressions: 0,
@@ -152,29 +464,58 @@ export async function GET(request: NextRequest) {
       leads: 0,
       conversions: 0,
       spendKes: 0,
+      acc: createEmptyAccumulator(),
     })
   }
 
-  // 1. Fold posts into channel counts
   for (const post of posts) {
     const postChannels: string[] = Array.isArray(post.channels) ? post.channels : []
     for (const chId of postChannels) {
-      const row = channelMap.get(chId as MarketingChannelId)
+      const row = channelMap.get(chId as InsightsChannelId)
       if (!row) continue
       if (post.status === 'published') row.postsPublished += 1
       if (post.status === 'scheduled') row.postsScheduled += 1
     }
   }
 
-  // 2. Fold recorded marketing_channel_metrics
   const trendByDate = new Map<
     string,
-    { date: string; reach: number; engagements: number; clicks: number; leads: number }
+    {
+      date: string
+      reach: number
+      highIntent: number
+      retentionSum: number
+      retentionCount: number
+      engagements: number
+      clicks: number
+      leads: number
+      bookedCalls: number
+    }
   >()
 
+  const getOrInitTrendDay = (day: string) => {
+    const existing = trendByDate.get(day)
+    if (existing) return existing
+    const created = {
+      date: day,
+      reach: 0,
+      highIntent: 0,
+      retentionSum: 0,
+      retentionCount: 0,
+      engagements: 0,
+      clicks: 0,
+      leads: 0,
+      bookedCalls: 0,
+    }
+    trendByDate.set(day, created)
+    return created
+  }
+
   for (const m of metrics) {
-    const chId = m.channel as MarketingChannelId
+    const chId = m.channel as InsightsChannelId
     const row = channelMap.get(chId)
+    const sig = sanitizeSignalMetrics((m as any).signal_metrics)
+
     if (row) {
       row.impressions += Number(m.impressions || 0)
       row.reach += Number(m.reach || 0)
@@ -183,55 +524,61 @@ export async function GET(request: NextRequest) {
       row.leads += Number(m.leads_generated || 0)
       row.conversions += Number(m.conversions || 0)
       row.spendKes += Number(m.spend_kes || 0)
+      foldSignalIntoAcc(row.acc, sig)
     }
 
     if (channelFilter === 'all' || channelFilter === chId) {
       const day = String(m.metric_date || '').slice(0, 10)
       if (day) {
-        const current = trendByDate.get(day) || {
-          date: day,
-          reach: 0,
-          engagements: 0,
-          clicks: 0,
-          leads: 0,
-        }
+        const current = getOrInitTrendDay(day)
+        const rowHighIntent =
+          Number(sig.saves || 0) +
+          Number(sig.shares || 0) +
+          Number(sig.story_replies_dms || 0) +
+          Number(sig.high_intent_comments || 0) +
+          Number(sig.micro_yes_replies || 0)
         current.reach += Number(m.reach || 0)
         current.engagements += Number(m.engagements || 0)
         current.clicks += Number(m.clicks || 0)
         current.leads += Number(m.leads_generated || 0)
-        trendByDate.set(day, current)
+        current.highIntent += rowHighIntent
+        current.bookedCalls += Number(sig.booked_calls || 0)
+        if (typeof sig.retention_pct === 'number' && sig.retention_pct > 0) {
+          current.retentionSum += sig.retention_pct
+          current.retentionCount += 1
+        }
       }
     }
   }
 
-  // 3. Fold live CRM sales_leads attributed to each marketing channel
+  // Fold live CRM sales_leads attributed to each channel (excluding spam & trash)
   for (const lead of leads) {
-    const mapped = normalizeLeadSourceToChannel(lead.source)
+    const stage = String(lead.stage || '').toLowerCase()
+    if (stage === 'trash' || stage === 'spam') continue
+
+    const mapped = normalizeLeadSourceToInsightsChannel(lead.source)
     if (!mapped) continue
+
     const row = channelMap.get(mapped)
+    const isQualifiedCallStage = stage === 'viewing' || stage === 'hot_lead' || stage === 'closed_won'
     if (row) {
       row.leads += 1
-      if (lead.stage === 'closed_won') row.conversions += 1
+      if (stage === 'closed_won') row.conversions += 1
+      if (isQualifiedCallStage) row.acc.bookedCalls += 1
     }
+
     if (channelFilter === 'all' || channelFilter === mapped) {
       const day = String(lead.created_at || '').slice(0, 10)
       if (day) {
-        const current = trendByDate.get(day) || {
-          date: day,
-          reach: 0,
-          engagements: 0,
-          clicks: 0,
-          leads: 0,
-        }
+        const current = getOrInitTrendDay(day)
         current.leads += 1
-        trendByDate.set(day, current)
+        if (isQualifiedCallStage) current.bookedCalls += 1
       }
     }
   }
 
-  // 4. Fold live campaign_clicks
   for (const click of clicks) {
-    const mapped = normalizeLeadSourceToChannel(click.source)
+    const mapped = normalizeLeadSourceToInsightsChannel(click.source)
     if (!mapped) continue
     const row = channelMap.get(mapped)
     if (row) row.clicks += 1
@@ -239,36 +586,65 @@ export async function GET(request: NextRequest) {
     if (channelFilter === 'all' || channelFilter === mapped) {
       const day = String(click.clicked_at || '').slice(0, 10)
       if (day) {
-        const current = trendByDate.get(day) || {
-          date: day,
-          reach: 0,
-          engagements: 0,
-          clicks: 0,
-          leads: 0,
-        }
+        const current = getOrInitTrendDay(day)
         current.clicks += 1
-        trendByDate.set(day, current)
       }
     }
   }
 
-  // Compute engagement rates
-  const allChannelsBreakdown = Array.from(channelMap.values()).map((r) => ({
-    ...r,
-    engagementRate:
-      r.reach > 0
-        ? Number(((r.engagements / r.reach) * 100).toFixed(1))
-        : r.impressions > 0
-        ? Number(((r.engagements / r.impressions) * 100).toFixed(1))
-        : 0,
-  }))
+  const allChannelsBreakdown: ChannelInsightRow[] = Array.from(channelMap.values()).map((r) => {
+    const signals = finalizeSignals(r.acc)
+    return {
+      channel: r.channel,
+      label: r.label,
+      shortLabel: r.shortLabel,
+      accentHex: r.accentHex,
+      platformRole: r.platformRole,
+      postsPublished: r.postsPublished,
+      postsScheduled: r.postsScheduled,
+      impressions: r.impressions,
+      reach: r.reach,
+      engagements: r.engagements,
+      engagementRate:
+        r.reach > 0
+          ? Number(((r.engagements / r.reach) * 100).toFixed(1))
+          : r.impressions > 0
+          ? Number(((r.engagements / r.impressions) * 100).toFixed(1))
+          : 0,
+      clicks: r.clicks,
+      leads: r.leads,
+      conversions: r.conversions,
+      spendKes: r.spendKes,
+      signals,
+    }
+  })
 
   const filteredChannels =
     channelFilter === 'all'
       ? allChannelsBreakdown
       : allChannelsBreakdown.filter((c) => c.channel === channelFilter)
 
-  // Summary totals for the active view (all combined or single channel)
+  // Aggregate combined totals & signals for the filtered view
+  const filteredAcc = createEmptyAccumulator()
+  for (const m of metrics) {
+    const chId = m.channel as InsightsChannelId
+    if (channelFilter === 'all' || channelFilter === chId) {
+      foldSignalIntoAcc(filteredAcc, sanitizeSignalMetrics((m as any).signal_metrics))
+    }
+  }
+  for (const lead of leads) {
+    const stage = String(lead.stage || '').toLowerCase()
+    if (stage === 'trash' || stage === 'spam') continue
+    const mapped = normalizeLeadSourceToInsightsChannel(lead.source)
+    if (!mapped) continue
+    if (channelFilter === 'all' || channelFilter === mapped) {
+      if (stage === 'viewing' || stage === 'hot_lead' || stage === 'closed_won') {
+        filteredAcc.bookedCalls += 1
+      }
+    }
+  }
+  const filteredSignals = finalizeSignals(filteredAcc)
+
   const totals = filteredChannels.reduce(
     (acc, item) => ({
       impressions: acc.impressions + item.impressions,
@@ -301,54 +677,117 @@ export async function GET(request: NextRequest) {
       ? Number(((totals.engagements / totals.impressions) * 100).toFixed(1))
       : 0
 
-  // Build trend points (ensure at least last 7 days skeleton so chart always renders cleanly)
-  const trendSeries = Array.from(trendByDate.values()).sort((a, b) =>
-    a.date.localeCompare(b.date)
-  )
+  const trendSeries = Array.from(trendByDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((d) => ({
+      date: d.date,
+      reach: d.reach,
+      highIntent: d.highIntent,
+      retentionPct: d.retentionCount > 0 ? Number((d.retentionSum / d.retentionCount).toFixed(1)) : 0,
+      engagements: d.engagements,
+      clicks: d.clicks,
+      leads: d.leads,
+      bookedCalls: d.bookedCalls,
+    }))
 
-  // Build plain-English One-Stop Executive Takeaways
-  const topLeadChannel = [...allChannelsBreakdown].sort((a, b) => b.leads - a.leads)[0]
-  const topActiveChannel = [...allChannelsBreakdown].sort(
-    (a, b) => b.postsPublished + b.reach - (a.postsPublished + a.reach)
+  const northStar = {
+    bookedCalls: filteredSignals.bookedCalls,
+    inboundLeadsAndSignups: totals.leads + filteredSignals.emailSignups,
+    highIntentSignals: filteredSignals.highIntentTotal,
+    avgRetentionPct: filteredSignals.avgRetentionPct,
+    avgSwipeRatePct: filteredSignals.avgSwipeRatePct,
+    watchTimeMinutes: filteredSignals.watchTimeMinutes,
+    wonConversions: totals.conversions + filteredSignals.quietConversions,
+  }
+
+  const valueAttributionDonut = allChannelsBreakdown
+    .map((c) => {
+      const valueScore =
+        c.signals.bookedCalls +
+        c.leads +
+        c.signals.emailSignups +
+        c.conversions +
+        c.signals.quietConversions
+      return {
+        channel: c.channel,
+        label: c.label,
+        shortLabel: c.shortLabel,
+        role: c.platformRole,
+        color: c.accentHex,
+        value: valueScore > 0 ? valueScore : c.signals.highIntentTotal,
+        leads: c.leads + c.signals.emailSignups,
+        bookedCalls: c.signals.bookedCalls,
+        conversions: c.conversions + c.signals.quietConversions,
+        highIntent: c.signals.highIntentTotal,
+      }
+    })
+    .filter((d) => d.value > 0)
+    .sort((a, b) => b.value - a.value)
+
+  const resolutionDonut = [
+    { name: 'Advance', value: filteredSignals.resolutionsAdvance, color: '#34d399' },
+    { name: 'Disqualify', value: filteredSignals.resolutionsDisqualify, color: '#f59e0b' },
+    { name: 'Close the Loop', value: filteredSignals.resolutionsCloseLoop, color: '#38bdf8' },
+  ]
+
+  const funnelStages = buildContextualFunnel(channelFilter, totals, filteredSignals)
+
+  const topLeadChannel = [...allChannelsBreakdown].sort(
+    (a, b) =>
+      b.leads + b.signals.bookedCalls + b.signals.emailSignups -
+      (a.leads + a.signals.bookedCalls + a.signals.emailSignups)
+  )[0]
+  const topHighIntentChannel = [...allChannelsBreakdown].sort(
+    (a, b) => b.signals.highIntentTotal - a.signals.highIntentTotal
   )[0]
   const pendingApprovalCount = posts.filter((p) => p.status === 'pending_approval').length
   const totalUniquePosts = posts.length
 
-  const executiveTakeaways: { label: string; headline: string; detail: string; tone: 'gold' | 'emerald' | 'sky' }[] = [
+  const executiveTakeaways: {
+    label: string
+    headline: string
+    detail: string
+    tone: 'gold' | 'emerald' | 'sky'
+  }[] = [
     {
-      label: 'Top Lead Generator',
+      label: 'Top Pipeline & Call Driver',
       headline:
-        topLeadChannel && topLeadChannel.leads > 0
-          ? `${topLeadChannel.label} (${topLeadChannel.leads} leads)`
-          : 'Ready for Live Attribution',
+        topLeadChannel &&
+        topLeadChannel.leads + topLeadChannel.signals.bookedCalls + topLeadChannel.signals.emailSignups > 0
+          ? `${topLeadChannel.shortLabel} (${
+              topLeadChannel.leads + topLeadChannel.signals.emailSignups
+            } leads · ${topLeadChannel.signals.bookedCalls} calls)`
+          : 'Ready for Signal & Call Attribution',
       detail:
-        topLeadChannel && topLeadChannel.leads > 0
-          ? `${topLeadChannel.label} is driving the highest number of attributed leads into your Sales CRM pipeline.`
-          : 'As leads come in via WhatsApp, Instagram, YouTube, TikTok, or Website forms, their source appears here automatically.',
+        topLeadChannel && topLeadChannel.leads + topLeadChannel.signals.bookedCalls > 0
+          ? `${topLeadChannel.label} (${topLeadChannel.platformRole}) is driving the strongest decision-maker movement into your CRM.`
+          : 'Spam & trash leads are excluded automatically. Log channel signals or connect channels to prove real pipeline ROI.',
       tone: 'emerald',
     },
     {
-      label: 'Most Active Channel',
+      label: 'Attention & Commitment Read',
       headline:
-        topActiveChannel && (topActiveChannel.postsPublished > 0 || topActiveChannel.reach > 0)
-          ? `${topActiveChannel.label} (${topActiveChannel.postsPublished} published)`
-          : 'Publish Your First Multi-Channel Campaign',
+        filteredSignals.avgRetentionPct > 0 || filteredSignals.highIntentTotal > 0
+          ? `${filteredSignals.avgRetentionPct}% Retention · ${filteredSignals.highIntentTotal.toLocaleString()} High-Intent Signals`
+          : topHighIntentChannel && topHighIntentChannel.signals.highIntentTotal > 0
+          ? `${topHighIntentChannel.shortLabel} Leads Commitment`
+          : 'Log Hook, Retention & Saves',
       detail:
-        topActiveChannel && topActiveChannel.postsPublished > 0
-          ? `${topActiveChannel.label} leads your publishing cadence with ${topActiveChannel.postsScheduled} more scheduled.`
-          : 'Switch to "Post" to upload media or documents and distribute to up to 8 channels simultaneously.',
+        filteredSignals.highIntentTotal > 0
+          ? `${filteredSignals.saves} saves, ${filteredSignals.shares} shares, ${filteredSignals.storyRepliesDms} story DMs, and ${filteredSignals.microYesReplies} micro-yes replies — vanity likes excluded.`
+          : 'Use "Log Signal Metrics" to track Swipe Rate, Retention, Saves, Shares, Story 10% views, and Outreach Micro-Yes movement.',
       tone: 'gold',
     },
     {
-      label: 'Publishing Pipeline Health',
+      label: 'Feedback Loop & Cadence',
       headline:
         pendingApprovalCount > 0
           ? `${pendingApprovalCount} Post${pendingApprovalCount === 1 ? '' : 's'} Awaiting Approval`
-          : `${totals.postsScheduled} Scheduled • ${totals.postsPublished} Channel Deliveries`,
+          : `${totals.postsScheduled} Scheduled • ${totals.postsPublished} Published`,
       detail:
         pendingApprovalCount > 0
-          ? 'Marketing Admins can review and approve creator submissions in one click from the Queue.'
-          : `${totalUniquePosts} total campaign${totalUniquePosts === 1 ? '' : 's'} tracked in this date window across ${ACTIVE_MARKETING_CHANNELS.length} connected channels.`,
+          ? 'Review pending creator submissions in the Queue to keep 3-week LinkedIn tests and short-form cadence consistent.'
+          : `${totalUniquePosts} campaign${totalUniquePosts === 1 ? '' : 's'} tracked in this window. Never judge tests early before delayed waves finish.`,
       tone: 'sky',
     },
   ]
@@ -363,6 +802,11 @@ export async function GET(request: NextRequest) {
       totalUniquePosts,
       pendingApprovalCount,
     },
+    northStar,
+    filteredSignals,
+    valueAttributionDonut,
+    resolutionDonut,
+    funnelStages,
     channels: allChannelsBreakdown,
     filteredChannels,
     trendSeries,
@@ -388,10 +832,36 @@ export async function POST(request: NextRequest) {
     }
 
     const channel = String(body.channel || '').trim()
-    const validIds = ACTIVE_MARKETING_CHANNELS.map((c) => c.id)
-    if (!validIds.includes(channel as MarketingChannelId)) {
+    const validIds = INSIGHTS_CHANNELS.map((c) => c.id)
+    if (!validIds.includes(channel as InsightsChannelId)) {
       return NextResponse.json({ error: 'Invalid marketing channel.' }, { status: 400 })
     }
+
+    const signalMetrics = sanitizeSignalMetrics(body.signal_metrics)
+    const highIntentEngagements =
+      Number(signalMetrics.saves || 0) +
+      Number(signalMetrics.shares || 0) +
+      Number(signalMetrics.story_replies_dms || 0) +
+      Number(signalMetrics.high_intent_comments || 0) +
+      Number(signalMetrics.micro_yes_replies || 0)
+
+    const derivedLeads =
+      Number(body.leads_generated || 0) > 0
+        ? Number(body.leads_generated)
+        : Number(signalMetrics.email_signups || 0) + Number(signalMetrics.quiet_conversions || 0)
+
+    const derivedConversions =
+      Number(body.conversions || 0) > 0
+        ? Number(body.conversions)
+        : Number(signalMetrics.resolutions_advance || 0)
+
+    const derivedReach =
+      Number(body.reach || 0) > 0
+        ? Number(body.reach)
+        : Number(signalMetrics.story_views || 0) || Number(signalMetrics.outreach_sent || 0)
+
+    const derivedEngagements =
+      Number(body.engagements || 0) > 0 ? Number(body.engagements) : highIntentEngagements
 
     const db = getServiceRoleClient() || supabase
     const { data, error: insertError } = await db
@@ -400,13 +870,15 @@ export async function POST(request: NextRequest) {
         organization_slug: orgSlug,
         channel,
         metric_date: body.metric_date || new Date().toISOString().split('T')[0],
-        impressions: Math.max(0, Number(body.impressions || 0)),
-        reach: Math.max(0, Number(body.reach || 0)),
-        engagements: Math.max(0, Number(body.engagements || 0)),
-        clicks: Math.max(0, Number(body.clicks || 0)),
-        leads_generated: Math.max(0, Number(body.leads_generated || 0)),
-        conversions: Math.max(0, Number(body.conversions || 0)),
+        impressions: Math.max(0, Number(body.impressions || derivedReach || 0)),
+        reach: Math.max(0, derivedReach),
+        engagements: Math.max(0, derivedEngagements),
+        clicks: Math.max(0, Number(body.clicks || signalMetrics.profile_visits || 0)),
+        leads_generated: Math.max(0, derivedLeads),
+        conversions: Math.max(0, derivedConversions),
         spend_kes: Math.max(0, Number(body.spend_kes || 0)),
+        signal_metrics: signalMetrics,
+        source: 'manual',
       })
       .select('*')
       .single()
@@ -415,7 +887,7 @@ export async function POST(request: NextRequest) {
       if (isMissingTableError(insertError)) {
         return NextResponse.json(
           {
-            error: 'Run supabase/marketing_hub_schema.sql in Supabase SQL Editor first.',
+            error: 'Run supabase/marketing_insights_signals_migration.sql in Supabase SQL Editor first.',
             schema_pending: true,
           },
           { status: 503 }

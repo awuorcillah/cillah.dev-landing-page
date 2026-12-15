@@ -175,22 +175,29 @@ async function fetchLiveInstagramInsights(orgSlug: string, persistToMetrics: boo
     const today = new Date().toISOString().slice(0, 10)
     const nowIso = new Date().toISOString()
 
-    const byDate = new Map<string, { reach: number; engagements: number }>()
+    const byDate = new Map<string, { reach: number; engagements: number; likes: number; comments: number }>()
     for (const [day, dayReach] of reachByDay.entries()) {
-      const cur = byDate.get(day) || { reach: 0, engagements: 0 }
+      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0 }
       cur.reach += dayReach
       byDate.set(day, cur)
     }
     for (const item of media) {
       const day = item.timestamp.slice(0, 10)
       if (!day) continue
-      const cur = byDate.get(day) || { reach: 0, engagements: 0 }
+      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0 }
       cur.engagements += item.engagements
+      cur.likes += item.likes
+      cur.comments += item.comments
       byDate.set(day, cur)
     }
 
     if (byDate.size === 0 && (profile.followerCount > 0 || profile.mediaCount > 0)) {
-      byDate.set(today, { reach: totalReach, engagements: totals.engagements })
+      byDate.set(today, {
+        reach: totalReach,
+        engagements: totals.engagements,
+        likes: totals.likes,
+        comments: totals.comments,
+      })
     }
 
     const dates = Array.from(byDate.keys()).sort()
@@ -200,6 +207,7 @@ async function fetchLiveInstagramInsights(orgSlug: string, persistToMetrics: boo
         .delete()
         .eq('organization_slug', orgSlug)
         .eq('channel', 'instagram')
+        .eq('source', 'api_sync')
         .is('post_id', null)
         .gte('metric_date', dates[0])
         .lte('metric_date', dates[dates.length - 1])
@@ -218,6 +226,14 @@ async function fetchLiveInstagramInsights(orgSlug: string, persistToMetrics: boo
           leads_generated: 0,
           conversions: 0,
           spend_kes: 0,
+          source: 'api_sync',
+          signal_metrics: {
+            vanity_likes: stats.likes,
+            vanity_comments: stats.comments,
+            ...(profile.followerCount > 0 && day === dates[dates.length - 1]
+              ? { follower_count_snapshot: profile.followerCount }
+              : {}),
+          },
           updated_at: nowIso,
         }
       })

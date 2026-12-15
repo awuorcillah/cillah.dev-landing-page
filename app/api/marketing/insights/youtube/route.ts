@@ -14,6 +14,7 @@ interface YouTubeDailyRow {
   views: number
   estimatedMinutesWatched: number
   averageViewDurationSec: number
+  averageViewPercentage: number
   likes: number
   comments: number
   shares: number
@@ -90,22 +91,27 @@ async function fetchLiveYouTubeAnalytics(
 
   const { startDate, endDate } = getDateWindow(range)
 
-  const analyticsUrl = new URL('https://youtubeanalytics.googleapis.com/v2/reports')
-  analyticsUrl.searchParams.set('ids', 'channel==MINE')
-  analyticsUrl.searchParams.set('startDate', startDate)
-  analyticsUrl.searchParams.set('endDate', endDate)
-  analyticsUrl.searchParams.set(
-    'metrics',
-    'views,estimatedMinutesWatched,averageViewDuration,likes,comments,shares,subscribersGained,subscribersLost'
-  )
-  analyticsUrl.searchParams.set('dimensions', 'day')
-  analyticsUrl.searchParams.set('sort', 'day')
+  const buildAnalyticsUrl = (includeAvgPct: boolean) => {
+    const url = new URL('https://youtubeanalytics.googleapis.com/v2/reports')
+    url.searchParams.set('ids', 'channel==MINE')
+    url.searchParams.set('startDate', startDate)
+    url.searchParams.set('endDate', endDate)
+    url.searchParams.set(
+      'metrics',
+      includeAvgPct
+        ? 'views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares,subscribersGained,subscribersLost'
+        : 'views,estimatedMinutesWatched,averageViewDuration,likes,comments,shares,subscribersGained,subscribersLost'
+    )
+    url.searchParams.set('dimensions', 'day')
+    url.searchParams.set('sort', 'day')
+    return url.toString()
+  }
 
   const channelUrl =
     'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true'
 
-  const [analyticsRes, channelRes] = await Promise.all([
-    fetch(analyticsUrl.toString(), {
+  const [initialAnalyticsRes, channelRes] = await Promise.all([
+    fetch(buildAnalyticsUrl(true), {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: 'no-store',
     }),
@@ -115,10 +121,18 @@ async function fetchLiveYouTubeAnalytics(
     }),
   ])
 
-  const [analyticsJson, channelJson] = await Promise.all([
-    analyticsRes.json().catch(() => ({})),
-    channelRes.json().catch(() => ({})),
-  ])
+  let analyticsRes = initialAnalyticsRes
+  let analyticsJson = await initialAnalyticsRes.json().catch(() => ({}))
+  const channelJson = await channelRes.json().catch(() => ({}))
+
+  // Fallback cleanly if YouTube Analytics rejects averageViewPercentage on this channel/query
+  if ((!analyticsRes.ok || analyticsJson?.error) && String(analyticsJson?.error?.message || '').toLowerCase().includes('averageviewpercentage')) {
+    analyticsRes = await fetch(buildAnalyticsUrl(false), {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    })
+    analyticsJson = await analyticsRes.json().catch(() => ({}))
+  }
 
   const ytChannel = channelJson?.items?.[0]
   const channelSummary = {
@@ -152,12 +166,14 @@ async function fetchLiveYouTubeAnalytics(
   const rawRows: any[][] = Array.isArray(analyticsJson.rows) ? analyticsJson.rows : []
 
   const idx = (name: string) => headers.indexOf(name)
+  const avgPctIdx = idx('averageViewPercentage')
   const daily: YouTubeDailyRow[] = rawRows
     .map((r) => {
       const date = String(r[idx('day')] || '')
       const views = Number(r[idx('views')] || 0)
       const estimatedMinutesWatched = Number(r[idx('estimatedMinutesWatched')] || 0)
       const averageViewDurationSec = Number(r[idx('averageViewDuration')] || 0)
+      const averageViewPercentage = avgPctIdx >= 0 ? Number(r[avgPctIdx] || 0) : 0
       const likes = Number(r[idx('likes')] || 0)
       const comments = Number(r[idx('comments')] || 0)
       const shares = Number(r[idx('shares')] || 0)
@@ -168,6 +184,7 @@ async function fetchLiveYouTubeAnalytics(
         views,
         estimatedMinutesWatched,
         averageViewDurationSec,
+        averageViewPercentage,
         likes,
         comments,
         shares,
@@ -191,6 +208,10 @@ async function fetchLiveYouTubeAnalytics(
       if (row.views > 0) {
         acc.weightedDurationSum += row.averageViewDurationSec * row.views
         acc.durationWeight += row.views
+        if (row.averageViewPercentage > 0) {
+          acc.weightedPctSum += row.averageViewPercentage * row.views
+          acc.pctWeight += row.views
+        }
       }
       return acc
     },
@@ -205,12 +226,19 @@ async function fetchLiveYouTubeAnalytics(
       engagements: 0,
       weightedDurationSum: 0,
       durationWeight: 0,
+      weightedPctSum: 0,
+      pctWeight: 0,
     }
   )
 
   const averageViewDurationSec =
     totals.durationWeight > 0
       ? Math.round(totals.weightedDurationSum / totals.durationWeight)
+      : 0
+
+  const averageViewPercentage =
+    totals.pctWeight > 0
+      ? Number((totals.weightedPctSum / totals.pctWeight).toFixed(1))
       : 0
 
   let syncedDays = 0
@@ -220,12 +248,13 @@ async function fetchLiveYouTubeAnalytics(
     const maxDate = dates[dates.length - 1]
     const nowIso = new Date().toISOString()
 
-    // Replace existing automated daily YouTube snapshots in this window cleanly (preserving post-linked rows)
+    // Replace existing automated daily YouTube snapshots in this window cleanly (preserving manual signal logs & post-linked rows)
     await db
       .from('marketing_channel_metrics')
       .delete()
       .eq('organization_slug', orgSlug)
       .eq('channel', 'youtube')
+      .eq('source', 'api_sync')
       .is('post_id', null)
       .gte('metric_date', minDate)
       .lte('metric_date', maxDate)
@@ -242,6 +271,17 @@ async function fetchLiveYouTubeAnalytics(
       leads_generated: 0,
       conversions: 0,
       spend_kes: 0,
+      source: 'api_sync',
+      signal_metrics: {
+        watch_time_minutes: Math.round(row.estimatedMinutesWatched),
+        ...(row.averageViewPercentage > 0
+          ? { retention_pct: Number(row.averageViewPercentage.toFixed(1)) }
+          : {}),
+        followers_gained: Math.max(0, row.subscribersGained - row.subscribersLost),
+        vanity_likes: row.likes,
+        vanity_comments: row.comments,
+        shares: row.shares,
+      },
       updated_at: nowIso,
     }))
 
@@ -266,6 +306,7 @@ async function fetchLiveYouTubeAnalytics(
       views: totals.views,
       estimatedMinutesWatched: Math.round(totals.estimatedMinutesWatched),
       averageViewDurationSec,
+      averageViewPercentage,
       likes: totals.likes,
       comments: totals.comments,
       shares: totals.shares,

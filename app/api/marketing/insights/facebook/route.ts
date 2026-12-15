@@ -195,27 +195,36 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
     const today = new Date().toISOString().slice(0, 10)
     const nowIso = new Date().toISOString()
 
-    const byDate = new Map<string, { reach: number; engagements: number }>()
+    const byDate = new Map<string, { reach: number; engagements: number; likes: number; comments: number; shares: number }>()
     for (const [day, dayReach] of reachByDay.entries()) {
-      const cur = byDate.get(day) || { reach: 0, engagements: 0 }
+      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
       cur.reach += dayReach
       byDate.set(day, cur)
     }
     for (const [day, dayEng] of engagementsByDay.entries()) {
-      const cur = byDate.get(day) || { reach: 0, engagements: 0 }
+      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
       cur.engagements += dayEng
       byDate.set(day, cur)
     }
     for (const item of posts) {
       const day = item.createdTime.slice(0, 10)
       if (!day) continue
-      const cur = byDate.get(day) || { reach: 0, engagements: 0 }
+      const cur = byDate.get(day) || { reach: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
       cur.engagements = Math.max(cur.engagements, item.engagements)
+      cur.likes += item.likes
+      cur.comments += item.comments
+      cur.shares += item.shares
       byDate.set(day, cur)
     }
 
     if (byDate.size === 0 && (profile.followersCount > 0 || posts.length > 0)) {
-      byDate.set(today, { reach: totalReach, engagements: combinedEngagements })
+      byDate.set(today, {
+        reach: totalReach,
+        engagements: combinedEngagements,
+        likes: postTotals.likes,
+        comments: postTotals.comments,
+        shares: postTotals.shares,
+      })
     }
 
     const dates = Array.from(byDate.keys()).sort()
@@ -225,6 +234,7 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
         .delete()
         .eq('organization_slug', orgSlug)
         .eq('channel', 'facebook')
+        .eq('source', 'api_sync')
         .is('post_id', null)
         .gte('metric_date', dates[0])
         .lte('metric_date', dates[dates.length - 1])
@@ -243,6 +253,12 @@ async function fetchLiveFacebookInsights(orgSlug: string, persistToMetrics: bool
           leads_generated: 0,
           conversions: 0,
           spend_kes: 0,
+          source: 'api_sync',
+          signal_metrics: {
+            shares: stats.shares,
+            vanity_likes: stats.likes,
+            vanity_comments: stats.comments,
+          },
           updated_at: nowIso,
         }
       })

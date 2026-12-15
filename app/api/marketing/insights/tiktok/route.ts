@@ -158,17 +158,26 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
     const nowIso = new Date().toISOString()
 
     // Group video stats by publish date, or record today's aggregate snapshot if no videos returned yet
-    const byDate = new Map<string, { views: number; engagements: number }>()
+    const byDate = new Map<string, { views: number; engagements: number; likes: number; comments: number; shares: number }>()
     for (const v of videos) {
       const day = v.createTime.slice(0, 10)
-      const cur = byDate.get(day) || { views: 0, engagements: 0 }
+      const cur = byDate.get(day) || { views: 0, engagements: 0, likes: 0, comments: 0, shares: 0 }
       cur.views += v.views
       cur.engagements += v.engagements
+      cur.likes += v.likes
+      cur.comments += v.comments
+      cur.shares += v.shares
       byDate.set(day, cur)
     }
 
     if (byDate.size === 0 && (profile.lifetimeLikes > 0 || profile.followerCount > 0)) {
-      byDate.set(today, { views: totals.views, engagements: profile.lifetimeLikes })
+      byDate.set(today, {
+        views: totals.views,
+        engagements: profile.lifetimeLikes,
+        likes: totals.likes,
+        comments: totals.comments,
+        shares: totals.shares,
+      })
     }
 
     const dates = Array.from(byDate.keys()).sort()
@@ -178,6 +187,7 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
         .delete()
         .eq('organization_slug', orgSlug)
         .eq('channel', 'tiktok')
+        .eq('source', 'api_sync')
         .is('post_id', null)
         .gte('metric_date', dates[0])
         .lte('metric_date', dates[dates.length - 1])
@@ -196,6 +206,15 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
           leads_generated: 0,
           conversions: 0,
           spend_kes: 0,
+          source: 'api_sync',
+          signal_metrics: {
+            shares: stats.shares,
+            vanity_likes: stats.likes,
+            vanity_comments: stats.comments,
+            ...(profile.followerCount > 0 && day === dates[dates.length - 1]
+              ? { follower_count_snapshot: profile.followerCount }
+              : {}),
+          },
           updated_at: nowIso,
         }
       })

@@ -2,270 +2,88 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import {
-  BarChart,
-  Bar,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts'
-import {
-  Eye,
-  HeartHandshake,
-  MousePointerClick,
-  Users,
-  Send,
   Sparkles,
   RefreshCw,
   Plus,
-  X,
-  TrendingUp,
   Layers,
   Loader2,
   Youtube,
-  Clock,
-  ThumbsUp,
-  UserPlus,
-  AlertCircle,
   Film,
-  MessageSquare,
-  Share2,
   Instagram,
   Globe,
+  PhoneCall,
+  Users,
+  Bookmark,
+  Activity,
+  CalendarRange,
+  ShieldCheck,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import type { RoleTierPermissions } from '@/lib/marketing-config'
 import {
-  ACTIVE_MARKETING_CHANNELS,
-  type MarketingChannelId,
-  type RoleTierPermissions,
-} from '@/lib/marketing-config'
-
-interface ChannelInsightRow {
-  channel: MarketingChannelId
-  label: string
-  shortLabel: string
-  accentHex: string
-  postsPublished: number
-  postsScheduled: number
-  impressions: number
-  reach: number
-  engagements: number
-  engagementRate: number
-  clicks: number
-  leads: number
-  conversions: number
-  spendKes: number
-}
-
-interface InsightsResponse {
-  range: string
-  channelFilter: string
-  schema_pending: boolean
-  summary: {
-    impressions: number
-    reach: number
-    engagements: number
-    clicks: number
-    leads: number
-    conversions: number
-    spendKes: number
-    postsPublished: number
-    postsScheduled: number
-    avgEngagementRate: number
-    totalUniquePosts: number
-    pendingApprovalCount: number
-  }
-  channels: ChannelInsightRow[]
-  filteredChannels: ChannelInsightRow[]
-  trendSeries: {
-    date: string
-    reach: number
-    engagements: number
-    clicks: number
-    leads: number
-  }[]
-  executiveTakeaways: {
-    label: string
-    headline: string
-    detail: string
-    tone: 'gold' | 'emerald' | 'sky'
-  }[]
-}
+  CHANNEL_PLAYBOOK_META,
+  INSIGHTS_CHANNELS,
+  getInsightsChannelConfig,
+  type InsightsChannelId,
+} from '@/lib/marketing-insights-config'
+import type {
+  ExperimentRecord,
+  FacebookInsightsResponse,
+  InsightsResponse,
+  InstagramInsightsResponse,
+  TikTokInsightsResponse,
+  YouTubeAnalyticsResponse,
+} from './insights/types'
+import {
+  ConversionFunnelCard,
+  MomentumAndRetentionChart,
+  ValueAttributionDonut,
+} from './insights/value-charts'
+import { ChannelSignalPanels } from './insights/channel-signal-panels'
+import { ExperimentGanttStrip } from './insights/experiment-gantt-strip'
+import { LogSignalModal } from './insights/log-signal-modal'
 
 interface MarketingInsightsViewProps {
   organizationSlug: string
   permissions: RoleTierPermissions
 }
 
-interface YouTubeAnalyticsResponse {
-  connected: boolean
-  range?: string
-  startDate?: string
-  endDate?: string
-  syncedAt?: string
-  syncedDays?: number
-  error?: string
-  message?: string
-  channel?: {
-    id: string
-    title: string
-    handle?: string | null
-    avatarUrl?: string | null
-    subscriberCount: number
-    totalViews: number
-    videoCount: number
-  } | null
-  analytics?: {
-    views: number
-    estimatedMinutesWatched: number
-    averageViewDurationSec: number
-    likes: number
-    comments: number
-    shares: number
-    subscribersGained: number
-    subscribersLost: number
-    netSubscribers: number
-    engagements: number
-  } | null
-}
-
-function formatDurationSec(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds || 0))
-  const mins = Math.floor(s / 60)
-  const rem = s % 60
-  return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`
-}
-
-function formatWatchMinutes(minutes: number): string {
-  const m = Math.max(0, Math.round(minutes || 0))
-  if (m >= 60) {
-    return `${(m / 60).toFixed(1)} hrs`
-  }
-  return `${m.toLocaleString()} min`
-}
-
-interface TikTokInsightsResponse {
-  connected: boolean
-  syncedAt?: string
-  syncedDays?: number
-  error?: string
-  warning?: string | null
-  message?: string
-  profile?: {
-    openId: string
-    displayName: string
-    username?: string | null
-    avatarUrl?: string | null
-    followerCount: number
-    followingCount: number
-    lifetimeLikes: number
-    videoCount: number
-  } | null
-  analytics?: {
-    views: number
-    likes: number
-    comments: number
-    shares: number
-    engagements: number
-    videosAnalyzed: number
-  } | null
-}
-
-interface InstagramInsightsResponse {
-  connected: boolean
-  syncedAt?: string
-  syncedDays?: number
-  error?: string
-  warning?: string | null
-  message?: string
-  profile?: {
-    id: string
-    displayName: string
-    username?: string | null
-    avatarUrl?: string | null
-    followerCount: number
-    followsCount: number
-    mediaCount: number
-  } | null
-  analytics?: {
-    reach: number
-    likes: number
-    comments: number
-    engagements: number
-    postsAnalyzed: number
-  } | null
-}
-
-interface FacebookInsightsResponse {
-  connected: boolean
-  syncedAt?: string
-  syncedDays?: number
-  error?: string
-  warning?: string | null
-  message?: string
-  profile?: {
-    id: string
-    name: string
-    avatarUrl?: string | null
-    fanCount: number
-    followersCount: number
-  } | null
-  analytics?: {
-    reach: number
-    pageViews: number
-    pageEngagements: number
-    likes: number
-    comments: number
-    shares: number
-    engagements: number
-    postsAnalyzed: number
-  } | null
-}
-
 export default function MarketingInsightsView({
   organizationSlug,
   permissions,
 }: MarketingInsightsViewProps) {
-  const [selectedChannel, setSelectedChannel] = useState<'all' | MarketingChannelId>('all')
+  const [selectedChannel, setSelectedChannel] = useState<'all' | InsightsChannelId>('all')
   const [range, setRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d')
   const [data, setData] = useState<InsightsResponse | null>(null)
+  const [experiments, setExperiments] = useState<ExperimentRecord[]>([])
   const [loading, setLoading] = useState(true)
+
   const [ytData, setYtData] = useState<YouTubeAnalyticsResponse | null>(null)
   const [loadingYt, setLoadingYt] = useState(false)
   const [syncingYt, setSyncingYt] = useState(false)
+
   const [ttData, setTtData] = useState<TikTokInsightsResponse | null>(null)
   const [loadingTt, setLoadingTt] = useState(false)
   const [syncingTt, setSyncingTt] = useState(false)
+
   const [igData, setIgData] = useState<InstagramInsightsResponse | null>(null)
   const [loadingIg, setLoadingIg] = useState(false)
   const [syncingIg, setSyncingIg] = useState(false)
+
   const [fbData, setFbData] = useState<FacebookInsightsResponse | null>(null)
   const [loadingFb, setLoadingFb] = useState(false)
   const [syncingFb, setSyncingFb] = useState(false)
 
-  // Quick Metric Snapshot Modal
   const [logModalOpen, setLogModalOpen] = useState(false)
-  const [savingMetric, setSavingMetric] = useState(false)
-  const [metricForm, setMetricForm] = useState({
-    channel: 'instagram' as MarketingChannelId,
-    metric_date: new Date().toISOString().split('T')[0],
-    impressions: '',
-    reach: '',
-    engagements: '',
-    clicks: '',
-    leads_generated: '',
-    conversions: '',
-    spend_kes: '',
-  })
+  const [expModalOpen, setExpModalOpen] = useState(false)
 
   const fetchInsights = useCallback(async () => {
     setLoading(true)
     try {
       const res = await fetch(
-        `/api/marketing/insights?org=${encodeURIComponent(organizationSlug)}&channel=${encodeURIComponent(selectedChannel)}&range=${encodeURIComponent(range)}`
+        `/api/marketing/insights?org=${encodeURIComponent(organizationSlug)}&channel=${encodeURIComponent(
+          selectedChannel
+        )}&range=${encodeURIComponent(range)}`
       )
       const json = await res.json()
       if (res.ok) {
@@ -279,6 +97,20 @@ export default function MarketingInsightsView({
       setLoading(false)
     }
   }, [organizationSlug, selectedChannel, range])
+
+  const fetchExperiments = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/marketing/insights/experiments?org=${encodeURIComponent(organizationSlug)}`
+      )
+      const json = await res.json()
+      if (res.ok && Array.isArray(json.experiments)) {
+        setExperiments(json.experiments)
+      }
+    } catch {
+      // keep insights resilient
+    }
+  }, [organizationSlug])
 
   const fetchYouTubeAnalytics = useCallback(async () => {
     setLoadingYt(true)
@@ -466,67 +298,49 @@ export default function MarketingInsightsView({
 
   useEffect(() => {
     fetchInsights()
+    fetchExperiments()
     fetchYouTubeAnalytics()
     fetchTikTokInsights()
     fetchInstagramInsights()
     fetchFacebookInsights()
-  }, [fetchInsights, fetchYouTubeAnalytics, fetchTikTokInsights, fetchInstagramInsights, fetchFacebookInsights])
-
-  const handleSaveMetric = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSavingMetric(true)
-    try {
-      const res = await fetch('/api/marketing/insights', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          organization_slug: organizationSlug,
-          ...metricForm,
-        }),
-      })
-      const json = await res.json()
-      if (!res.ok) {
-        toast.error(json.error || 'Could not save metric.')
-        return
-      }
-      toast.success('Channel performance snapshot saved!')
-      setLogModalOpen(false)
-      setMetricForm({
-        channel: 'instagram',
-        metric_date: new Date().toISOString().split('T')[0],
-        impressions: '',
-        reach: '',
-        engagements: '',
-        clicks: '',
-        leads_generated: '',
-        conversions: '',
-        spend_kes: '',
-      })
-      fetchInsights()
-    } catch {
-      toast.error('Network error saving metrics.')
-    } finally {
-      setSavingMetric(false)
-    }
-  }
+  }, [
+    fetchInsights,
+    fetchExperiments,
+    fetchYouTubeAnalytics,
+    fetchTikTokInsights,
+    fetchInstagramInsights,
+    fetchFacebookInsights,
+  ])
 
   const summary = data?.summary
+  const northStar = data?.northStar
   const channelRows = data?.channels || []
+  const activeChannelCfg =
+    selectedChannel === 'all' ? null : getInsightsChannelConfig(selectedChannel)
   const activeChannelLabel =
     selectedChannel === 'all'
-      ? 'All Marketing Channels Combined'
-      : ACTIVE_MARKETING_CHANNELS.find((c) => c.id === selectedChannel)?.label || selectedChannel
+      ? 'All Marketing & Outreach Channels Combined'
+      : activeChannelCfg?.label || selectedChannel
+  const activePlaybook =
+    selectedChannel === 'all' ? null : CHANNEL_PLAYBOOK_META[selectedChannel]
 
   return (
     <div className="space-y-6">
-      {/* TOP CONTROL BAR: COMBINED VS PER-CHANNEL + DATE RANGE */}
+      {/* TOP CONTROL BAR */}
       <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 space-y-4 shadow-xl">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-wider text-[#C9A66B] flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5" /> One-Stop Performance Read
+              <Layers className="w-3.5 h-3.5" /> Client Value &amp; Signal Read
             </p>
-            <h3 className="text-lg font-extrabold text-white mt-0.5">{activeChannelLabel}</h3>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <h3 className="text-lg font-extrabold text-white">{activeChannelLabel}</h3>
+              {activePlaybook && (
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#C9A66B]/15 text-[#E5C992] border border-[#C9A66B]/30">
+                  Job: {activePlaybook.platformJob}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -604,19 +418,29 @@ export default function MarketingInsightsView({
             )}
 
             {permissions.canPublishDirectly && (
-              <button
-                type="button"
-                onClick={() => setLogModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C9A66B]/15 hover:bg-[#C9A66B]/25 border border-[#C9A66B]/40 text-[#E5C992] text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" /> Log Metrics
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setLogModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C9A66B] hover:bg-[#d8b87d] text-slate-950 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Log Signal Metrics
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExpModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C9A66B]/15 hover:bg-[#C9A66B]/25 border border-[#C9A66B]/40 text-[#E5C992] text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <CalendarRange className="w-3.5 h-3.5" /> + Experiment
+                </button>
+              </>
             )}
 
             <button
               type="button"
               onClick={() => {
                 fetchInsights()
+                fetchExperiments()
                 fetchYouTubeAnalytics()
                 fetchTikTokInsights()
                 fetchInstagramInsights()
@@ -625,13 +449,17 @@ export default function MarketingInsightsView({
               disabled={loading || loadingYt || loadingTt || loadingIg || loadingFb}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading || loadingYt || loadingTt || loadingIg || loadingFb ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  loading || loadingYt || loadingTt || loadingIg || loadingFb ? 'animate-spin' : ''
+                }`}
+              />
               <span className="hidden sm:inline">Refresh</span>
             </button>
           </div>
         </div>
 
-        {/* Channel Filter Selector: Combined vs Individual Channel */}
+        {/* Channel Filter Selector */}
         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80">
           <button
             type="button"
@@ -645,7 +473,7 @@ export default function MarketingInsightsView({
             All Channels Combined
           </button>
 
-          {ACTIVE_MARKETING_CHANNELS.map((ch) => {
+          {INSIGHTS_CHANNELS.map((ch) => {
             const active = selectedChannel === ch.id
             return (
               <button
@@ -667,15 +495,85 @@ export default function MarketingInsightsView({
             )
           })}
         </div>
+
+        {activePlaybook && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-slate-300">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong className="text-white">Core Signals:</strong>{' '}
+                {activePlaybook.coreSignals.join(' · ')}
+              </span>
+            </div>
+            <span className="text-slate-400 shrink-0">
+              <strong className="text-slate-300">Ignored Noise:</strong> {activePlaybook.noiseIgnored}
+            </span>
+          </div>
+        )}
       </div>
 
       {loading && !data ? (
         <div className="py-16 flex items-center justify-center gap-2 text-slate-400">
-          <Loader2 className="w-6 h-6 animate-spin text-[#C9A66B]" /> Analyzing marketing channels...
+          <Loader2 className="w-6 h-6 animate-spin text-[#C9A66B]" /> Analyzing client value &amp; platform signals...
         </div>
       ) : (
         <>
-          {/* EXECUTIVE ONE-STOP TAKEAWAYS */}
+          {/* TIER 1: NORTH-STAR VALUE STRIP */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-2xl bg-emerald-500/5 border border-emerald-500/30 p-4">
+              <div className="flex items-center justify-between text-emerald-300 text-xs font-bold">
+                <span>Booked Decision-Maker Calls</span>
+                <PhoneCall className="w-4 h-4 text-emerald-400" />
+              </div>
+              <p className="text-2xl font-black text-emerald-400 mt-2">
+                {(northStar?.bookedCalls || 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                North Star · {northStar?.wonConversions || 0} closed won / quiet deals
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+              <div className="flex items-center justify-between text-slate-300 text-xs font-semibold">
+                <span>Inbound Leads &amp; Email Signups</span>
+                <Users className="w-4 h-4 text-purple-400" />
+              </div>
+              <p className="text-2xl font-black text-white mt-2">
+                {(northStar?.inboundLeadsAndSignups || 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {summary?.leads || 0} qualified CRM leads · {data?.filteredSignals.emailSignups || 0} email signups
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-[#C9A66B]/5 border border-[#C9A66B]/30 p-4">
+              <div className="flex items-center justify-between text-[#E5C992] text-xs font-bold">
+                <span>High-Intent Commitment</span>
+                <Bookmark className="w-4 h-4 text-[#C9A66B]" />
+              </div>
+              <p className="text-2xl font-black text-white mt-2">
+                {(northStar?.highIntentSignals || 0).toLocaleString()}
+              </p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Saves, Shares, Story DMs &amp; Micro-Yes (likes excluded)
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
+              <div className="flex items-center justify-between text-slate-300 text-xs font-semibold">
+                <span>Attention Held</span>
+                <Activity className="w-4 h-4 text-sky-400" />
+              </div>
+              <p className="text-2xl font-black text-white mt-2">
+                {northStar?.avgRetentionPct || 0}%
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {northStar?.avgSwipeRatePct || 0}% avg swipe stop · {(summary?.reach || 0).toLocaleString()} reach
+              </p>
+            </div>
+          </div>
+
+          {/* EXECUTIVE FEEDBACK-LOOP TAKEAWAYS */}
           {data?.executiveTakeaways && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {data.executiveTakeaways.map((item) => (
@@ -700,653 +598,93 @@ export default function MarketingInsightsView({
             </div>
           )}
 
-          {/* LIVE YOUTUBE ANALYTICS API PANEL (yt-analytics.readonly + youtube.readonly) */}
-          {(selectedChannel === 'all' || selectedChannel === 'youtube') && ytData?.connected && (
-            <div className="rounded-2xl bg-slate-900/80 border border-red-500/25 p-5 space-y-4 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {ytData.channel?.avatarUrl ? (
-                    <img
-                      src={ytData.channel.avatarUrl}
-                      alt={ytData.channel.title}
-                      className="w-10 h-10 rounded-full border border-red-500/40 object-cover shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0">
-                      <Youtube className="w-5 h-5 text-red-400" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-extrabold text-white truncate">
-                        {ytData.channel?.title || 'YouTube Channel'} — Live Analytics
-                      </h4>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-300 border border-red-500/30">
-                        YouTube Analytics API
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {(ytData.channel?.subscriberCount || 0).toLocaleString()} subscribers &bull;{' '}
-                      {(ytData.channel?.videoCount || 0).toLocaleString()} videos &bull;{' '}
-                      {(ytData.channel?.totalViews || 0).toLocaleString()} lifetime views
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncYouTubeAnalytics}
-                  disabled={syncingYt}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingYt ? 'animate-spin' : ''}`} />
-                  <span>{syncingYt ? 'Syncing to Scorecard...' : 'Sync to Scorecard'}</span>
-                </button>
-              </div>
-
-              {ytData.error ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">YouTube Analytics API Notice</p>
-                    <p className="text-amber-100/80 mt-0.5">{ytData.error}</p>
-                  </div>
-                </div>
-              ) : ytData.analytics ? (
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Period Views</span>
-                      <Eye className="w-3.5 h-3.5 text-red-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ytData.analytics.views.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {ytData.startDate} → {ytData.endDate}
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Watch Time</span>
-                      <Clock className="w-3.5 h-3.5 text-[#C9A66B]" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {formatWatchMinutes(ytData.analytics.estimatedMinutesWatched)}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {ytData.analytics.estimatedMinutesWatched.toLocaleString()} est. mins
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Avg Duration</span>
-                      <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {formatDurationSec(ytData.analytics.averageViewDurationSec)}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Per view retention</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>YT Engagements</span>
-                      <ThumbsUp className="w-3.5 h-3.5 text-pink-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ytData.analytics.engagements.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {ytData.analytics.likes} likes · {ytData.analytics.comments} cmts · {ytData.analytics.shares} shares
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Net Subscribers</span>
-                      <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-                    </div>
-                    <p
-                      className={`text-xl font-black mt-1.5 ${
-                        ytData.analytics.netSubscribers >= 0 ? 'text-emerald-400' : 'text-red-400'
-                      }`}
-                    >
-                      {ytData.analytics.netSubscribers >= 0 ? '+' : ''}
-                      {ytData.analytics.netSubscribers.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      +{ytData.analytics.subscribersGained} gained / -{ytData.analytics.subscribersLost} lost
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          {/* LIVE TIKTOK INSIGHTS PANEL (Display API: user.info.stats + video.list) */}
-          {(selectedChannel === 'all' || selectedChannel === 'tiktok') && ttData?.connected && (
-            <div className="rounded-2xl bg-slate-900/80 border border-cyan-400/25 p-5 space-y-4 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {ttData.profile?.avatarUrl ? (
-                    <img
-                      src={ttData.profile.avatarUrl}
-                      alt={ttData.profile.displayName}
-                      className="w-10 h-10 rounded-full border border-cyan-400/40 object-cover shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center shrink-0">
-                      <Film className="w-5 h-5 text-cyan-300" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-extrabold text-white truncate">
-                        {ttData.profile?.displayName || 'TikTok Account'} — Live Insights
-                      </h4>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-                        TikTok Display API
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {(ttData.profile?.followerCount || 0).toLocaleString()} followers &bull;{' '}
-                      {(ttData.profile?.videoCount || 0).toLocaleString()} videos &bull;{' '}
-                      {(ttData.profile?.lifetimeLikes || 0).toLocaleString()} lifetime likes
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncTikTokInsights}
-                  disabled={syncingTt}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-cyan-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingTt ? 'animate-spin' : ''}`} />
-                  <span>{syncingTt ? 'Syncing to Scorecard...' : 'Sync to Scorecard'}</span>
-                </button>
-              </div>
-
-              {ttData.error ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">TikTok Display API Notice</p>
-                    <p className="text-amber-100/80 mt-0.5">{ttData.error}</p>
-                  </div>
-                </div>
-              ) : ttData.analytics ? (
-                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Video Views</span>
-                      <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ttData.analytics.views.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      Across {ttData.analytics.videosAnalyzed} recent videos
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Video Likes</span>
-                      <ThumbsUp className="w-3.5 h-3.5 text-pink-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ttData.analytics.likes.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {(ttData.profile?.lifetimeLikes || 0).toLocaleString()} total account likes
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Comments</span>
-                      <MessageSquare className="w-3.5 h-3.5 text-[#C9A66B]" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ttData.analytics.comments.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Recent video replies</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Shares</span>
-                      <Share2 className="w-3.5 h-3.5 text-sky-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {ttData.analytics.shares.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Organic reshares</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Followers</span>
-                      <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-                    </div>
-                    <p className="text-xl font-black text-emerald-400 mt-1.5">
-                      {(ttData.profile?.followerCount || 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {(ttData.profile?.followingCount || 0).toLocaleString()} following
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          {/* LIVE INSTAGRAM INSIGHTS PANEL */}
-          {(selectedChannel === 'all' || selectedChannel === 'instagram') && igData?.connected && (
-            <div className="rounded-2xl bg-slate-900/80 border border-pink-500/25 p-5 space-y-4 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {igData.profile?.avatarUrl ? (
-                    <img
-                      src={igData.profile.avatarUrl}
-                      alt={igData.profile.displayName}
-                      className="w-10 h-10 rounded-full border border-pink-500/40 object-cover shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-pink-500/15 border border-pink-500/30 flex items-center justify-center shrink-0">
-                      <Instagram className="w-5 h-5 text-pink-400" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-extrabold text-white truncate">
-                        {igData.profile?.username || igData.profile?.displayName || 'Instagram'} — Live Insights
-                      </h4>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/15 text-pink-300 border border-pink-500/30">
-                        Instagram API
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {(igData.profile?.followerCount || 0).toLocaleString()} followers &bull;{' '}
-                      {(igData.profile?.mediaCount || 0).toLocaleString()} posts
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncInstagramInsights}
-                  disabled={syncingIg}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-pink-500/15 hover:bg-pink-500/25 border border-pink-500/35 text-pink-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingIg ? 'animate-spin' : ''}`} />
-                  <span>{syncingIg ? 'Syncing to Scorecard...' : 'Sync to Scorecard'}</span>
-                </button>
-              </div>
-
-              {igData.error ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Instagram Insights Notice</p>
-                    <p className="text-amber-100/80 mt-0.5">{igData.error}</p>
-                  </div>
-                </div>
-              ) : igData.analytics ? (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>28d Reach</span>
-                      <Eye className="w-3.5 h-3.5 text-sky-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {igData.analytics.reach.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Unique accounts reached</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Post Likes</span>
-                      <ThumbsUp className="w-3.5 h-3.5 text-pink-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {igData.analytics.likes.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      Across {igData.analytics.postsAnalyzed} recent posts
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Comments</span>
-                      <MessageSquare className="w-3.5 h-3.5 text-[#C9A66B]" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {igData.analytics.comments.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Recent post comments</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Followers</span>
-                      <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-                    </div>
-                    <p className="text-xl font-black text-emerald-400 mt-1.5">
-                      {(igData.profile?.followerCount || 0).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {(igData.profile?.followsCount || 0).toLocaleString()} following
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          {/* LIVE FACEBOOK PAGE INSIGHTS PANEL */}
-          {(selectedChannel === 'all' || selectedChannel === 'facebook') && fbData?.connected && (
-            <div className="rounded-2xl bg-slate-900/80 border border-blue-500/25 p-5 space-y-4 shadow-xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {fbData.profile?.avatarUrl ? (
-                    <img
-                      src={fbData.profile.avatarUrl}
-                      alt={fbData.profile.name}
-                      className="w-10 h-10 rounded-full border border-blue-500/40 object-cover shrink-0"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center shrink-0">
-                      <Globe className="w-5 h-5 text-blue-400" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-extrabold text-white truncate">
-                        {fbData.profile?.name || 'Facebook Page'} — Live Insights
-                      </h4>
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                        Facebook Page API
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {(fbData.profile?.followersCount || 0).toLocaleString()} followers &bull;{' '}
-                      {(fbData.profile?.fanCount || 0).toLocaleString()} likes
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSyncFacebookInsights}
-                  disabled={syncingFb}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-200 text-xs font-bold transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncingFb ? 'animate-spin' : ''}`} />
-                  <span>{syncingFb ? 'Syncing to Scorecard...' : 'Sync to Scorecard'}</span>
-                </button>
-              </div>
-
-              {fbData.error ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-bold">Facebook Page Insights Notice</p>
-                    <p className="text-amber-100/80 mt-0.5">{fbData.error}</p>
-                  </div>
-                </div>
-              ) : fbData.analytics ? (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>28d Page Reach</span>
-                      <Eye className="w-3.5 h-3.5 text-sky-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {fbData.analytics.reach.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Unique Page impressions</p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Page Engagements</span>
-                      <HeartHandshake className="w-3.5 h-3.5 text-blue-400" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {fbData.analytics.engagements.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      Across {fbData.analytics.postsAnalyzed} recent posts
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Likes &amp; Comments</span>
-                      <MessageSquare className="w-3.5 h-3.5 text-[#C9A66B]" />
-                    </div>
-                    <p className="text-xl font-black text-white mt-1.5">
-                      {(fbData.analytics.likes + fbData.analytics.comments).toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {fbData.analytics.likes.toLocaleString()} likes &bull;{' '}
-                      {fbData.analytics.comments.toLocaleString()} comments
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                      <span>Page Views</span>
-                      <UserPlus className="w-3.5 h-3.5 text-emerald-400" />
-                    </div>
-                    <p className="text-xl font-black text-emerald-400 mt-1.5">
-                      {fbData.analytics.pageViews.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">
-                      {(fbData.profile?.followersCount || 0).toLocaleString()} followers
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-
-          {/* CORE KPI SUMMARY STRIP */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-              <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-                <span>Total Reach</span>
-                <Eye className="w-4 h-4 text-sky-400" />
-              </div>
-              <p className="text-2xl font-black text-white mt-2">
-                {(summary?.reach || 0).toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {(summary?.impressions || 0).toLocaleString()} impressions
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-              <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-                <span>Engagement</span>
-                <HeartHandshake className="w-4 h-4 text-pink-400" />
-              </div>
-              <p className="text-2xl font-black text-white mt-2">
-                {(summary?.engagements || 0).toLocaleString()}
-              </p>
-              <p className="text-[11px] text-emerald-400 font-semibold mt-0.5">
-                {summary?.avgEngagementRate || 0}% avg rate
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-              <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-                <span>Link Clicks</span>
-                <MousePointerClick className="w-4 h-4 text-[#C9A66B]" />
-              </div>
-              <p className="text-2xl font-black text-white mt-2">
-                {(summary?.clicks || 0).toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Campaign &amp; bio traffic</p>
-            </div>
-
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
-              <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-                <span>CRM Leads</span>
-                <Users className="w-4 h-4 text-emerald-400" />
-              </div>
-              <p className="text-2xl font-black text-emerald-400 mt-2">
-                {(summary?.leads || 0).toLocaleString()}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {summary?.conversions || 0} won deals
-              </p>
-            </div>
-
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4 col-span-2 lg:col-span-1">
-              <div className="flex items-center justify-between text-slate-400 text-xs font-semibold">
-                <span>Campaign Output</span>
-                <Send className="w-4 h-4 text-purple-400" />
-              </div>
-              <p className="text-2xl font-black text-white mt-2">
-                {summary?.postsPublished || 0}
-              </p>
-              <p className="text-[11px] text-sky-400 mt-0.5">
-                {summary?.postsScheduled || 0} scheduled next
-              </p>
-            </div>
-          </div>
-
-          {/* VISUAL CHARTS ROW */}
+          {/* TIER 2: VALUE PROOF PAIR (CONVERSION FUNNEL + DONUT) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Bar Chart: Channel Comparison */}
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 shadow-xl">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-[#C9A66B]" /> Channel Comparison
-                  </h4>
-                  <p className="text-xs text-slate-400">
-                    Reach, Clicks &amp; Leads across each connected platform
-                  </p>
-                </div>
-              </div>
-
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={(selectedChannel === 'all' ? channelRows : data?.filteredChannels || []).map(
-                      (c) => ({
-                        name: c.shortLabel,
-                        Reach: c.reach,
-                        Clicks: c.clicks,
-                        Leads: c.leads,
-                        Posts: c.postsPublished,
-                      })
-                    )}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
-                    <YAxis stroke="#94a3b8" fontSize={11} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                        color: '#f8fafc',
-                      }}
-                    />
-                    <Bar dataKey="Reach" fill="#38bdf8" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Clicks" fill="#C9A66B" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Leads" fill="#34d399" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Area Chart: Performance Trend */}
-            <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-5 shadow-xl">
-              <div className="mb-4">
-                <h4 className="text-sm font-bold text-white">Growth &amp; Engagement Trend</h4>
-                <p className="text-xs text-slate-400">
-                  Daily performance timeline for {activeChannelLabel}
-                </p>
-              </div>
-
-              {data?.trendSeries && data.trendSeries.length > 0 ? (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={data.trendSeries}>
-                      <defs>
-                        <linearGradient id="mktGoldGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#C9A66B" stopOpacity={0.35} />
-                          <stop offset="95%" stopColor="#C9A66B" stopOpacity={0} />
-                        </linearGradient>
-                        <linearGradient id="mktEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#34d399" stopOpacity={0.35} />
-                          <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
-                      <YAxis stroke="#94a3b8" fontSize={11} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#0f172a',
-                          borderColor: '#334155',
-                          borderRadius: '12px',
-                          fontSize: '12px',
-                          color: '#f8fafc',
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="reach"
-                        name="Reach"
-                        stroke="#C9A66B"
-                        fill="url(#mktGoldGrad)"
-                        strokeWidth={2}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="engagements"
-                        name="Engagements"
-                        stroke="#34d399"
-                        fill="url(#mktEmeraldGrad)"
-                        strokeWidth={2}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <div className="h-64 flex flex-col items-center justify-center text-center px-6 border border-dashed border-slate-800 rounded-xl bg-slate-950/50">
-                  <Sparkles className="w-7 h-7 text-[#C9A66B] mb-2" />
-                  <p className="text-sm font-semibold text-slate-200">
-                    Waiting for Daily Channel Snapshots
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                    Use &ldquo;Log Metrics&rdquo; above or connect your n8n social analytics webhook to stream daily Instagram, TikTok, YouTube, and LinkedIn insights here.
-                  </p>
-                </div>
-              )}
-            </div>
+            <ConversionFunnelCard
+              title="Attention → High-Intent → Pipeline Funnel"
+              subtitle={`How ${activeChannelLabel} converts attention into qualified pipeline`}
+              stages={data?.funnelStages || []}
+            />
+            <ValueAttributionDonut
+              selectedChannel={selectedChannel}
+              valueAttribution={data?.valueAttributionDonut || []}
+              resolutions={data?.resolutionDonut || []}
+              filteredSignals={
+                data?.filteredSignals || {
+                  avgSwipeRatePct: 0,
+                  avgRetentionPct: 0,
+                  watchTimeMinutes: 0,
+                  shares: 0,
+                  saves: 0,
+                  highIntentComments: 0,
+                  profileVisits: 0,
+                  followersGained: 0,
+                  emailSignups: 0,
+                  bookedCalls: 0,
+                  communityPostsCount: 0,
+                  storyViews: 0,
+                  avgStoryDropoffPct: 0,
+                  storyRepliesDms: 0,
+                  followerCountSnapshot: 0,
+                  commentReplyVideos: 0,
+                  invitesSent: 0,
+                  repeatViews: 0,
+                  quietConversions: 0,
+                  avgDwellSec: 0,
+                  outboundComments: 0,
+                  connectionRequestsSent: 0,
+                  outreachSent: 0,
+                  avgDeliverabilityPct: 0,
+                  avgOpenRatePct: 0,
+                  microYesReplies: 0,
+                  day7Escalated: 0,
+                  day14ClosedOrNurture: 0,
+                  resolutionsAdvance: 0,
+                  resolutionsDisqualify: 0,
+                  resolutionsCloseLoop: 0,
+                  avgSameDayReplyPct: 0,
+                  noShowsRecovered: 0,
+                  vanityLikes: 0,
+                  vanityComments: 0,
+                  highIntentTotal: 0,
+                }
+              }
+            />
           </div>
 
-          {/* ONE-STOP CHANNEL SCORECARD TABLE */}
+          {/* TIER 2B: DUAL-VIEW MOMENTUM & RETENTION GRAPH */}
+          <MomentumAndRetentionChart
+            trendSeries={data?.trendSeries || []}
+            activeChannelLabel={activeChannelLabel}
+          />
+
+          {/* TIER 3: CHANNEL-SPECIFIC HIGH-SIGNAL PANELS */}
+          <ChannelSignalPanels
+            selectedChannel={selectedChannel}
+            channels={channelRows}
+            ytData={ytData}
+            ttData={ttData}
+            igData={igData}
+            fbData={fbData}
+            syncingYt={syncingYt}
+            syncingTt={syncingTt}
+            syncingIg={syncingIg}
+            syncingFb={syncingFb}
+            onSyncYt={handleSyncYouTubeAnalytics}
+            onSyncTt={handleSyncTikTokInsights}
+            onSyncIg={handleSyncInstagramInsights}
+            onSyncFb={handleSyncFacebookInsights}
+          />
+
+          {/* TIER 3B: CLIENT VALUE SCORECARD TABLE */}
           <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">
             <div className="p-5 border-b border-slate-800 flex items-center justify-between">
               <div>
-                <h4 className="text-sm font-bold text-white">Channel-by-Channel Scorecard</h4>
+                <h4 className="text-sm font-bold text-white">
+                  Channel-by-Channel Client Value Scorecard
+                </h4>
                 <p className="text-xs text-slate-400">
-                  Click any channel row to isolate its metrics above.
+                  Ranked by role, attention retention, high-intent commitment, and booked calls. Click any row to isolate.
                 </p>
               </div>
             </div>
@@ -1355,207 +693,102 @@ export default function MarketingInsightsView({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-4">Channel</th>
-                    <th className="py-3.5 px-4 text-right">Published</th>
-                    <th className="py-3.5 px-4 text-right">Scheduled</th>
+                    <th className="py-3.5 px-4">Channel &amp; Job</th>
+                    <th className="py-3.5 px-4 text-right">Retention / Hook</th>
+                    <th className="py-3.5 px-4 text-right">High-Intent</th>
                     <th className="py-3.5 px-4 text-right">Reach</th>
-                    <th className="py-3.5 px-4 text-right">Engagements</th>
-                    <th className="py-3.5 px-4 text-right">Eng. Rate</th>
-                    <th className="py-3.5 px-4 text-right">Clicks</th>
-                    <th className="py-3.5 px-4 text-right">CRM Leads</th>
-                    <th className="py-3.5 px-4 text-right">Spend (KES)</th>
+                    <th className="py-3.5 px-4 text-right">Clicks / Profile</th>
+                    <th className="py-3.5 px-4 text-right">Leads &amp; Email</th>
+                    <th className="py-3.5 px-4 text-right">Booked Calls / Won</th>
+                    <th className="py-3.5 px-4 text-right">Published</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">
                   {(selectedChannel === 'all' ? channelRows : data?.filteredChannels || []).map(
-                    (row) => (
-                      <tr
-                        key={row.channel}
-                        onClick={() =>
-                          setSelectedChannel(selectedChannel === row.channel ? 'all' : row.channel)
-                        }
-                        className="hover:bg-slate-800/40 transition-colors cursor-pointer"
-                      >
-                        <td className="py-3.5 px-4 font-bold text-white">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full shrink-0"
-                              style={{ backgroundColor: row.accentHex }}
-                            />
-                            <span>{row.label}</span>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-semibold">{row.postsPublished}</td>
-                        <td className="py-3.5 px-4 text-right text-sky-400">{row.postsScheduled}</td>
-                        <td className="py-3.5 px-4 text-right">{row.reach.toLocaleString()}</td>
-                        <td className="py-3.5 px-4 text-right">{row.engagements.toLocaleString()}</td>
-                        <td className="py-3.5 px-4 text-right text-emerald-400 font-semibold">
-                          {row.engagementRate}%
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-[#E5C992]">
-                          {row.clicks.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-emerald-300">
-                          {row.leads}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-slate-400">
-                          KES {row.spendKes.toLocaleString()}
-                        </td>
-                      </tr>
-                    )
+                    (row) => {
+                      const leadsAndEmail = row.leads + row.signals.emailSignups
+                      const callsAndWon =
+                        row.signals.bookedCalls + row.conversions + row.signals.quietConversions
+                      const trafficClicks = row.clicks + row.signals.profileVisits
+                      return (
+                        <tr
+                          key={row.channel}
+                          onClick={() =>
+                            setSelectedChannel(selectedChannel === row.channel ? 'all' : row.channel)
+                          }
+                          className="hover:bg-slate-800/40 transition-colors cursor-pointer"
+                        >
+                          <td className="py-3.5 px-4 font-bold text-white">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: row.accentHex }}
+                              />
+                              <div>
+                                <span>{row.shortLabel}</span>
+                                <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                                  {row.platformRole}
+                                </span>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-right">
+                            <span className="font-bold text-white">
+                              {row.signals.avgRetentionPct}%
+                            </span>
+                            {row.signals.avgSwipeRatePct > 0 && (
+                              <span className="text-[10px] text-slate-400 ml-1">
+                                ({row.signals.avgSwipeRatePct}% hook)
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-bold text-[#E5C992]">
+                            {row.signals.highIntentTotal.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4 text-right">{row.reach.toLocaleString()}</td>
+                          <td className="py-3.5 px-4 text-right text-sky-300">
+                            {trafficClicks.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-semibold text-purple-300">
+                            {leadsAndEmail.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-black text-emerald-400">
+                            {callsAndWon.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4 text-right text-slate-400">
+                            {row.postsPublished}
+                            {row.postsScheduled > 0 ? ` (+${row.postsScheduled})` : ''}
+                          </td>
+                        </tr>
+                      )
+                    }
                   )}
                 </tbody>
               </table>
             </div>
           </div>
+
+          {/* TIER 4: EXPERIMENT & CHECKPOINT GANTT TIMELINE */}
+          <ExperimentGanttStrip
+            organizationSlug={organizationSlug}
+            selectedChannel={selectedChannel}
+            experiments={experiments}
+            canEdit={permissions.canPublishDirectly}
+            externalOpenAdd={expModalOpen}
+            onExternalCloseAdd={() => setExpModalOpen(false)}
+            onChanged={fetchExperiments}
+          />
         </>
       )}
 
-      {/* LOG CHANNEL METRIC SNAPSHOT MODAL */}
-      {logModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white">Log Channel Performance Snapshot</h3>
-                <p className="text-xs text-slate-400">
-                  Record campaign numbers for instant combined &amp; per-channel analysis.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLogModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveMetric} className="space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Channel</label>
-                  <select
-                    value={metricForm.channel}
-                    onChange={(e) =>
-                      setMetricForm({
-                        ...metricForm,
-                        channel: e.target.value as MarketingChannelId,
-                      })
-                    }
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  >
-                    {ACTIVE_MARKETING_CHANNELS.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-slate-900">
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={metricForm.metric_date}
-                    onChange={(e) => setMetricForm({ ...metricForm, metric_date: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Impressions</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.impressions}
-                    onChange={(e) => setMetricForm({ ...metricForm, impressions: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Reach</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.reach}
-                    onChange={(e) => setMetricForm({ ...metricForm, reach: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Engagements</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.engagements}
-                    onChange={(e) => setMetricForm({ ...metricForm, engagements: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Clicks</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.clicks}
-                    onChange={(e) => setMetricForm({ ...metricForm, clicks: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Leads</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.leads_generated}
-                    onChange={(e) =>
-                      setMetricForm({ ...metricForm, leads_generated: e.target.value })
-                    }
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Ad Spend (KES)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={metricForm.spend_kes}
-                    onChange={(e) => setMetricForm({ ...metricForm, spend_kes: e.target.value })}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setLogModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingMetric}
-                  className="px-4 py-2 rounded-lg bg-[#C9A66B] hover:bg-[#d8b87d] text-slate-950 font-bold cursor-pointer"
-                >
-                  {savingMetric ? 'Saving...' : 'Save Snapshot'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* CHANNEL-AWARE LOG SIGNAL SNAPSHOT MODAL */}
+      <LogSignalModal
+        open={logModalOpen}
+        organizationSlug={organizationSlug}
+        defaultChannel={selectedChannel}
+        onClose={() => setLogModalOpen(false)}
+        onSaved={fetchInsights}
+      />
     </div>
   )
 }
