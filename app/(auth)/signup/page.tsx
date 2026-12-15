@@ -13,6 +13,11 @@ import {
   type OnboardingDepartmentId,
 } from '@/lib/onboarding-plans'
 import { COUNTRY_DIAL_CODES } from '@/lib/country-codes'
+import {
+  resolveAttributionSource,
+  trackAttributedLead,
+  trackCampaignClick,
+} from '@/lib/attribution'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -119,6 +124,13 @@ function SignUpOnboardingInner() {
   const [provisioned, setProvisioned] = useState<ProvisionedWorkspace | null>(null)
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const attributionSourceRef = useRef<string>('website')
+
+  useEffect(() => {
+    const src = resolveAttributionSource(searchParams)
+    attributionSourceRef.current = src
+    trackCampaignClick('saas_signup', src)
+  }, [searchParams])
 
   const pricing = useMemo(
     () => calculateOnboardingPrice(selectedDepartments, billingCycle),
@@ -434,6 +446,15 @@ function SignUpOnboardingInner() {
 
     // If user is already authenticated, move straight to Step 2
     if (signedInUser) {
+      trackAttributedLead({
+        funnel: 'saas_signup',
+        source: attributionSourceRef.current,
+        fullName: signedInUser.fullName || cleanOrg,
+        email: signedInUser.email,
+        phone: phone.trim() ? `${phonePrefix}${phone.trim()}` : undefined,
+        companyName: cleanOrg,
+        estimatedValue: Math.max(50000, pricing.totalKes),
+      })
       setStep(2)
       return
     }
@@ -468,6 +489,15 @@ function SignUpOnboardingInner() {
       if (error) throw error
 
       if (data.user) {
+        trackAttributedLead({
+          funnel: 'saas_signup',
+          source: attributionSourceRef.current,
+          fullName: fullNameCombined,
+          email: cleanEmail,
+          phone: phone.trim() ? `${phonePrefix}${phone.trim()}` : undefined,
+          companyName: cleanOrg,
+          estimatedValue: Math.max(50000, pricing.totalKes),
+        })
         try {
           await supabase.from('profiles').upsert({
             id: data.user.id,

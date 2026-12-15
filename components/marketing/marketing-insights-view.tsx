@@ -689,6 +689,7 @@ export default function MarketingInsightsView({
                   <tr>
                     <th className="py-3.5 px-4">Channel</th>
                     <th className="py-3.5 px-4 text-right">Reach</th>
+                    <th className="py-3.5 px-4 text-right">Clicks</th>
                     <th className="py-3.5 px-4 text-right">Saves / Shares / DMs</th>
                     <th className="py-3.5 px-4 text-right">Retention</th>
                     <th className="py-3.5 px-4 text-right">Leads</th>
@@ -723,6 +724,9 @@ export default function MarketingInsightsView({
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-right">{row.reach.toLocaleString()}</td>
+                        <td className="py-3.5 px-4 text-right font-semibold text-sky-300">
+                          {row.clicks.toLocaleString()}
+                        </td>
                         <td className="py-3.5 px-4 text-right font-bold text-[#E5C992]">
                           {row.signals.highIntentTotal.toLocaleString()}
                         </td>

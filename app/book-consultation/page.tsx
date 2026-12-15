@@ -22,6 +22,11 @@ import {
 import { toast } from "sonner"
 import { trackMetaEvent } from "@/components/meta-pixel-tracker"
 import {
+  resolveAttributionSource,
+  trackAttributedLead,
+  trackCampaignClick,
+} from "@/lib/attribution"
+import {
   CONSULTATION_PRICE_DISPLAY,
   CONSULTATION_PRICE_KES_FORMATTED,
   CONSULTATION_PRICE_USD,
@@ -248,6 +253,14 @@ export default function BookConsultationPage() {
   const [pendingBookingId, setPendingBookingId] = useState<string | null>(null)
   const [checkingManual, setCheckingManual] = useState(false)
   const pollIntervalRef = useRef<number | null>(null)
+  const attributionSourceRef = useRef<string>("website")
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const src = resolveAttributionSource(window.location.search)
+    attributionSourceRef.current = src
+    trackCampaignClick("book_consultation", src)
+  }, [])
 
   // Pre-fill Step 2 intake fields when arriving from the 60-second /audit qualification funnel
   useEffect(() => {
@@ -613,6 +626,15 @@ export default function BookConsultationPage() {
 
     try {
       const scheduledAt = buildScheduledAtIso()
+      trackAttributedLead({
+        funnel: "book_consultation",
+        source: attributionSourceRef.current,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        phone: `${countryCode}${phoneNumber}`.trim(),
+        companyName: agencyName.trim(),
+        note: bottlenecks.trim(),
+      })
       const res = await fetch("/api/consultation/payment-stkpush", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -661,6 +683,15 @@ export default function BookConsultationPage() {
     setCardLoading(true)
     try {
       const scheduledAt = buildScheduledAtIso()
+      trackAttributedLead({
+        funnel: "book_consultation",
+        source: attributionSourceRef.current,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        phone: `${countryCode}${phoneNumber}`.trim(),
+        companyName: agencyName.trim(),
+        note: bottlenecks.trim(),
+      })
       const res = await fetch("/api/consultation/paystack-initialize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
