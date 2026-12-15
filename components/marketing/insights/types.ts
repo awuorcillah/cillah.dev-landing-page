@@ -1,4 +1,5 @@
 import type { InsightsChannelId } from '@/lib/marketing-insights-config'
+import type { OrgInsightsGoals } from '@/lib/org-insights-goals'
 
 export interface ChannelSignalSummary {
   avgSwipeRatePct: number
@@ -53,6 +54,7 @@ export interface ChannelInsightRow {
   engagementRate: number
   clicks: number
   leads: number
+  signupLeads?: number
   conversions: number
   spendKes: number
   signals: ChannelSignalSummary
@@ -100,6 +102,7 @@ export interface InsightsResponse {
   range: string
   channelFilter: string
   schema_pending: boolean
+  orgGoals?: OrgInsightsGoals
   summary: {
     impressions: number
     reach: number

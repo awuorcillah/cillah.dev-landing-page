@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import { CHANNEL_PLAYBOOK_META, type InsightsChannelId } from '@/lib/marketing-insights-config'
+import type { OrgInsightsGoals } from '@/lib/org-insights-goals'
 import { BenchmarkGauge } from './value-charts'
 import type {
   ChannelInsightRow,
@@ -163,6 +164,7 @@ function IgnoredNoiseFootnote({
 interface ChannelSignalPanelsProps {
   selectedChannel: 'all' | InsightsChannelId
   channels: ChannelInsightRow[]
+  orgGoals?: OrgInsightsGoals
   ytData: YouTubeAnalyticsResponse | null
   ttData: TikTokInsightsResponse | null
   igData: InstagramInsightsResponse | null
@@ -172,11 +174,14 @@ interface ChannelSignalPanelsProps {
 export function ChannelSignalPanels({
   selectedChannel,
   channels,
+  orgGoals,
   ytData,
   ttData,
   igData,
   fbData,
 }: ChannelSignalPanelsProps) {
+  const primaryLabel = orgGoals?.primaryGoalLabel || 'Booked Consultations'
+  const secondaryLabel = orgGoals?.secondaryGoalLabel || 'Signups'
   const byId = new Map(channels.map((c) => [c.channel, c]))
   const ytRow = byId.get('youtube')
   const igRow = byId.get('instagram')
@@ -341,8 +346,8 @@ export function ChannelSignalPanels({
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Leads &amp; Calls</span>
-                <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B]" />
+                <span className="truncate">{secondaryLabel} &amp; {primaryLabel}</span>
+                <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B] shrink-0" />
               </div>
               <p className="text-lg font-black text-white mt-1.5">
                 {(ytRow.leads + ytRow.signals.bookedCalls).toLocaleString()}
@@ -441,7 +446,9 @@ export function ChannelSignalPanels({
               </p>
             </div>
             <div className="rounded-xl bg-slate-950/80 border border-emerald-500/25 p-3.5 col-span-2 sm:col-span-1">
-              <span className="text-[11px] text-emerald-300 font-semibold">Leads &amp; Calls</span>
+              <span className="text-[11px] text-emerald-300 font-semibold truncate block">
+                {secondaryLabel} &amp; {primaryLabel}
+              </span>
               <p className="text-xl font-black text-emerald-400 mt-1">
                 {(igRow.leads + igRow.signals.bookedCalls).toLocaleString()}
               </p>
@@ -672,8 +679,8 @@ export function ChannelSignalPanels({
 
             <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-3.5 col-span-2 lg:col-span-1">
               <div className="flex items-center justify-between text-[11px] text-slate-400 font-semibold">
-                <span>Leads &amp; Calls</span>
-                <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B]" />
+                <span className="truncate">{secondaryLabel} &amp; {primaryLabel}</span>
+                <PhoneCall className="w-3.5 h-3.5 text-[#C9A66B] shrink-0" />
               </div>
               <p className="text-xl font-black text-white mt-1">
                 {(liRow.leads + liRow.signals.bookedCalls).toLocaleString()}
@@ -718,7 +725,7 @@ export function ChannelSignalPanels({
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/35 p-3.5">
               <div className="flex items-center justify-between text-[11px] text-emerald-300 font-bold">
-                <span>Booked Calls</span>
+                <span>{primaryLabel}</span>
                 <CheckCircle2 className="w-3.5 h-3.5" />
               </div>
               <p className="text-2xl font-black text-emerald-400 mt-1">

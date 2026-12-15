@@ -9,6 +9,7 @@ import {
   Bookmark,
   Eye,
   Sparkles,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
@@ -18,6 +19,11 @@ import {
   getInsightsChannelConfig,
   type InsightsChannelId,
 } from '@/lib/marketing-insights-config'
+import {
+  getDefaultOrgInsightsGoals,
+  sanitizeOrgInsightsGoals,
+  type OrgInsightsGoals,
+} from '@/lib/org-insights-goals'
 import type {
   ChannelInsightRow,
   ChannelSignalSummary,
@@ -36,6 +42,7 @@ import {
 import { ChannelSignalPanels } from './insights/channel-signal-panels'
 import { ExperimentGanttStrip } from './insights/experiment-gantt-strip'
 import { InsightsAiDrawer } from './insights/insights-ai-drawer'
+import { OrgGoalsModal } from './insights/org-goals-modal'
 
 interface MarketingInsightsViewProps {
   organizationSlug: string
@@ -112,6 +119,25 @@ export default function MarketingInsightsView({
   const [igData, setIgData] = useState<InstagramInsightsResponse | null>(null)
   const [fbData, setFbData] = useState<FacebookInsightsResponse | null>(null)
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
+  const [goalsModalOpen, setGoalsModalOpen] = useState(false)
+  const [customGoals, setCustomGoals] = useState<OrgInsightsGoals | null>(null)
+
+  useEffect(() => {
+    try {
+      const cached = window.localStorage.getItem(`cillah_org_insights_goals:${organizationSlug}`)
+      if (cached) {
+        setCustomGoals(sanitizeOrgInsightsGoals(JSON.parse(cached), organizationSlug))
+        return
+      }
+    } catch {}
+    setCustomGoals(null)
+  }, [organizationSlug])
+
+  const activeGoals: OrgInsightsGoals = useMemo(() => {
+    if (customGoals) return customGoals
+    if (data?.orgGoals) return data.orgGoals
+    return getDefaultOrgInsightsGoals(organizationSlug)
+  }, [customGoals, data?.orgGoals, organizationSlug])
 
   const lastSyncedRef = useRef<Record<string, number>>({})
   const requestSeqRef = useRef(0)
@@ -434,10 +460,15 @@ export default function MarketingInsightsView({
         reach: acc.reach + item.reach,
         clicks: acc.clicks + item.clicks,
         leads: acc.leads + item.leads,
+        signupLeads: acc.signupLeads + (item.signupLeads || 0),
         conversions: acc.conversions + item.conversions,
         bookedCalls: acc.bookedCalls + item.signals.bookedCalls,
         emailSignups: acc.emailSignups + item.signals.emailSignups,
         quietConversions: acc.quietConversions + item.signals.quietConversions,
+        saves: acc.saves + item.signals.saves,
+        shares: acc.shares + item.signals.shares,
+        dms: acc.dms + item.signals.storyRepliesDms,
+        highIntentComments: acc.highIntentComments + item.signals.highIntentComments,
         highIntent: acc.highIntent + item.signals.highIntentTotal,
         retentionSum:
           acc.retentionSum + (item.signals.avgRetentionPct > 0 ? item.signals.avgRetentionPct : 0),
@@ -447,10 +478,15 @@ export default function MarketingInsightsView({
         reach: 0,
         clicks: 0,
         leads: 0,
+        signupLeads: 0,
         conversions: 0,
         bookedCalls: 0,
         emailSignups: 0,
         quietConversions: 0,
+        saves: 0,
+        shares: 0,
+        dms: 0,
+        highIntentComments: 0,
         highIntent: 0,
         retentionSum: 0,
         retentionCount: 0,
@@ -463,19 +499,89 @@ export default function MarketingInsightsView({
       ? Number((effectiveTotals.retentionSum / effectiveTotals.retentionCount).toFixed(1))
       : data?.northStar?.avgRetentionPct || 0
 
+  const effectiveSecondaryCount =
+    activeGoals.preset === 'saas_agency'
+      ? effectiveTotals.signupLeads + effectiveTotals.emailSignups
+      : effectiveTotals.leads + effectiveTotals.emailSignups
+
+  const effectivePrimaryCount =
+    effectiveTotals.bookedCalls + effectiveTotals.conversions + effectiveTotals.quietConversions
+
+  const effectiveFilteredSignals: ChannelSignalSummary = useMemo(
+    () => ({
+      ...(data?.filteredSignals || EMPTY_SIGNALS),
+      saves: Math.max(data?.filteredSignals?.saves || 0, effectiveTotals.saves),
+      shares: Math.max(data?.filteredSignals?.shares || 0, effectiveTotals.shares),
+      storyRepliesDms: Math.max(data?.filteredSignals?.storyRepliesDms || 0, effectiveTotals.dms),
+      highIntentComments: Math.max(
+        data?.filteredSignals?.highIntentComments || 0,
+        effectiveTotals.highIntentComments
+      ),
+      highIntentTotal: Math.max(
+        data?.filteredSignals?.highIntentTotal || 0,
+        effectiveTotals.highIntent
+      ),
+    }),
+    [data?.filteredSignals, effectiveTotals]
+  )
+
   const effectiveFunnelStages = useMemo(() => {
-    const stages = data?.funnelStages || []
-    if (stages.length === 0) return stages
-    return stages.map((stage, idx) => {
-      if (idx === 0 && !stage.isPct) {
-        return { ...stage, value: Math.max(stage.value, effectiveTotals.reach) }
-      }
-      if (selectedChannel !== 'youtube' && idx === 1 && !stage.isPct) {
-        return { ...stage, value: Math.max(stage.value, effectiveTotals.highIntent) }
-      }
-      return stage
-    })
-  }, [data?.funnelStages, effectiveTotals.reach, effectiveTotals.highIntent, selectedChannel])
+    if (selectedChannel === 'youtube' || selectedChannel === 'outreach') {
+      const stages = data?.funnelStages || []
+      return stages.map((stage, idx) => {
+        if (idx === 0 && !stage.isPct) {
+          return { ...stage, value: Math.max(stage.value, effectiveTotals.reach) }
+        }
+        return stage
+      })
+    }
+
+    return [
+      {
+        label: 'Reach',
+        value: effectiveTotals.reach,
+        sublabel: 'People reached',
+        color: '#38bdf8',
+      },
+      {
+        label: 'Saves',
+        value: effectiveTotals.saves,
+        sublabel: 'Saved for later',
+        color: '#E5C992',
+      },
+      {
+        label: 'Shares',
+        value: effectiveTotals.shares,
+        sublabel: 'Shared with others',
+        color: '#E1306C',
+      },
+      {
+        label: 'DMs / Messages',
+        value: effectiveTotals.dms,
+        sublabel: 'Direct conversations started',
+        color: '#f59e0b',
+      },
+      {
+        label: activeGoals.secondaryGoalLabel,
+        value: effectiveSecondaryCount,
+        sublabel: `${effectiveTotals.clicks.toLocaleString()} link clicks`,
+        color: '#a855f7',
+      },
+      {
+        label: activeGoals.primaryGoalLabel,
+        value: effectivePrimaryCount,
+        sublabel: `${effectiveTotals.conversions + effectiveTotals.quietConversions} ${activeGoals.wonLabel}`,
+        color: '#34d399',
+      },
+    ]
+  }, [
+    data?.funnelStages,
+    selectedChannel,
+    effectiveTotals,
+    effectiveSecondaryCount,
+    effectivePrimaryCount,
+    activeGoals,
+  ])
 
   const activeChannelCfg =
     selectedChannel === 'all' ? null : getInsightsChannelConfig(selectedChannel)
@@ -505,27 +611,32 @@ export default function MarketingInsightsView({
     return {
       selectedChannel: activeChannelLabel,
       duration: activeDurationLabel,
+      organizationGoals: activeGoals,
       totals: {
-        bookedCalls: effectiveTotals.bookedCalls,
+        [activeGoals.primaryGoalLabel]: effectivePrimaryCount,
+        [activeGoals.secondaryGoalLabel]: effectiveSecondaryCount,
         wonDeals: effectiveTotals.conversions + effectiveTotals.quietConversions,
-        crmLeads: effectiveTotals.leads,
-        emailSignups: effectiveTotals.emailSignups,
-        highIntentActions: effectiveTotals.highIntent,
+        saves: effectiveTotals.saves,
+        shares: effectiveTotals.shares,
+        dmsAndMessages: effectiveTotals.dms,
+        clicks: effectiveTotals.clicks,
         reachOrViews: effectiveTotals.reach,
         avgRetentionPct: effectiveAvgRetention,
       },
       channels: effectiveFilteredRows.map((c) => ({
         channel: c.shortLabel,
         reachOrViews: c.reach,
-        highIntentActions: c.signals.highIntentTotal,
+        clicks: c.clicks,
         saves: c.signals.saves,
         shares: c.signals.shares,
+        dmsAndMessages: c.signals.storyRepliesDms,
         profileVisits: c.signals.profileVisits,
-        messagingConversations: c.signals.storyRepliesDms,
         retentionPct: c.signals.avgRetentionPct,
-        leads: c.leads,
-        emailSignups: c.signals.emailSignups,
-        bookedCalls: c.signals.bookedCalls,
+        [activeGoals.secondaryGoalLabel]:
+          activeGoals.preset === 'saas_agency'
+            ? (c.signupLeads || 0) + c.signals.emailSignups
+            : c.leads + c.signals.emailSignups,
+        [activeGoals.primaryGoalLabel]: c.signals.bookedCalls + c.conversions + c.signals.quietConversions,
         postsPublished: c.postsPublished,
       })),
       recentContent,
@@ -534,6 +645,9 @@ export default function MarketingInsightsView({
     selectedChannel,
     activeChannelLabel,
     activeDurationLabel,
+    activeGoals,
+    effectivePrimaryCount,
+    effectiveSecondaryCount,
     effectiveTotals,
     effectiveAvgRetention,
     effectiveFilteredRows,
@@ -620,6 +734,18 @@ export default function MarketingInsightsView({
               <span>Ask AI</span>
             </button>
 
+            {(permissions.canPublishDirectly || permissions.canManageRoles) && (
+              <button
+                type="button"
+                onClick={() => setGoalsModalOpen(true)}
+                title="Customize your organization's Insights goals"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#C9A66B]" />
+                <span className="hidden sm:inline">Goals</span>
+              </button>
+            )}
+
             {/* Unified Sync + Refresh Button */}
             <button
               type="button"
@@ -649,27 +775,29 @@ export default function MarketingInsightsView({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl bg-emerald-500/5 border border-emerald-500/30 p-4">
               <div className="flex items-center justify-between text-emerald-300 text-xs font-bold">
-                <span>Booked Calls</span>
+                <span>{activeGoals.primaryGoalLabel}</span>
                 <PhoneCall className="w-4 h-4 text-emerald-400" />
               </div>
               <p className="text-2xl font-black text-emerald-400 mt-2">
-                {effectiveTotals.bookedCalls.toLocaleString()}
+                {effectivePrimaryCount.toLocaleString()}
               </p>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {effectiveTotals.conversions + effectiveTotals.quietConversions} won deals
+                {activeGoals.primaryGoalSublabel} ·{' '}
+                {effectiveTotals.conversions + effectiveTotals.quietConversions}{' '}
+                {activeGoals.wonLabel}
               </p>
             </div>
 
             <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-4">
               <div className="flex items-center justify-between text-slate-300 text-xs font-semibold">
-                <span>Leads</span>
+                <span>{activeGoals.secondaryGoalLabel}</span>
                 <Users className="w-4 h-4 text-purple-400" />
               </div>
               <p className="text-2xl font-black text-white mt-2">
-                {(effectiveTotals.leads + effectiveTotals.emailSignups).toLocaleString()}
+                {effectiveSecondaryCount.toLocaleString()}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {effectiveTotals.leads} CRM · {effectiveTotals.emailSignups} email signups
+                {activeGoals.secondaryGoalSublabel}
               </p>
             </div>
 
@@ -711,7 +839,7 @@ export default function MarketingInsightsView({
               selectedChannel={selectedChannel}
               valueAttribution={data?.valueAttributionDonut || []}
               resolutions={data?.resolutionDonut || []}
-              filteredSignals={data?.filteredSignals || EMPTY_SIGNALS}
+              filteredSignals={effectiveFilteredSignals}
             />
           </div>
 
@@ -725,6 +853,7 @@ export default function MarketingInsightsView({
           <ChannelSignalPanels
             selectedChannel={selectedChannel}
             channels={effectiveChannelRows}
+            orgGoals={activeGoals}
             ytData={ytData}
             ttData={ttData}
             igData={igData}
@@ -749,15 +878,18 @@ export default function MarketingInsightsView({
                     <th className="py-3.5 px-4 text-right">Clicks</th>
                     <th className="py-3.5 px-4 text-right">Saves / Shares / DMs</th>
                     <th className="py-3.5 px-4 text-right">Retention</th>
-                    <th className="py-3.5 px-4 text-right">Leads</th>
-                    <th className="py-3.5 px-4 text-right">Booked Calls</th>
+                    <th className="py-3.5 px-4 text-right">{activeGoals.secondaryGoalLabel}</th>
+                    <th className="py-3.5 px-4 text-right">{activeGoals.primaryGoalLabel}</th>
                     <th className="py-3.5 px-4 text-right">Posts</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">
                   {effectiveFilteredRows.map((row) => {
-                    const leadsAndEmail = row.leads + row.signals.emailSignups
-                    const callsAndWon =
+                    const secondaryCount =
+                      activeGoals.preset === 'saas_agency'
+                        ? (row.signupLeads || 0) + row.signals.emailSignups
+                        : row.leads + row.signals.emailSignups
+                    const primaryCount =
                       row.signals.bookedCalls + row.conversions + row.signals.quietConversions
                     return (
                       <tr
@@ -789,10 +921,10 @@ export default function MarketingInsightsView({
                         </td>
                         <td className="py-3.5 px-4 text-right">{row.signals.avgRetentionPct}%</td>
                         <td className="py-3.5 px-4 text-right font-semibold text-purple-300">
-                          {leadsAndEmail.toLocaleString()}
+                          {secondaryCount.toLocaleString()}
                         </td>
                         <td className="py-3.5 px-4 text-right font-black text-emerald-400">
-                          {callsAndWon.toLocaleString()}
+                          {primaryCount.toLocaleString()}
                         </td>
                         <td className="py-3.5 px-4 text-right text-slate-400">
                           {row.postsPublished}
@@ -823,6 +955,14 @@ export default function MarketingInsightsView({
         activeDurationLabel={activeDurationLabel}
         insightsSnapshot={insightsSnapshot}
         onClose={() => setAiDrawerOpen(false)}
+      />
+
+      <OrgGoalsModal
+        open={goalsModalOpen}
+        organizationSlug={organizationSlug}
+        currentGoals={activeGoals}
+        onClose={() => setGoalsModalOpen(false)}
+        onSaved={(nextGoals) => setCustomGoals(nextGoals)}
       />
     </div>
   )

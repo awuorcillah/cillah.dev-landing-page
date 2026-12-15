@@ -12,6 +12,11 @@ import {
   type InsightsChannelId,
   type SignalMetricsPayload,
 } from '@/lib/marketing-insights-config'
+import {
+  getDefaultOrgInsightsGoals,
+  sanitizeOrgInsightsGoals,
+  type OrgInsightsGoals,
+} from '@/lib/org-insights-goals'
 
 export interface ChannelSignalSummary {
   avgSwipeRatePct: number
@@ -270,6 +275,7 @@ interface ChannelInsightRow {
   engagementRate: number
   clicks: number
   leads: number
+  signupLeads: number
   conversions: number
   spendKes: number
   signals: ChannelSignalSummary
@@ -300,37 +306,29 @@ function buildContextualFunnel(
     reach: number
     clicks: number
     leads: number
+    signupLeads: number
     conversions: number
   },
-  signals: ChannelSignalSummary
+  signals: ChannelSignalSummary,
+  orgGoals: OrgInsightsGoals
 ) {
-  const inboundTotal = totals.leads + signals.emailSignups
-  const bookedTotal = signals.bookedCalls + totals.conversions
+  const secondaryVal =
+    orgGoals.preset === 'saas_agency'
+      ? totals.signupLeads + signals.emailSignups
+      : totals.leads + signals.emailSignups
+  const primaryVal = signals.bookedCalls + totals.conversions
 
   if (channelFilter === 'youtube') {
     return [
       { label: 'Views / Reach', value: totals.reach, sublabel: 'People reached', color: '#38bdf8' },
       { label: 'Hook Stop (%)', value: signals.avgSwipeRatePct, isPct: true, sublabel: 'Watched vs swiped away', color: '#C9A66B' },
       { label: 'Retention (%)', value: signals.avgRetentionPct, isPct: true, sublabel: 'Watched to the end', color: '#a855f7' },
-      { label: 'Subscribers & Calls', value: signals.followersGained + bookedTotal, sublabel: `${signals.followersGained} new subs · ${bookedTotal} calls`, color: '#34d399' },
-    ]
-  }
-
-  if (channelFilter === 'instagram') {
-    return [
-      { label: 'Reach', value: Math.max(totals.reach, signals.storyViews), sublabel: 'Accounts reached', color: '#38bdf8' },
-      { label: 'Saves & Shares', value: signals.saves + signals.shares, sublabel: `${signals.saves} saves · ${signals.shares} shares`, color: '#E1306C' },
-      { label: 'Story Replies → DMs', value: signals.storyRepliesDms, sublabel: 'DM conversations started', color: '#C9A66B' },
-      { label: 'Leads & Calls', value: inboundTotal + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
-    ]
-  }
-
-  if (channelFilter === 'linkedin') {
-    return [
-      { label: 'Post Reach', value: totals.reach, sublabel: 'People reached', color: '#38bdf8' },
-      { label: 'Saves & Comments', value: signals.saves + signals.highIntentComments, sublabel: `${signals.saves} saves · ${signals.highIntentComments} comments`, color: '#0A66C2' },
-      { label: 'Email Signups', value: signals.emailSignups, sublabel: 'Joined your email list', color: '#C9A66B' },
-      { label: 'Leads & Calls', value: totals.leads + bookedTotal, sublabel: `${bookedTotal} booked / won`, color: '#34d399' },
+      {
+        label: `Subscribers & ${orgGoals.primaryGoalLabel}`,
+        value: signals.followersGained + primaryVal,
+        sublabel: `${signals.followersGained} new subs · ${primaryVal} ${orgGoals.primaryGoalLabel.toLowerCase()}`,
+        color: '#34d399',
+      },
     ]
   }
 
@@ -343,15 +341,17 @@ function buildContextualFunnel(
       { label: 'Messages Sent', value: signals.outreachSent, sublabel: `${signals.avgDeliverabilityPct || 0}% delivered`, color: '#38bdf8' },
       { label: 'Opened', value: estimatedOpened, sublabel: `${signals.avgOpenRatePct || 0}% open rate`, color: '#C9A66B' },
       { label: 'Positive Replies', value: signals.microYesReplies, sublabel: 'Interested replies', color: '#f59e0b' },
-      { label: 'Booked Calls', value: bookedTotal, sublabel: `${signals.resolutionsAdvance} advanced`, color: '#34d399' },
+      { label: orgGoals.primaryGoalLabel, value: primaryVal, sublabel: `${signals.resolutionsAdvance} advanced`, color: '#34d399' },
     ]
   }
 
   return [
-    { label: 'Reach', value: totals.reach, sublabel: 'People reached across channels', color: '#38bdf8' },
-    { label: 'Saves, Shares & DMs', value: signals.highIntentTotal, sublabel: 'Real engagement actions', color: '#C9A66B' },
-    { label: 'Leads & Email Signups', value: inboundTotal, sublabel: `${totals.clicks.toLocaleString()} link clicks · ${signals.emailSignups} emails`, color: '#a855f7' },
-    { label: 'Booked Calls & Won', value: bookedTotal, sublabel: `${signals.bookedCalls} calls · ${totals.conversions} won`, color: '#34d399' },
+    { label: 'Reach', value: Math.max(totals.reach, signals.storyViews), sublabel: 'People reached', color: '#38bdf8' },
+    { label: 'Saves', value: signals.saves, sublabel: 'Saved for later', color: '#E5C992' },
+    { label: 'Shares', value: signals.shares, sublabel: 'Shared with others', color: '#E1306C' },
+    { label: 'DMs / Messages', value: signals.storyRepliesDms, sublabel: 'Direct conversations started', color: '#f59e0b' },
+    { label: orgGoals.secondaryGoalLabel, value: secondaryVal, sublabel: `${totals.clicks.toLocaleString()} link clicks`, color: '#a855f7' },
+    { label: orgGoals.primaryGoalLabel, value: primaryVal, sublabel: `${totals.conversions} ${orgGoals.wonLabel}`, color: '#34d399' },
   ]
 }
 
@@ -437,6 +437,20 @@ export async function GET(request: NextRequest) {
     })(),
   ])
 
+  let orgGoals = getDefaultOrgInsightsGoals(orgSlug)
+  try {
+    const { data: aiSettingsRow, error: aiSettingsErr } = await db
+      .from('marketing_org_ai_settings')
+      .select('insights_goals')
+      .eq('organization_slug', orgSlug)
+      .maybeSingle()
+    if (!aiSettingsErr && aiSettingsRow?.insights_goals) {
+      orgGoals = sanitizeOrgInsightsGoals(aiSettingsRow.insights_goals, orgSlug)
+    }
+  } catch {
+    // fallback to org defaults
+  }
+
   const schemaPending =
     isMissingTableError(postsRes.error) || isMissingTableError(metricsRes.error)
 
@@ -464,6 +478,7 @@ export async function GET(request: NextRequest) {
       engagementRate: 0,
       clicks: 0,
       leads: 0,
+      signupLeads: 0,
       conversions: 0,
       spendKes: 0,
       acc: createEmptyAccumulator(),
@@ -562,11 +577,14 @@ export async function GET(request: NextRequest) {
     if (!mapped) continue
 
     const row = channelMap.get(mapped)
+    const srcLower = String(lead.source || '').toLowerCase()
+    const isSignupSource = srcLower.includes('signup')
     const isQualifiedCallStage = stage === 'viewing' || stage === 'hot_lead' || stage === 'closed_won'
     if (row) {
       row.leads += 1
+      if (isSignupSource) row.signupLeads += 1
       if (stage === 'closed_won') row.conversions += 1
-      if (isQualifiedCallStage) row.acc.bookedCalls += 1
+      if (isQualifiedCallStage && !isSignupSource) row.acc.bookedCalls += 1
     }
 
     if (channelFilter === 'all' || channelFilter === mapped) {
@@ -615,6 +633,7 @@ export async function GET(request: NextRequest) {
           : 0,
       clicks: r.clicks,
       leads: r.leads,
+      signupLeads: r.signupLeads,
       conversions: r.conversions,
       spendKes: r.spendKes,
       signals,
@@ -640,7 +659,8 @@ export async function GET(request: NextRequest) {
     const mapped = normalizeLeadSourceToInsightsChannel(lead.source)
     if (!mapped) continue
     if (channelFilter === 'all' || channelFilter === mapped) {
-      if (stage === 'viewing' || stage === 'hot_lead' || stage === 'closed_won') {
+      const isSignupSource = String(lead.source || '').toLowerCase().includes('signup')
+      if ((stage === 'viewing' || stage === 'hot_lead' || stage === 'closed_won') && !isSignupSource) {
         filteredAcc.bookedCalls += 1
       }
     }
@@ -654,6 +674,7 @@ export async function GET(request: NextRequest) {
       engagements: acc.engagements + item.engagements,
       clicks: acc.clicks + item.clicks,
       leads: acc.leads + item.leads,
+      signupLeads: acc.signupLeads + item.signupLeads,
       conversions: acc.conversions + item.conversions,
       spendKes: acc.spendKes + item.spendKes,
       postsPublished: acc.postsPublished + item.postsPublished,
@@ -665,6 +686,7 @@ export async function GET(request: NextRequest) {
       engagements: 0,
       clicks: 0,
       leads: 0,
+      signupLeads: 0,
       conversions: 0,
       spendKes: 0,
       postsPublished: 0,
@@ -732,7 +754,7 @@ export async function GET(request: NextRequest) {
     { name: 'Close the Loop', value: filteredSignals.resolutionsCloseLoop, color: '#38bdf8' },
   ]
 
-  const funnelStages = buildContextualFunnel(channelFilter, totals, filteredSignals)
+  const funnelStages = buildContextualFunnel(channelFilter, totals, filteredSignals, orgGoals)
 
   const topLeadChannel = [...allChannelsBreakdown].sort(
     (a, b) =>
@@ -798,6 +820,7 @@ export async function GET(request: NextRequest) {
     range,
     channelFilter,
     schema_pending: schemaPending,
+    orgGoals,
     summary: {
       ...totals,
       avgEngagementRate,
