@@ -51,30 +51,43 @@ export interface ChannelDeliveryStatus {
   updated_at: string
 }
 
+export type InstagramPostFormat = 'auto' | 'reel' | 'post' | 'carousel' | 'story'
+export type FacebookPostFormat = 'auto' | 'reel' | 'post' | 'story'
+export type LinkedInPostFormat = 'auto' | 'text' | 'image' | 'video' | 'document'
+export type YouTubePostFormat = 'auto' | 'short' | 'video'
+export type TikTokPostFormat = 'auto' | 'video' | 'photo'
+
 export interface MarketingPlatformOptions {
   omit_cta_from_caption?: boolean
   schedule_timezone?: string | null
   instagram?: {
+    format?: InstagramPostFormat
+    also_share_to_story?: boolean
     cover_image_url?: string | null
     cover_image_name?: string | null
     collaborators?: string[]
     share_to_feed?: boolean
   }
   linkedin?: {
+    format?: LinkedInPostFormat
     cover_image_url?: string | null
     cover_image_name?: string | null
     captions_srt_url?: string | null
     captions_srt_name?: string | null
   }
   facebook?: {
+    format?: FacebookPostFormat
+    also_share_to_story?: boolean
     cover_image_url?: string | null
     cover_image_name?: string | null
   }
   youtube?: {
+    format?: YouTubePostFormat
     thumbnail_url?: string | null
     thumbnail_name?: string | null
   }
   tiktok?: {
+    format?: TikTokPostFormat
     cover_timestamp_sec?: number | null
     allow_comments?: boolean
     allow_duet?: boolean

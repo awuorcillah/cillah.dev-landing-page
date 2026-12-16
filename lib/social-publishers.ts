@@ -150,6 +150,194 @@ export async function refreshTikTokAccessToken(
   return data.access_token
 }
 
+async function publishFacebookStory(
+  pageId: string,
+  token: string,
+  firstImage?: MarketingMediaFile,
+  firstVideo?: MarketingMediaFile
+): Promise<{ ok: boolean; postId?: string; note: string }> {
+  const graphBase = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}`
+  try {
+    if (firstImage && (!firstVideo || firstImage)) {
+      const photoRes = await fetch(`${graphBase}/photos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: firstImage.url,
+          published: false,
+          access_token: token,
+        }),
+      })
+      const photoData = await photoRes.json().catch(() => ({}))
+      if (!photoRes.ok || !photoData?.id) {
+        return {
+          ok: false,
+          note: photoData?.error?.message || 'Facebook Story photo upload failed.',
+        }
+      }
+      const storyRes = await fetch(`${graphBase}/photo_stories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          photo_id: photoData.id,
+          access_token: token,
+        }),
+      })
+      const storyData = await storyRes.json().catch(() => ({}))
+      if (!storyRes.ok || storyData?.error) {
+        return {
+          ok: false,
+          note: storyData?.error?.message || 'Facebook photo_stories publish failed.',
+        }
+      }
+      return {
+        ok: true,
+        postId: String(storyData.post_id || storyData.id || photoData.id),
+        note: 'Published to Facebook Page Story',
+      }
+    }
+
+    if (firstVideo) {
+      const startRes = await fetch(`${graphBase}/video_stories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          upload_phase: 'start',
+          access_token: token,
+        }),
+      })
+      const startData = await startRes.json().catch(() => ({}))
+      const videoId = String(startData?.video_id || '')
+      const uploadUrl = String(
+        startData?.upload_url ||
+          (videoId ? `https://rupload.facebook.com/video-upload/v21.0/${videoId}` : '')
+      )
+      if (!startRes.ok || !videoId || !uploadUrl) {
+        return {
+          ok: false,
+          note: startData?.error?.message || 'Facebook video story init failed.',
+        }
+      }
+
+      const uploadRes = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `OAuth ${token}`,
+          file_url: firstVideo.url,
+        },
+      })
+      const uploadData = await uploadRes.json().catch(() => ({}))
+      if (!uploadRes.ok || uploadData?.error) {
+        return {
+          ok: false,
+          note: uploadData?.error?.message || 'Facebook video story upload failed.',
+        }
+      }
+
+      const finishRes = await fetch(`${graphBase}/video_stories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          upload_phase: 'finish',
+          video_id: videoId,
+          access_token: token,
+        }),
+      })
+      const finishData = await finishRes.json().catch(() => ({}))
+      if (!finishRes.ok || finishData?.error) {
+        return {
+          ok: false,
+          note: finishData?.error?.message || 'Facebook video story finish failed.',
+        }
+      }
+      return {
+        ok: true,
+        postId: String(finishData?.post_id || videoId),
+        note: 'Published to Facebook Page Story',
+      }
+    }
+
+    return {
+      ok: false,
+      note: 'Facebook Stories require an uploaded photo or video.',
+    }
+  } catch (err: any) {
+    return {
+      ok: false,
+      note: err?.message || 'Facebook Story request failed.',
+    }
+  }
+}
+
+async function publishFacebookReel(
+  pageId: string,
+  token: string,
+  videoUrl: string,
+  description: string
+): Promise<{ ok: boolean; videoId?: string; error?: string }> {
+  const graphBase = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}`
+  try {
+    const startRes = await fetch(`${graphBase}/video_reels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        upload_phase: 'start',
+        access_token: token,
+      }),
+    })
+    const startData = await startRes.json().catch(() => ({}))
+    const videoId = String(startData?.video_id || '')
+    const uploadUrl = String(
+      startData?.upload_url ||
+        (videoId ? `https://rupload.facebook.com/video-upload/v21.0/${videoId}` : '')
+    )
+    if (!startRes.ok || !videoId || !uploadUrl) {
+      return {
+        ok: false,
+        error: startData?.error?.message || `Reels init failed (HTTP ${startRes.status})`,
+      }
+    }
+
+    const uploadRes = await fetch(uploadUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `OAuth ${token}`,
+        file_url: videoUrl,
+      },
+    })
+    const uploadData = await uploadRes.json().catch(() => ({}))
+    if (!uploadRes.ok || uploadData?.error || uploadData?.success === false) {
+      return {
+        ok: false,
+        error: uploadData?.error?.message || `Reels upload failed (HTTP ${uploadRes.status})`,
+      }
+    }
+
+    const finishRes = await fetch(`${graphBase}/video_reels`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        upload_phase: 'finish',
+        video_id: videoId,
+        video_state: 'PUBLISHED',
+        description,
+        access_token: token,
+      }),
+    })
+    const finishData = await finishRes.json().catch(() => ({}))
+    if (!finishRes.ok || finishData?.error) {
+      return {
+        ok: false,
+        error: finishData?.error?.message || `Reels publish failed (HTTP ${finishRes.status})`,
+      }
+    }
+
+    return { ok: true, videoId: String(finishData?.video_id || videoId) }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Facebook Reels upload failed.' }
+  }
+}
+
 async function publishToFacebook(
   conn: SocialConnectionRow,
   post: PublishPostInput
@@ -162,47 +350,186 @@ async function publishToFacebook(
 
   const pageId = conn.account_id
   const message = buildFullCopy(post)
-  const firstImage = post.media_files.find((f) => f.kind === 'image')
+  const images = post.media_files.filter((f) => f.kind === 'image')
+  const firstImage = images[0]
   const firstVideo = post.media_files.find((f) => f.kind === 'video')
+  const fbOpts = post.platform_options?.facebook
+  const requestedFormat = fbOpts?.format || 'auto'
+  const effectiveFormat: 'reel' | 'post' | 'story' =
+    requestedFormat === 'auto' ? (firstVideo ? 'reel' : 'post') : requestedFormat
 
-  let endpoint = `https://graph.facebook.com/v21.0/${pageId}/feed`
-  const payload: Record<string, string> = { access_token: token }
-
-  if (firstVideo) {
-    endpoint = `https://graph.facebook.com/v21.0/${pageId}/videos`
-    payload.file_url = firstVideo.url
-    payload.description = message
-    payload.title = post.title
-  } else if (firstImage) {
-    endpoint = `https://graph.facebook.com/v21.0/${pageId}/photos`
-    payload.url = firstImage.url
-    payload.caption = message
-  } else {
-    payload.message = message
-    if (post.cta_url) payload.link = post.cta_url
-  }
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json()
-
-  if (!res.ok || data.error) {
+  if (effectiveFormat === 'story') {
+    if (!firstImage && !firstVideo) {
+      return {
+        state: 'failed',
+        note: 'Facebook Stories require an uploaded photo or video.',
+        updated_at: now,
+      }
+    }
+    const storyResult = await publishFacebookStory(pageId, token, firstImage, firstVideo)
+    if (!storyResult.ok) {
+      return { state: 'failed', note: storyResult.note, updated_at: now }
+    }
     return {
-      state: 'failed',
-      note: data?.error?.message || 'Facebook Graph API publish failed.',
+      state: 'live',
+      url: `https://www.facebook.com/${encodeURIComponent(pageId)}`,
+      note: `Published live to Facebook Story (${conn.account_name})`,
       updated_at: now,
     }
   }
 
-  const postId = data.post_id || data.id
+  if (effectiveFormat === 'reel' && !firstVideo) {
+    return {
+      state: 'failed',
+      note: 'Facebook Reels require an uploaded video.',
+      updated_at: now,
+    }
+  }
+
+  let postId: string | undefined
+  let postedAsVideo = false
   const extras: string[] = []
 
-  if (firstVideo && post.platform_options?.facebook?.cover_image_url && postId) {
+  if (effectiveFormat === 'reel' && firstVideo) {
+    const reelRes = await publishFacebookReel(pageId, token, firstVideo.url, message)
+    if (reelRes.ok && reelRes.videoId) {
+      postId = reelRes.videoId
+      postedAsVideo = true
+      extras.push('Published as Facebook Reel')
+    } else {
+      // Fallback to Page Video post if Meta rejects Reels API
+      const fallbackRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            access_token: token,
+            file_url: firstVideo.url,
+            description: message,
+            title: post.title,
+          }),
+        }
+      )
+      const fallbackData = await fallbackRes.json().catch(() => ({}))
+      if (!fallbackRes.ok || fallbackData.error) {
+        return {
+          state: 'failed',
+          note:
+            fallbackData?.error?.message ||
+            reelRes.error ||
+            'Facebook Reels and Video upload failed.',
+          updated_at: now,
+        }
+      }
+      postId = String(fallbackData.post_id || fallbackData.id || '')
+      postedAsVideo = true
+      extras.push('Reels API unavailable — posted as Page Video')
+    }
+  } else if (firstVideo) {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          access_token: token,
+          file_url: firstVideo.url,
+          description: message,
+          title: post.title,
+        }),
+      }
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data.error) {
+      return {
+        state: 'failed',
+        note: data?.error?.message || 'Facebook Graph API video publish failed.',
+        updated_at: now,
+      }
+    }
+    postId = String(data.post_id || data.id || '')
+    postedAsVideo = true
+  } else if (images.length > 1) {
+    const mediaFbIds: string[] = []
+    for (const img of images.slice(0, 10)) {
+      const pRes = await fetch(
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/photos`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: img.url,
+            published: false,
+            access_token: token,
+          }),
+        }
+      )
+      const pData = await pRes.json().catch(() => ({}))
+      if (!pRes.ok || !pData?.id) {
+        return {
+          state: 'failed',
+          note: pData?.error?.message || 'Facebook multi-image upload failed.',
+          updated_at: now,
+        }
+      }
+      mediaFbIds.push(String(pData.id))
+    }
+
+    const feedRes = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/feed`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          attached_media: mediaFbIds.map((media_fbid) => ({ media_fbid })),
+          access_token: token,
+        }),
+      }
+    )
+    const feedData = await feedRes.json().catch(() => ({}))
+    if (!feedRes.ok || feedData.error) {
+      return {
+        state: 'failed',
+        note: feedData?.error?.message || 'Facebook multi-photo post publish failed.',
+        updated_at: now,
+      }
+    }
+    postId = String(feedData.post_id || feedData.id || '')
+    extras.push(`${mediaFbIds.length} photos attached`)
+  } else {
+    let endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/feed`
+    const payload: Record<string, string> = { access_token: token }
+
+    if (firstImage) {
+      endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/photos`
+      payload.url = firstImage.url
+      payload.caption = message
+    } else {
+      payload.message = message
+      if (post.cta_url) payload.link = post.cta_url
+    }
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data.error) {
+      return {
+        state: 'failed',
+        note: data?.error?.message || 'Facebook Graph API publish failed.',
+        updated_at: now,
+      }
+    }
+    postId = String(data.post_id || data.id || '')
+  }
+
+  if (postedAsVideo && fbOpts?.cover_image_url && postId) {
     try {
-      const thumbRes = await fetch(post.platform_options.facebook.cover_image_url)
+      const thumbRes = await fetch(fbOpts.cover_image_url)
       if (thumbRes.ok) {
         const thumbBuf = await thumbRes.arrayBuffer()
         const form = new FormData()
@@ -249,6 +576,13 @@ async function publishToFacebook(
     }
   }
 
+  if (fbOpts?.also_share_to_story && (firstImage || firstVideo)) {
+    const storyRes = await publishFacebookStory(pageId, token, firstImage, firstVideo)
+    extras.push(
+      storyRes.ok ? 'Shared to Page Story' : `Page Story skipped (${storyRes.note})`
+    )
+  }
+
   let exactFbUrl: string | undefined
   if (postId) {
     try {
@@ -267,7 +601,7 @@ async function publishToFacebook(
   }
 
   const fallbackFbUrl = postId
-    ? firstVideo
+    ? postedAsVideo
       ? `https://www.facebook.com/${encodeURIComponent(pageId)}/videos/${encodeURIComponent(String(postId))}/`
       : `https://www.facebook.com/${encodeURIComponent(String(postId))}`
     : undefined
@@ -280,6 +614,85 @@ async function publishToFacebook(
   }
 }
 
+async function pollIgContainerReady(
+  containerHost: string,
+  token: string,
+  containerId: string,
+  isVideo: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const maxAttempts = isVideo ? 16 : 4
+  const pollIntervalMs = isVideo ? 3000 : 1500
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    await sleep(pollIntervalMs)
+    const statusRes = await fetch(
+      `${containerHost}/${encodeURIComponent(
+        containerId
+      )}?fields=status_code,status&access_token=${encodeURIComponent(token)}`
+    ).catch(() => null)
+    const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
+    const statusCode = String(statusData?.status_code || '').toUpperCase()
+    if (statusCode === 'FINISHED' || statusCode === 'PUBLISHED') {
+      return { ok: true }
+    }
+    if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+      const detail = statusData?.status ? ` (${String(statusData.status)})` : ''
+      return { ok: false, error: `Instagram media container processing failed${detail}.` }
+    }
+  }
+  return { ok: true }
+}
+
+async function pollAndPublishIgContainer(
+  graphBase: string,
+  containerHost: string,
+  token: string,
+  containerId: string,
+  isVideo: boolean
+): Promise<{ ok: boolean; publishedId?: string; error?: string }> {
+  const pollRes = await pollIgContainerReady(containerHost, token, containerId, isVideo)
+  if (!pollRes.ok) {
+    return { ok: false, error: pollRes.error }
+  }
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const publishContainer = async () => {
+    const res = await fetch(`${graphBase}/media_publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        creation_id: containerId,
+        access_token: token,
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    return { ok: res.ok, data }
+  }
+
+  let publishResult = await publishContainer()
+  for (let retry = 0; retry < 2; retry += 1) {
+    if (publishResult.ok && publishResult.data?.id) break
+    if (
+      !/not available|not ready|in progress/i.test(
+        String(publishResult.data?.error?.message || '')
+      )
+    ) {
+      break
+    }
+    await sleep(3000)
+    publishResult = await publishContainer()
+  }
+
+  if (!publishResult.ok || !publishResult.data?.id) {
+    return {
+      ok: false,
+      error: publishResult.data?.error?.message || 'Instagram media_publish failed.',
+    }
+  }
+
+  return { ok: true, publishedId: String(publishResult.data.id) }
+}
+
 async function publishToInstagram(
   conn: SocialConnectionRow,
   post: PublishPostInput
@@ -290,13 +703,44 @@ async function publishToInstagram(
     return { state: 'failed', note: 'Instagram access token missing.', updated_at: now }
   }
 
+  const mediaItems = post.media_files
+    .filter((f) => f.kind === 'image' || f.kind === 'video')
+    .slice(0, 10)
   const firstVideo = post.media_files.find((f) => f.kind === 'video')
   const firstImage = post.media_files.find((f) => f.kind === 'image')
 
-  if (!firstImage && !firstVideo) {
+  if (mediaItems.length === 0) {
     return {
       state: 'failed',
       note: 'Instagram requires at least one uploaded image or video.',
+      updated_at: now,
+    }
+  }
+
+  const igOpts = post.platform_options?.instagram
+  const requestedFormat = igOpts?.format || 'auto'
+  const effectiveFormat: 'reel' | 'post' | 'carousel' | 'story' =
+    requestedFormat === 'auto'
+      ? firstVideo && mediaItems.length === 1
+        ? 'reel'
+        : mediaItems.length >= 2
+        ? 'carousel'
+        : firstVideo
+        ? 'reel'
+        : 'post'
+      : requestedFormat
+
+  if (effectiveFormat === 'reel' && !firstVideo) {
+    return {
+      state: 'failed',
+      note: 'Instagram Reels require an uploaded video.',
+      updated_at: now,
+    }
+  }
+  if (effectiveFormat === 'carousel' && mediaItems.length < 2) {
+    return {
+      state: 'failed',
+      note: 'Instagram Carousel requires at least 2 uploaded photos or videos.',
       updated_at: now,
     }
   }
@@ -314,7 +758,6 @@ async function publishToInstagram(
     ? 'https://graph.instagram.com/v21.0'
     : 'https://graph.facebook.com/v21.0'
 
-  const igOpts = post.platform_options?.instagram
   const validCollaborators = Array.from(
     new Set(
       (igOpts?.collaborators || [])
@@ -323,123 +766,244 @@ async function publishToInstagram(
     )
   ).slice(0, 3)
 
-  const containerBody: Record<string, any> = {
-    caption,
-    access_token: token,
-  }
-  if (firstVideo) {
-    containerBody.media_type = 'REELS'
-    containerBody.video_url = firstVideo.url
-    if (igOpts?.cover_image_url) {
-      containerBody.cover_url = igOpts.cover_image_url
-    }
-    if (typeof igOpts?.share_to_feed === 'boolean') {
-      containerBody.share_to_feed = igOpts.share_to_feed
-    }
-  } else if (firstImage) {
-    containerBody.image_url = firstImage.url
-  }
-
-  if (validCollaborators.length > 0) {
-    containerBody.collaborators = validCollaborators
-  }
-
   const extras: string[] = []
-  if (firstVideo && igOpts?.cover_image_url) extras.push('Cover applied')
-  if (validCollaborators.length > 0) {
-    extras.push(`Collaborators invited (${validCollaborators.map((u) => `@${u}`).join(', ')})`)
-  }
+  let publishedId = ''
+  let isReelLike = false
 
-  // Step 1: Create media container (with fallback retry if collaborators rejected by Meta)
-  let createRes = await fetch(`${graphBase}/media`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(containerBody),
-  })
-  let createData = await createRes.json().catch(() => ({}))
-
-  if (
-    (!createRes.ok || !createData.id) &&
-    validCollaborators.length > 0 &&
-    /collaborator|invalid parameter|unsupported/i.test(String(createData?.error?.message || ''))
-  ) {
-    const { collaborators: _ignored, ...fallbackBody } = containerBody
-    createRes = await fetch(`${graphBase}/media`, {
+  if (effectiveFormat === 'story') {
+    const storyMedia = firstVideo || firstImage!
+    const storyRes = await fetch(`${graphBase}/media`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fallbackBody),
+      body: JSON.stringify({
+        media_type: 'STORIES',
+        access_token: token,
+        ...(storyMedia.kind === 'video'
+          ? { video_url: storyMedia.url }
+          : { image_url: storyMedia.url }),
+      }),
     })
-    createData = await createRes.json().catch(() => ({}))
-    const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
-    if (idx !== -1) extras.splice(idx, 1)
-    extras.push('Collaborators skipped by Meta')
-  }
-
-  if (!createRes.ok || !createData.id) {
+    const storyData = await storyRes.json().catch(() => ({}))
+    if (!storyRes.ok || !storyData.id) {
+      return {
+        state: 'failed',
+        note: storyData?.error?.message || 'Instagram Story container creation failed.',
+        updated_at: now,
+      }
+    }
+    const pubStory = await pollAndPublishIgContainer(
+      graphBase,
+      containerHost,
+      token,
+      String(storyData.id),
+      storyMedia.kind === 'video'
+    )
+    if (!pubStory.ok || !pubStory.publishedId) {
+      return {
+        state: 'failed',
+        note: pubStory.error || 'Instagram Story publish failed.',
+        updated_at: new Date().toISOString(),
+      }
+    }
     return {
-      state: 'failed',
-      note: createData?.error?.message || 'Instagram container creation failed.',
+      state: 'live',
+      url: conn.account_handle
+        ? `https://www.instagram.com/${conn.account_handle.replace(/^@/, '')}/`
+        : undefined,
+      note: `Published live as Instagram Story (${conn.account_handle || conn.account_name})`,
       updated_at: now,
     }
   }
 
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-  const maxAttempts = firstVideo ? 16 : 4
-  const pollIntervalMs = firstVideo ? 3000 : 1500
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    await sleep(pollIntervalMs)
-    const statusRes = await fetch(
-      `${containerHost}/${encodeURIComponent(
-        String(createData.id)
-      )}?fields=status_code,status&access_token=${encodeURIComponent(token)}`
-    ).catch(() => null)
-    const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
-    const statusCode = String(statusData?.status_code || '').toUpperCase()
-    if (statusCode === 'FINISHED' || statusCode === 'PUBLISHED') break
-    if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
-      const detail = statusData?.status ? ` (${String(statusData.status)})` : ''
+  if (effectiveFormat === 'carousel') {
+    const childIds: string[] = []
+    for (const item of mediaItems) {
+      const childBody: Record<string, any> = {
+        is_carousel_item: true,
+        access_token: token,
+      }
+      if (item.kind === 'video') {
+        childBody.media_type = 'VIDEO'
+        childBody.video_url = item.url
+      } else {
+        childBody.image_url = item.url
+      }
+      const childRes = await fetch(`${graphBase}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(childBody),
+      })
+      const childData = await childRes.json().catch(() => ({}))
+      if (!childRes.ok || !childData.id) {
+        return {
+          state: 'failed',
+          note: childData?.error?.message || 'Instagram carousel item creation failed.',
+          updated_at: now,
+        }
+      }
+      if (item.kind === 'video') {
+        const pollChild = await pollIgContainerReady(
+          containerHost,
+          token,
+          String(childData.id),
+          true
+        )
+        if (!pollChild.ok) {
+          return {
+            state: 'failed',
+            note: pollChild.error || 'Instagram carousel video failed.',
+            updated_at: new Date().toISOString(),
+          }
+        }
+      }
+      childIds.push(String(childData.id))
+    }
+
+    const parentBody: Record<string, any> = {
+      media_type: 'CAROUSEL',
+      children: childIds,
+      caption,
+      access_token: token,
+    }
+    if (validCollaborators.length > 0) {
+      parentBody.collaborators = validCollaborators
+      extras.push(`Collaborators invited (${validCollaborators.map((u) => `@${u}`).join(', ')})`)
+    }
+
+    let parentRes = await fetch(`${graphBase}/media`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(parentBody),
+    })
+    let parentData = await parentRes.json().catch(() => ({}))
+
+    if (
+      (!parentRes.ok || !parentData.id) &&
+      validCollaborators.length > 0 &&
+      /collaborator|invalid parameter|unsupported/i.test(
+        String(parentData?.error?.message || '')
+      )
+    ) {
+      const { collaborators: _ignored, ...fallbackParent } = parentBody
+      parentRes = await fetch(`${graphBase}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fallbackParent),
+      })
+      parentData = await parentRes.json().catch(() => ({}))
+      const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
+      if (idx !== -1) extras.splice(idx, 1)
+      extras.push('Collaborators skipped by Meta')
+    }
+
+    if (!parentRes.ok || !parentData.id) {
       return {
         state: 'failed',
-        note: `Instagram media container processing failed${detail}.`,
+        note: parentData?.error?.message || 'Instagram carousel container creation failed.',
+        updated_at: now,
+      }
+    }
+
+    const pub = await pollAndPublishIgContainer(
+      graphBase,
+      containerHost,
+      token,
+      String(parentData.id),
+      mediaItems.some((m) => m.kind === 'video')
+    )
+    if (!pub.ok || !pub.publishedId) {
+      return {
+        state: 'failed',
+        note: pub.error || 'Instagram carousel publish failed.',
         updated_at: new Date().toISOString(),
       }
     }
-  }
+    publishedId = pub.publishedId
+    extras.push(`Carousel (${childIds.length} slides)`)
+  } else {
+    const useVideoContainer = Boolean(firstVideo && (effectiveFormat === 'reel' || !firstImage))
+    isReelLike = useVideoContainer
 
-  // Step 2: Publish container
-  const publishContainer = async () => {
-    const res = await fetch(`${graphBase}/media_publish`, {
+    const containerBody: Record<string, any> = {
+      caption,
+      access_token: token,
+    }
+    if (useVideoContainer && firstVideo) {
+      containerBody.media_type = 'REELS'
+      containerBody.video_url = firstVideo.url
+      if (igOpts?.cover_image_url) {
+        containerBody.cover_url = igOpts.cover_image_url
+        extras.push('Cover applied')
+      }
+      if (effectiveFormat === 'post') {
+        containerBody.share_to_feed = true
+      } else if (typeof igOpts?.share_to_feed === 'boolean') {
+        containerBody.share_to_feed = igOpts.share_to_feed
+      }
+    } else if (firstImage) {
+      containerBody.image_url = firstImage.url
+    }
+
+    if (validCollaborators.length > 0) {
+      containerBody.collaborators = validCollaborators
+      extras.push(`Collaborators invited (${validCollaborators.map((u) => `@${u}`).join(', ')})`)
+    }
+
+    let createRes = await fetch(`${graphBase}/media`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        creation_id: createData.id,
-        access_token: token,
-      }),
+      body: JSON.stringify(containerBody),
     })
-    const data = await res.json().catch(() => ({}))
-    return { ok: res.ok, data }
-  }
+    let createData = await createRes.json().catch(() => ({}))
 
-  let publishResult = await publishContainer()
-  for (let retry = 0; retry < 2; retry += 1) {
-    if (publishResult.ok && publishResult.data?.id) break
-    if (!/not available|not ready|in progress/i.test(String(publishResult.data?.error?.message || ''))) {
-      break
+    if (
+      (!createRes.ok || !createData.id) &&
+      validCollaborators.length > 0 &&
+      /collaborator|invalid parameter|unsupported/i.test(
+        String(createData?.error?.message || '')
+      )
+    ) {
+      const { collaborators: _ignored, ...fallbackBody } = containerBody
+      createRes = await fetch(`${graphBase}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fallbackBody),
+      })
+      createData = await createRes.json().catch(() => ({}))
+      const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
+      if (idx !== -1) extras.splice(idx, 1)
+      extras.push('Collaborators skipped by Meta')
     }
-    await sleep(3000)
-    publishResult = await publishContainer()
-  }
 
-  if (!publishResult.ok || !publishResult.data?.id) {
-    return {
-      state: 'failed',
-      note: publishResult.data?.error?.message || 'Instagram media_publish failed.',
-      updated_at: new Date().toISOString(),
+    if (!createRes.ok || !createData.id) {
+      return {
+        state: 'failed',
+        note: createData?.error?.message || 'Instagram container creation failed.',
+        updated_at: now,
+      }
+    }
+
+    const pub = await pollAndPublishIgContainer(
+      graphBase,
+      containerHost,
+      token,
+      String(createData.id),
+      useVideoContainer
+    )
+    if (!pub.ok || !pub.publishedId) {
+      return {
+        state: 'failed',
+        note: pub.error || 'Instagram media_publish failed.',
+        updated_at: new Date().toISOString(),
+      }
+    }
+    publishedId = pub.publishedId
+    if (useVideoContainer && effectiveFormat === 'reel') {
+      extras.push('Published as Reel')
     }
   }
 
-  const publishedId = String(publishResult.data.id)
-  if (post.first_comment?.trim()) {
+  if (post.first_comment?.trim() && publishedId) {
     try {
       const commentRes = await fetch(
         `${containerHost}/${encodeURIComponent(publishedId)}/comments`,
@@ -463,6 +1027,41 @@ async function publishToInstagram(
     }
   }
 
+  if (igOpts?.also_share_to_story && (firstImage || firstVideo)) {
+    try {
+      const storyMedia = firstVideo || firstImage!
+      const sRes = await fetch(`${graphBase}/media`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          media_type: 'STORIES',
+          access_token: token,
+          ...(storyMedia.kind === 'video'
+            ? { video_url: storyMedia.url }
+            : { image_url: storyMedia.url }),
+        }),
+      })
+      const sData = await sRes.json().catch(() => ({}))
+      if (sRes.ok && sData.id) {
+        const sPub = await pollAndPublishIgContainer(
+          graphBase,
+          containerHost,
+          token,
+          String(sData.id),
+          storyMedia.kind === 'video'
+        )
+        extras.push(
+          sPub.ok ? 'Also shared to IG Story' : `IG Story skipped (${sPub.error || 'publish failed'})`
+        )
+      } else {
+        extras.push(`IG Story skipped (${sData?.error?.message || sRes.status})`)
+      }
+    } catch {
+      extras.push('IG Story skipped')
+    }
+  }
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
   let exactIgUrl: string | undefined
   for (let pAttempt = 0; pAttempt < 2; pAttempt += 1) {
     try {
@@ -475,7 +1074,7 @@ async function publishToInstagram(
         break
       }
       if (permRes.ok && typeof permData?.shortcode === 'string' && permData.shortcode) {
-        exactIgUrl = firstVideo
+        exactIgUrl = isReelLike
           ? `https://www.instagram.com/reel/${permData.shortcode}/`
           : `https://www.instagram.com/p/${permData.shortcode}/`
         break
@@ -605,12 +1204,46 @@ async function publishToLinkedIn(
   const firstDocument = post.media_files.find((f) => f.kind === 'document')
   const images = post.media_files.filter((f) => f.kind === 'image').slice(0, 9)
   const liOpts = post.platform_options?.linkedin
+  const liFormat = liOpts?.format || 'auto'
   const linkedinExtras: string[] = []
+
+  if (liFormat === 'video' && !firstVideo) {
+    return {
+      state: 'failed',
+      note: 'LinkedIn Video format requires an uploaded video.',
+      updated_at: now,
+    }
+  }
+  if (liFormat === 'document' && !firstDocument) {
+    return {
+      state: 'failed',
+      note: 'LinkedIn Document format requires an uploaded PDF or document.',
+      updated_at: now,
+    }
+  }
+  if (liFormat === 'image' && images.length === 0) {
+    return {
+      state: 'failed',
+      note: 'LinkedIn Image format requires at least one uploaded image.',
+      updated_at: now,
+    }
+  }
+
+  const effectiveLiMode: 'text' | 'video' | 'document' | 'image' | 'article' =
+    liFormat !== 'auto'
+      ? liFormat
+      : firstVideo
+      ? 'video'
+      : firstDocument
+      ? 'document'
+      : images.length > 0
+      ? 'image'
+      : 'article'
 
   let content: Record<string, any> | undefined
 
   // 1. Video upload flow via LinkedIn REST Videos API
-  if (firstVideo) {
+  if (effectiveLiMode === 'video' && firstVideo) {
     const mediaRes = await fetch(firstVideo.url)
     if (!mediaRes.ok) {
       return {
@@ -783,7 +1416,7 @@ async function publishToLinkedIn(
         title: cleanTitle,
       },
     }
-  } else if (firstDocument) {
+  } else if (effectiveLiMode === 'document' && firstDocument) {
     // 2. Document / PDF Carousel upload flow via LinkedIn REST Documents API
     const docRes = await fetch(firstDocument.url)
     if (!docRes.ok) {
@@ -870,7 +1503,7 @@ async function publishToLinkedIn(
         title: docTitle,
       },
     }
-  } else if (images.length > 0) {
+  } else if (effectiveLiMode === 'image' && images.length > 0) {
     // 2. Image / Multi-Image upload flow via LinkedIn REST Images API
     const imageUrns: string[] = []
     for (const img of images) {
@@ -945,7 +1578,11 @@ async function publishToLinkedIn(
         },
       }
     }
-  } else if (post.cta_url && shouldIncludeCtaInCaption(post)) {
+  } else if (
+    (effectiveLiMode === 'text' || effectiveLiMode === 'article') &&
+    post.cta_url &&
+    shouldIncludeCtaInCaption(post)
+  ) {
     // 3. Article CTA link fallback
     content = {
       article: {
@@ -1306,15 +1943,27 @@ async function publishToYouTube(
   const videoBytes = await videoRes.arrayBuffer()
   const mimeType = firstVideo.mime_type || 'video/mp4'
 
+  const ytFormat = post.platform_options?.youtube?.format || 'auto'
+  let fullDescription = buildFullCopy(post)
+  if (ytFormat === 'short' && !/#shorts\b/i.test(fullDescription)) {
+    fullDescription = fullDescription ? `${fullDescription}\n\n#Shorts` : '#Shorts'
+  }
+  const rawYtTags = (post.hashtags || '')
+    .split(/[\s,#]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (
+    ytFormat === 'short' &&
+    !rawYtTags.some((t) => t.toLowerCase() === 'shorts')
+  ) {
+    rawYtTags.unshift('Shorts')
+  }
+
   const metadata = {
     snippet: {
       title: post.title.slice(0, 100),
-      description: buildFullCopy(post).slice(0, 5000),
-      tags: (post.hashtags || '')
-        .split(/[\s,#]+/)
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .slice(0, 15),
+      description: fullDescription.slice(0, 5000),
+      tags: rawYtTags.slice(0, 15),
     },
     status: {
       privacyStatus: 'public',
@@ -1377,6 +2026,10 @@ async function publishToYouTube(
     }
   )
 
+  if (ytFormat === 'short') {
+    enhancement.notes.unshift('YouTube Short')
+  }
+
   return {
     state: 'live',
     url: `https://youtu.be/${data.id}`,
@@ -1434,8 +2087,21 @@ async function publishToTikTok(
   db: any
 ): Promise<ChannelDeliveryStatus> {
   const now = new Date().toISOString()
+  const images = post.media_files.filter((f) => f.kind === 'image')
   const firstVideo = post.media_files.find((f) => f.kind === 'video')
-  if (!firstVideo) {
+  const ttOpts = post.platform_options?.tiktok
+  const ttFormat = ttOpts?.format || 'auto'
+  const effectiveTtFormat: 'video' | 'photo' =
+    ttFormat === 'auto' ? (firstVideo ? 'video' : images.length > 0 ? 'photo' : 'video') : ttFormat
+
+  if (effectiveTtFormat === 'photo' && images.length === 0) {
+    return {
+      state: 'failed',
+      note: 'TikTok Photo Carousel requires at least one uploaded image.',
+      updated_at: now,
+    }
+  }
+  if (effectiveTtFormat === 'video' && !firstVideo) {
     return {
       state: 'failed',
       note: 'TikTok requires an uploaded vertical video (MP4/MOV).',
@@ -1449,6 +2115,68 @@ async function publishToTikTok(
   }
 
   const useDirectPost = process.env.TIKTOK_DIRECT_POST_APPROVED === 'true'
+
+  if (effectiveTtFormat === 'photo') {
+    const photoPayload = {
+      post_info: {
+        title: post.title.trim().slice(0, 90),
+        description: buildFullCopy(post).slice(0, 4000),
+        privacy_level: useDirectPost ? 'PUBLIC_TO_EVERYONE' : 'SELF_ONLY',
+        disable_comment: ttOpts?.allow_comments === false,
+        auto_add_music: true,
+      },
+      source_info: {
+        source: 'PULL_FROM_URL',
+        photo_cover_index: 0,
+        photo_images: images.slice(0, 35).map((i) => i.url),
+      },
+      post_mode: useDirectPost ? 'DIRECT_POST' : 'MEDIA_UPLOAD',
+      media_type: 'PHOTO',
+    }
+
+    const photoRes = await fetch('https://open.tiktokapis.com/v2/post/publish/content/init/', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+      },
+      body: JSON.stringify(photoPayload),
+    })
+    const photoData = await photoRes.json().catch(() => ({}))
+    if (!photoRes.ok || (photoData.error && photoData.error.code !== 'ok')) {
+      return {
+        state: 'failed',
+        note:
+          photoData?.error?.message ||
+          `TikTok Photo Carousel failed (HTTP ${photoRes.status}).`,
+        updated_at: now,
+      }
+    }
+
+    const tikTokUrl = await resolveTikTokPublishedUrl(
+      token,
+      photoData?.data?.publish_id,
+      conn.account_handle,
+      useDirectPost
+    )
+    return {
+      state: useDirectPost ? 'live' : 'dispatched',
+      url: tikTokUrl,
+      note: useDirectPost
+        ? `Published Photo Carousel directly to TikTok (${conn.account_name})`
+        : `Sent Photo Carousel to TikTok Inbox/Drafts (${conn.account_name}) — open TikTok notifications to publish`,
+      updated_at: now,
+    }
+  }
+
+  if (!firstVideo) {
+    return {
+      state: 'failed',
+      note: 'TikTok requires an uploaded vertical video (MP4/MOV).',
+      updated_at: now,
+    }
+  }
+
   const endpoint = useDirectPost
     ? 'https://open.tiktokapis.com/v2/post/publish/video/init/'
     : 'https://open.tiktokapis.com/v2/post/publish/inbox/video/init/'
@@ -1458,7 +2186,6 @@ async function publishToTikTok(
   const r2Base = getR2PublicBaseUrl()
   const isVerifiedR2Url = Boolean(r2Base && firstVideo.url.startsWith(r2Base))
 
-  const ttOpts = post.platform_options?.tiktok
   const buildTikTokPostInfo = (privacyLevel: string) => {
     const info: Record<string, any> = {
       title: `${post.title} ${post.hashtags || ''}`.trim().slice(0, 2200),

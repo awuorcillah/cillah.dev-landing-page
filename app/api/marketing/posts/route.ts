@@ -55,6 +55,8 @@ const platformOptionsSchema = z
     schedule_timezone: z.string().max(100).nullable().optional(),
     instagram: z
       .object({
+        format: z.enum(['auto', 'reel', 'post', 'carousel', 'story']).optional(),
+        also_share_to_story: z.boolean().optional(),
         cover_image_url: z.string().url().nullable().optional(),
         cover_image_name: z.string().nullable().optional(),
         collaborators: z.array(z.string()).max(3).optional(),
@@ -63,6 +65,7 @@ const platformOptionsSchema = z
       .optional(),
     linkedin: z
       .object({
+        format: z.enum(['auto', 'text', 'image', 'video', 'document']).optional(),
         cover_image_url: z.string().url().nullable().optional(),
         cover_image_name: z.string().nullable().optional(),
         captions_srt_url: z.string().url().nullable().optional(),
@@ -71,18 +74,22 @@ const platformOptionsSchema = z
       .optional(),
     facebook: z
       .object({
+        format: z.enum(['auto', 'reel', 'post', 'story']).optional(),
+        also_share_to_story: z.boolean().optional(),
         cover_image_url: z.string().url().nullable().optional(),
         cover_image_name: z.string().nullable().optional(),
       })
       .optional(),
     youtube: z
       .object({
+        format: z.enum(['auto', 'short', 'video']).optional(),
         thumbnail_url: z.string().url().nullable().optional(),
         thumbnail_name: z.string().nullable().optional(),
       })
       .optional(),
     tiktok: z
       .object({
+        format: z.enum(['auto', 'video', 'photo']).optional(),
         cover_timestamp_sec: z.number().min(0).max(3600).nullable().optional(),
         allow_comments: z.boolean().optional(),
         allow_duet: z.boolean().optional(),

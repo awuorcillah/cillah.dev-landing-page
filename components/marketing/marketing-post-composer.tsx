@@ -46,6 +46,11 @@ import {
   type MarketingPlatformOptions,
   type MarketingPostRecord,
   type RoleTierPermissions,
+  type InstagramPostFormat,
+  type FacebookPostFormat,
+  type LinkedInPostFormat,
+  type YouTubePostFormat,
+  type TikTokPostFormat,
 } from '@/lib/marketing-config'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
 import MarketingAiDrawer, {
@@ -125,13 +130,20 @@ export default function MarketingPostComposer({
 
   // Smart Conditional Platform Options
   type PlatformOptionTab = 'instagram' | 'linkedin' | 'facebook' | 'youtube' | 'tiktok'
+  const [igFormat, setIgFormat] = useState<InstagramPostFormat>('auto')
+  const [igAlsoStory, setIgAlsoStory] = useState(false)
   const [igCover, setIgCover] = useState<{ url: string; name: string } | null>(null)
   const [igCollaboratorsInput, setIgCollaboratorsInput] = useState('')
   const [igShareToFeed, setIgShareToFeed] = useState(true)
+  const [liFormat, setLiFormat] = useState<LinkedInPostFormat>('auto')
   const [liCover, setLiCover] = useState<{ url: string; name: string } | null>(null)
   const [liCaptionsSrt, setLiCaptionsSrt] = useState<{ url: string; name: string } | null>(null)
+  const [fbFormat, setFbFormat] = useState<FacebookPostFormat>('auto')
+  const [fbAlsoStory, setFbAlsoStory] = useState(false)
   const [fbCover, setFbCover] = useState<{ url: string; name: string } | null>(null)
+  const [ytFormat, setYtFormat] = useState<YouTubePostFormat>('auto')
   const [ytThumbnail, setYtThumbnail] = useState<{ url: string; name: string } | null>(null)
+  const [ttFormat, setTtFormat] = useState<TikTokPostFormat>('auto')
   const [ttCoverSec, setTtCoverSec] = useState('')
   const [ttAllowComments, setTtAllowComments] = useState(true)
   const [ttAllowDuet, setTtAllowDuet] = useState(true)
@@ -164,6 +176,11 @@ export default function MarketingPostComposer({
 
   const hasAnyVideo =
     mediaFiles.some((f) => f.kind === 'video') || Boolean(directVideoFile)
+  const hasAnyImage = mediaFiles.some((f) => f.kind === 'image')
+  const hasAnyDoc = mediaFiles.some((f) => f.kind === 'document')
+  const mediaItemCount =
+    mediaFiles.filter((f) => f.kind === 'image' || f.kind === 'video').length +
+    (directVideoFile && !mediaFiles.some((f) => f.kind === 'video') ? 1 : 0)
   const hasSocialChannel = selectedChannels.some(
     (ch) => ch !== 'website_articles' && ch !== 'website_use_cases'
   )
@@ -171,8 +188,8 @@ export default function MarketingPostComposer({
 
   const relevantTabs: PlatformOptionTab[] = []
   if (selectedChannels.includes('instagram')) relevantTabs.push('instagram')
-  if (selectedChannels.includes('linkedin') && hasAnyVideo) relevantTabs.push('linkedin')
-  if (selectedChannels.includes('facebook') && hasAnyVideo) relevantTabs.push('facebook')
+  if (selectedChannels.includes('linkedin')) relevantTabs.push('linkedin')
+  if (selectedChannels.includes('facebook')) relevantTabs.push('facebook')
   if (selectedChannels.includes('youtube')) relevantTabs.push('youtube')
   if (selectedChannels.includes('tiktok')) relevantTabs.push('tiktok')
 
@@ -475,28 +492,34 @@ export default function MarketingPostComposer({
     }
     if (selectedChannels.includes('instagram')) {
       opts.instagram = {
+        format: igFormat,
+        also_share_to_story: igFormat !== 'story' ? igAlsoStory : false,
         cover_image_url: igCover?.url || null,
         cover_image_name: igCover?.name || null,
         collaborators: parsedIgCollaborators,
         share_to_feed: igShareToFeed,
       }
     }
-    if (selectedChannels.includes('linkedin') && hasAnyVideo) {
+    if (selectedChannels.includes('linkedin')) {
       opts.linkedin = {
+        format: liFormat,
         cover_image_url: liCover?.url || null,
         cover_image_name: liCover?.name || null,
         captions_srt_url: liCaptionsSrt?.url || null,
         captions_srt_name: liCaptionsSrt?.name || null,
       }
     }
-    if (selectedChannels.includes('facebook') && hasAnyVideo) {
+    if (selectedChannels.includes('facebook')) {
       opts.facebook = {
+        format: fbFormat,
+        also_share_to_story: fbFormat !== 'story' ? fbAlsoStory : false,
         cover_image_url: fbCover?.url || null,
         cover_image_name: fbCover?.name || null,
       }
     }
     if (selectedChannels.includes('youtube')) {
       opts.youtube = {
+        format: ytFormat,
         thumbnail_url: ytThumbnail?.url || null,
         thumbnail_name: ytThumbnail?.name || null,
       }
@@ -504,6 +527,7 @@ export default function MarketingPostComposer({
     if (selectedChannels.includes('tiktok')) {
       const parsedSec = ttCoverSec.trim() !== '' ? Number(ttCoverSec) : null
       opts.tiktok = {
+        format: ttFormat,
         cover_timestamp_sec:
           parsedSec !== null && !Number.isNaN(parsedSec) && parsedSec >= 0 ? parsedSec : null,
         allow_comments: ttAllowComments,
@@ -524,13 +548,20 @@ export default function MarketingPostComposer({
     setCtaUrl('')
     setFirstComment('')
     setOmitCtaFromCaption(true)
+    setIgFormat('auto')
+    setIgAlsoStory(false)
     setIgCover(null)
     setIgCollaboratorsInput('')
     setIgShareToFeed(true)
+    setLiFormat('auto')
     setLiCover(null)
     setLiCaptionsSrt(null)
+    setFbFormat('auto')
+    setFbAlsoStory(false)
     setFbCover(null)
+    setYtFormat('auto')
     setYtThumbnail(null)
+    setTtFormat('auto')
     setTtCoverSec('')
     setTtAllowComments(true)
     setTtAllowDuet(true)
@@ -581,6 +612,7 @@ export default function MarketingPostComposer({
         size_bytes: file.size,
         publish_mode: params.publishMode,
         scheduled_at: params.scheduledAt,
+        format: ytFormat,
       }),
     })
     const sessionJson = await sessionRes.json().catch(() => ({}))
@@ -731,26 +763,68 @@ export default function MarketingPostComposer({
     const hasStoredVideo = mediaFiles.some((f) => f.kind === 'video')
     const hasAnyVideo = hasStoredVideo || Boolean(directVideoFile)
     const hasImageOrVideo = mediaFiles.some((f) => f.kind === 'image' || f.kind === 'video')
+    const hasStoredImages = mediaFiles.some((f) => f.kind === 'image')
 
     if ((publishMode === 'now' || publishMode === 'schedule') && selectedChannels.includes('youtube') && !hasAnyVideo) {
       toast.error('YouTube requires a video file (MP4, MOV, or WebM) — images cannot be posted to YouTube.')
       return
     }
-    if (publishMode === 'now' && selectedChannels.includes('tiktok') && !hasStoredVideo) {
-      toast.error(
-        directVideoFile && directVideoFile.size > 50 * 1024 * 1024
-          ? 'Videos over 50 MB currently upload directly to YouTube only. Uncheck TikTok or upload a shorter clip.'
-          : 'TikTok requires a video file (MP4 or MOV).'
-      )
-      return
+    if (publishMode === 'now' && selectedChannels.includes('tiktok')) {
+      const tiktokPhotoMode = ttFormat === 'photo' || (ttFormat === 'auto' && hasStoredImages && !hasStoredVideo)
+      if (ttFormat === 'photo' && !hasStoredImages) {
+        toast.error('TikTok Photo Carousel requires at least one uploaded image.')
+        return
+      }
+      if (!tiktokPhotoMode && !hasStoredVideo) {
+        toast.error(
+          directVideoFile && directVideoFile.size > 50 * 1024 * 1024
+            ? 'Videos over 50 MB currently upload directly to YouTube only. Uncheck TikTok or upload a shorter clip.'
+            : 'TikTok Video requires an uploaded video file (MP4 or MOV) — or switch TikTok format to Photo Carousel.'
+        )
+        return
+      }
     }
-    if (publishMode === 'now' && selectedChannels.includes('instagram') && !hasImageOrVideo) {
-      toast.error(
-        directVideoFile && directVideoFile.size > 50 * 1024 * 1024
-          ? 'Videos over 50 MB currently upload directly to YouTube only. Uncheck Instagram or attach an image/clip under 50 MB.'
-          : 'Instagram requires at least one uploaded image or video.'
-      )
-      return
+    if (publishMode === 'now' && selectedChannels.includes('instagram')) {
+      if (!hasImageOrVideo) {
+        toast.error(
+          directVideoFile && directVideoFile.size > 50 * 1024 * 1024
+            ? 'Videos over 50 MB currently upload directly to YouTube only. Uncheck Instagram or attach an image/clip under 50 MB.'
+            : 'Instagram requires at least one uploaded image or video.'
+        )
+        return
+      }
+      if (igFormat === 'reel' && !hasStoredVideo) {
+        toast.error('Instagram Reel format requires an uploaded video.')
+        return
+      }
+      if (igFormat === 'carousel' && mediaFiles.filter((f) => f.kind === 'image' || f.kind === 'video').length < 2) {
+        toast.error('Instagram Carousel requires at least 2 uploaded photos or videos.')
+        return
+      }
+    }
+    if (publishMode === 'now' && selectedChannels.includes('facebook')) {
+      if (fbFormat === 'reel' && !hasStoredVideo) {
+        toast.error('Facebook Reel format requires an uploaded video — or switch Facebook format to Feed Post.')
+        return
+      }
+      if (fbFormat === 'story' && !hasImageOrVideo) {
+        toast.error('Facebook Story format requires at least one uploaded photo or video.')
+        return
+      }
+    }
+    if (publishMode === 'now' && selectedChannels.includes('linkedin')) {
+      if (liFormat === 'video' && !hasStoredVideo) {
+        toast.error('LinkedIn Video format requires an uploaded video.')
+        return
+      }
+      if (liFormat === 'document' && !hasAnyDoc) {
+        toast.error('LinkedIn Document format requires an uploaded PDF or document.')
+        return
+      }
+      if (liFormat === 'image' && !hasStoredImages) {
+        toast.error('LinkedIn Image format requires at least one uploaded image.')
+        return
+      }
     }
 
     // Automatically compute SEO slug, teaser & read time so the user never deals with technical fields!
@@ -1366,6 +1440,8 @@ export default function MarketingPostComposer({
                 instagram: {
                   label: 'Instagram',
                   configured: Boolean(
+                    igFormat !== 'auto' ||
+                    igAlsoStory ||
                     (hasAnyVideo && igCover) ||
                     parsedIgCollaborators.length > 0 ||
                     (hasAnyVideo && !igShareToFeed)
@@ -1373,20 +1449,24 @@ export default function MarketingPostComposer({
                 },
                 linkedin: {
                   label: 'LinkedIn',
-                  configured: Boolean(liCover || liCaptionsSrt),
+                  configured: Boolean(liFormat !== 'auto' || liCover || liCaptionsSrt),
                 },
                 facebook: {
                   label: 'Facebook',
-                  configured: Boolean(fbCover),
+                  configured: Boolean(fbFormat !== 'auto' || fbAlsoStory || fbCover),
                 },
                 youtube: {
                   label: 'YouTube',
-                  configured: Boolean(ytThumbnail),
+                  configured: Boolean(ytFormat !== 'auto' || ytThumbnail),
                 },
                 tiktok: {
                   label: 'TikTok',
                   configured: Boolean(
-                    ttCoverSec.trim() || !ttAllowComments || !ttAllowDuet || !ttAllowStitch
+                    ttFormat !== 'auto' ||
+                    ttCoverSec.trim() ||
+                    !ttAllowComments ||
+                    !ttAllowDuet ||
+                    !ttAllowStitch
                   ),
                 },
               }
@@ -1513,130 +1593,345 @@ export default function MarketingPostComposer({
                     <div className="space-y-3 pt-1">
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
-                            <Users className="w-3.5 h-3.5 text-pink-400" />
-                            <span>Collaborators (up to 3)</span>
-                          </label>
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            Instagram Format
+                          </span>
                           <span className="text-[10px] text-slate-500">
-                            {parsedIgCollaborators.length}/3 invited
+                            {igFormat === 'auto'
+                              ? hasAnyVideo && mediaItemCount === 1
+                                ? 'Auto: Reel'
+                                : mediaItemCount >= 2
+                                ? 'Auto: Carousel'
+                                : 'Auto: Feed Post'
+                              : igFormat === 'story'
+                              ? '24-hour Story (no caption)'
+                              : igFormat === 'carousel'
+                              ? 'Swipeable 2–10 slide post'
+                              : igFormat === 'reel'
+                              ? 'Short-form video Reel'
+                              : 'Single Feed Post'}
                           </span>
                         </div>
-                        <input
-                          type="text"
-                          disabled={!permissions.canUploadAndDraft}
-                          value={igCollaboratorsInput}
-                          onChange={(e) => setIgCollaboratorsInput(e.target.value)}
-                          placeholder="@cillah.ai, @partnerhandle"
-                          className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-pink-400/60"
-                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'reel', label: 'Reel' },
+                              { id: 'post', label: 'Feed Post' },
+                              { id: 'carousel', label: 'Carousel' },
+                              { id: 'story', label: 'Story (24h)' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!permissions.canUploadAndDraft}
+                              onClick={() => setIgFormat(opt.id)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                igFormat === opt.id
+                                  ? 'bg-pink-500/20 border-pink-400/60 text-pink-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
-                      {hasAnyVideo && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
-                          {renderCoverPicker(
-                            'Reels Cover Image',
-                            'Auto-converted to JPEG',
-                            'ig-cover',
-                            igCover,
-                            setIgCover
-                          )}
+                      {igFormat !== 'story' && (hasAnyImage || hasAnyVideo) && (
+                        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0B0D14] border border-slate-800 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={igAlsoStory}
+                            onChange={(e) => setIgAlsoStory(e.target.checked)}
+                            className="rounded accent-pink-500 w-3.5 h-3.5"
+                          />
+                          <span>Also share to Instagram Story (24h)</span>
+                        </label>
+                      )}
+
+                      {igFormat !== 'story' && (
+                        <>
                           <div className="space-y-1.5">
-                            <span className="block text-[11px] font-semibold text-slate-300">
-                              Feed Visibility
-                            </span>
-                            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0B0D14] border border-slate-800 text-xs text-slate-200 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={igShareToFeed}
-                                onChange={(e) => setIgShareToFeed(e.target.checked)}
-                                className="rounded accent-pink-500 w-3.5 h-3.5"
-                              />
-                              <span>Share Reel to main profile grid</span>
-                            </label>
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                                <Users className="w-3.5 h-3.5 text-pink-400" />
+                                <span>Collaborators (up to 3)</span>
+                              </label>
+                              <span className="text-[10px] text-slate-500">
+                                {parsedIgCollaborators.length}/3 invited
+                              </span>
+                            </div>
+                            <input
+                              type="text"
+                              disabled={!permissions.canUploadAndDraft}
+                              value={igCollaboratorsInput}
+                              onChange={(e) => setIgCollaboratorsInput(e.target.value)}
+                              placeholder="@cillah.ai, @partnerhandle"
+                              className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-pink-400/60"
+                            />
                           </div>
-                        </div>
+
+                          {hasAnyVideo && (igFormat === 'auto' || igFormat === 'reel') && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
+                              {renderCoverPicker(
+                                'Reels Cover Image',
+                                'Auto-converted to JPEG',
+                                'ig-cover',
+                                igCover,
+                                setIgCover
+                              )}
+                              <div className="space-y-1.5">
+                                <span className="block text-[11px] font-semibold text-slate-300">
+                                  Feed Visibility
+                                </span>
+                                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0B0D14] border border-slate-800 text-xs text-slate-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={igShareToFeed}
+                                    onChange={(e) => setIgShareToFeed(e.target.checked)}
+                                    className="rounded accent-pink-500 w-3.5 h-3.5"
+                                  />
+                                  <span>Share Reel to main profile grid</span>
+                                </label>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   )}
 
                   {activePlatformTab === 'linkedin' && relevantTabs.includes('linkedin') && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                      {renderCoverPicker(
-                        'Video Cover Image (optional)',
-                        'Shown before autoplay',
-                        'li-cover',
-                        liCover,
-                        setLiCover
-                      )}
+                    <div className="space-y-3 pt-1">
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-slate-300">
-                            Subtitles (.srt)
+                            LinkedIn Format
                           </span>
-                          <span className="text-[10px] text-slate-500">Optional closed captions</span>
+                          <span className="text-[10px] text-slate-500">
+                            {liFormat === 'auto'
+                              ? hasAnyVideo
+                                ? 'Auto: Video'
+                                : hasAnyDoc
+                                ? 'Auto: Document / PDF'
+                                : hasAnyImage
+                                ? 'Auto: Image'
+                                : 'Auto: Text Post'
+                              : liFormat === 'document'
+                              ? 'Swipeable PDF carousel — strongest format for Saves'
+                              : liFormat === 'text'
+                              ? 'Clean text-only post (ignores attached media)'
+                              : liFormat === 'image'
+                              ? 'Single or multi-image carousel'
+                              : 'Native LinkedIn video'}
+                          </span>
                         </div>
-                        {liCaptionsSrt ? (
-                          <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#0B0D14] border border-sky-500/30">
-                            <Subtitles className="w-4 h-4 text-sky-400 shrink-0" />
-                            <p className="text-xs font-medium text-slate-200 truncate flex-1">
-                              {liCaptionsSrt.name}
-                            </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'text', label: 'Text Post' },
+                              { id: 'image', label: 'Image / Multi-Image' },
+                              { id: 'video', label: 'Video' },
+                              { id: 'document', label: 'Document / PDF' },
+                            ] as const
+                          ).map((opt) => (
                             <button
+                              key={opt.id}
                               type="button"
-                              onClick={() => setLiCaptionsSrt(null)}
-                              className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
-                              aria-label="Remove SRT captions"
+                              disabled={!permissions.canUploadAndDraft}
+                              onClick={() => setLiFormat(opt.id)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                liFormat === opt.id
+                                  ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
                             >
-                              <X className="w-3.5 h-3.5" />
+                              {opt.label}
                             </button>
-                          </div>
-                        ) : (
-                          <label
-                            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-700 hover:border-sky-400/60 bg-[#0B0D14] text-xs text-slate-300 cursor-pointer transition-colors ${
-                              uploadingAuxKey === 'li-srt' ? 'opacity-60 pointer-events-none' : ''
-                            }`}
-                          >
-                            {uploadingAuxKey === 'li-srt' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
-                            ) : (
-                              <Subtitles className="w-3.5 h-3.5 text-sky-400" />
-                            )}
-                            <span>
-                              {uploadingAuxKey === 'li-srt' ? 'Uploading .srt...' : 'Attach .srt file'}
-                            </span>
-                            <input
-                              type="file"
-                              accept=".srt,.vtt,text/plain"
-                              className="hidden"
-                              disabled={!permissions.canUploadAndDraft || uploadingAuxKey === 'li-srt'}
-                              onChange={async (e) => {
-                                const file = e.target.files?.[0]
-                                e.target.value = ''
-                                if (!file) return
-                                const res = await uploadAuxiliaryAsset(file, 'li-srt')
-                                if (res) setLiCaptionsSrt(res)
-                              }}
-                            />
-                          </label>
-                        )}
+                          ))}
+                        </div>
                       </div>
+
+                      {hasAnyVideo && (liFormat === 'auto' || liFormat === 'video') && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          {renderCoverPicker(
+                            'Video Cover Image (optional)',
+                            'Shown before autoplay',
+                            'li-cover',
+                            liCover,
+                            setLiCover
+                          )}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-slate-300">
+                                Subtitles (.srt)
+                              </span>
+                              <span className="text-[10px] text-slate-500">Optional closed captions</span>
+                            </div>
+                            {liCaptionsSrt ? (
+                              <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#0B0D14] border border-sky-500/30">
+                                <Subtitles className="w-4 h-4 text-sky-400 shrink-0" />
+                                <p className="text-xs font-medium text-slate-200 truncate flex-1">
+                                  {liCaptionsSrt.name}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setLiCaptionsSrt(null)}
+                                  className="p-1 rounded text-slate-400 hover:text-red-400 cursor-pointer"
+                                  aria-label="Remove SRT captions"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <label
+                                className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-700 hover:border-sky-400/60 bg-[#0B0D14] text-xs text-slate-300 cursor-pointer transition-colors ${
+                                  uploadingAuxKey === 'li-srt' ? 'opacity-60 pointer-events-none' : ''
+                                }`}
+                              >
+                                {uploadingAuxKey === 'li-srt' ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                                ) : (
+                                  <Subtitles className="w-3.5 h-3.5 text-sky-400" />
+                                )}
+                                <span>
+                                  {uploadingAuxKey === 'li-srt' ? 'Uploading .srt...' : 'Attach .srt file'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept=".srt,.vtt,text/plain"
+                                  className="hidden"
+                                  disabled={!permissions.canUploadAndDraft || uploadingAuxKey === 'li-srt'}
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0]
+                                    e.target.value = ''
+                                    if (!file) return
+                                    const res = await uploadAuxiliaryAsset(file, 'li-srt')
+                                    if (res) setLiCaptionsSrt(res)
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {activePlatformTab === 'facebook' && relevantTabs.includes('facebook') && (
-                    <div className="pt-1">
-                      {renderCoverPicker(
-                        'Facebook Video Cover (optional)',
-                        'Preferred thumbnail',
-                        'fb-cover',
-                        fbCover,
-                        setFbCover
+                    <div className="space-y-3 pt-1">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            Facebook Format
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {fbFormat === 'auto'
+                              ? hasAnyVideo
+                                ? 'Auto: Reel (also shows in Feed once)'
+                                : 'Auto: Feed Post'
+                              : fbFormat === 'reel'
+                              ? 'Native Facebook Reel (best reach)'
+                              : fbFormat === 'story'
+                              ? '24-hour Page Story'
+                              : 'Standard Page Feed Post'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'reel', label: 'Reel' },
+                              { id: 'post', label: 'Feed Post' },
+                              { id: 'story', label: 'Story (24h)' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!permissions.canUploadAndDraft}
+                              onClick={() => setFbFormat(opt.id)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                fbFormat === opt.id
+                                  ? 'bg-blue-500/20 border-blue-400/60 text-blue-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {fbFormat !== 'story' && (hasAnyImage || hasAnyVideo) && (
+                        <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0B0D14] border border-slate-800 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={fbAlsoStory}
+                            onChange={(e) => setFbAlsoStory(e.target.checked)}
+                            className="rounded accent-blue-500 w-3.5 h-3.5"
+                          />
+                          <span>Also share to Facebook Page Story (24h)</span>
+                        </label>
+                      )}
+
+                      {hasAnyVideo && fbFormat !== 'story' && (
+                        <div>
+                          {renderCoverPicker(
+                            'Facebook Video Cover (optional)',
+                            'Preferred thumbnail',
+                            'fb-cover',
+                            fbCover,
+                            setFbCover
+                          )}
+                        </div>
                       )}
                     </div>
                   )}
 
                   {activePlatformTab === 'youtube' && relevantTabs.includes('youtube') && (
-                    <div className="pt-1">
+                    <div className="space-y-3 pt-1">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            YouTube Format
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {ytFormat === 'short'
+                              ? 'Adds #Shorts tag for vertical clips under 3 min'
+                              : ytFormat === 'video'
+                              ? 'Standard landscape/long-form YouTube video'
+                              : 'Auto-detected from aspect ratio & length'}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'short', label: 'YouTube Short' },
+                              { id: 'video', label: 'Standard Video (16:9)' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!permissions.canUploadAndDraft}
+                              onClick={() => setYtFormat(opt.id)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                ytFormat === opt.id
+                                  ? 'bg-red-500/20 border-red-400/60 text-red-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
                       {renderCoverPicker(
                         'Custom Thumbnail (16:9)',
                         'Under 2 MB · Auto-JPEG',
@@ -1648,52 +1943,96 @@ export default function MarketingPostComposer({
                   )}
 
                   {activePlatformTab === 'tiktok' && relevantTabs.includes('tiktok') && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
+                    <div className="space-y-3 pt-1">
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <label className="text-[11px] font-semibold text-slate-300">
-                            Cover Frame (seconds)
-                          </label>
-                          <span className="text-[10px] text-slate-500">Default: 0s</span>
+                          <span className="text-[11px] font-semibold text-slate-300">
+                            TikTok Format
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {ttFormat === 'auto'
+                              ? !hasAnyVideo && hasAnyImage
+                                ? 'Auto: Photo Carousel'
+                                : 'Auto: Vertical Video'
+                              : ttFormat === 'photo'
+                              ? 'Swipeable photo slideshow with music'
+                              : 'Vertical video post'}
+                          </span>
                         </div>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          disabled={!permissions.canUploadAndDraft}
-                          value={ttCoverSec}
-                          onChange={(e) => setTtCoverSec(e.target.value)}
-                          placeholder="e.g. 1.5"
-                          className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
-                        />
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <span className="block text-[11px] font-semibold text-slate-300">
-                          Interaction Controls
-                        </span>
                         <div className="flex flex-wrap gap-1.5">
-                          {[
-                            { label: 'Comments', val: ttAllowComments, set: setTtAllowComments },
-                            { label: 'Duet', val: ttAllowDuet, set: setTtAllowDuet },
-                            { label: 'Stitch', val: ttAllowStitch, set: setTtAllowStitch },
-                          ].map((item) => (
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto' },
+                              { id: 'video', label: 'Video' },
+                              { id: 'photo', label: 'Photo Carousel' },
+                            ] as const
+                          ).map((opt) => (
                             <button
-                              key={item.label}
+                              key={opt.id}
                               type="button"
-                              onClick={() => item.set(!item.val)}
+                              disabled={!permissions.canUploadAndDraft}
+                              onClick={() => setTtFormat(opt.id)}
                               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                                item.val
-                                  ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
-                                  : 'bg-[#0B0D14] border-slate-800 text-slate-500'
+                                ttFormat === opt.id
+                                  ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                                  : 'bg-[#0B0D14] border-slate-800 text-slate-400 hover:text-slate-200'
                               }`}
                             >
-                              {item.val ? '✓ ' : '✕ '}
-                              {item.label}
+                              {opt.label}
                             </button>
                           ))}
                         </div>
                       </div>
+
+                      {(ttFormat === 'video' || (ttFormat === 'auto' && (hasAnyVideo || !hasAnyImage))) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-[11px] font-semibold text-slate-300">
+                                Cover Frame (seconds)
+                              </label>
+                              <span className="text-[10px] text-slate-500">Default: 0s</span>
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              disabled={!permissions.canUploadAndDraft}
+                              value={ttCoverSec}
+                              onChange={(e) => setTtCoverSec(e.target.value)}
+                              placeholder="e.g. 1.5"
+                              className="w-full rounded-lg bg-[#0B0D14] border border-slate-800 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400/60"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <span className="block text-[11px] font-semibold text-slate-300">
+                              Interaction Controls
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                { label: 'Comments', val: ttAllowComments, set: setTtAllowComments },
+                                { label: 'Duet', val: ttAllowDuet, set: setTtAllowDuet },
+                                { label: 'Stitch', val: ttAllowStitch, set: setTtAllowStitch },
+                              ].map((item) => (
+                                <button
+                                  key={item.label}
+                                  type="button"
+                                  onClick={() => item.set(!item.val)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                    item.val
+                                      ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                                      : 'bg-[#0B0D14] border-slate-800 text-slate-500'
+                                  }`}
+                                >
+                                  {item.val ? '✓ ' : '✕ '}
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

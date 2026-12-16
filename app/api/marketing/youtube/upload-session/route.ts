@@ -20,6 +20,7 @@ const createSessionSchema = z.object({
   size_bytes: z.number().positive('Video file size must be greater than 0'),
   publish_mode: z.enum(['now', 'schedule']).default('now'),
   scheduled_at: z.string().nullable().optional(),
+  format: z.enum(['auto', 'short', 'video']).optional().default('auto'),
 })
 
 export async function POST(request: NextRequest) {
@@ -84,13 +85,23 @@ export async function POST(request: NextRequest) {
     const descParts = [input.description.trim()]
     if (input.hashtags.trim()) descParts.push(input.hashtags.trim())
     if (input.cta_url.trim() && !input.omit_cta_from_caption) descParts.push(input.cta_url.trim())
-    const fullDescription = descParts.filter(Boolean).join('\n\n').slice(0, 5000)
+    let fullDescription = descParts.filter(Boolean).join('\n\n')
+    if (input.format === 'short' && !/#shorts\b/i.test(fullDescription)) {
+      fullDescription = fullDescription ? `${fullDescription}\n\n#Shorts` : '#Shorts'
+    }
+    fullDescription = fullDescription.slice(0, 5000)
 
-    const tags = input.hashtags
+    const rawTags = input.hashtags
       .split(/[\s,#]+/)
       .map((t) => t.trim())
       .filter(Boolean)
-      .slice(0, 15)
+    if (
+      input.format === 'short' &&
+      !rawTags.some((t) => t.toLowerCase() === 'shorts')
+    ) {
+      rawTags.unshift('Shorts')
+    }
+    const tags = rawTags.slice(0, 15)
 
     const scheduledDate = input.scheduled_at ? new Date(input.scheduled_at) : null
     const isNativeScheduled =
