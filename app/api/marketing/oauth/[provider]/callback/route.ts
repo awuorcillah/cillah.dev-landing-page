@@ -220,14 +220,29 @@ export async function GET(
           const wabaInfo = wabaInfoRes ? await wabaInfoRes.json().catch(() => ({})) : {}
           const wabaName = String(wabaInfo?.name || initialWabaName || 'WhatsApp Business')
 
-          // Subscribe our app to WABA webhooks (best-effort)
-          fetch(
+          // Subscribe our app to WABA webhooks (awaited so serverless does not terminate early)
+          const subRes = await fetch(
             `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/subscribed_apps`,
             {
               method: 'POST',
               headers: { Authorization: `Bearer ${accessToken}` },
             }
           ).catch(() => null)
+          const subJson = subRes ? await subRes.json().catch(() => ({})) : {}
+          const webhookSubscribed = Boolean(subRes?.ok && !subJson?.error)
+          const webhookSubscribeError = subJson?.error?.message
+            ? String(subJson.error.message)
+            : subRes && !subRes.ok
+            ? `HTTP ${subRes.status}`
+            : !subRes
+            ? 'Network error subscribing app to WABA'
+            : null
+          if (!webhookSubscribed) {
+            console.warn(
+              `[WhatsApp OAuth] WABA ${wabaId} subscribed_apps warning:`,
+              webhookSubscribeError
+            )
+          }
 
           const phonesRes = await fetch(
             `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,status&access_token=${encodeURIComponent(accessToken)}`
@@ -275,6 +290,8 @@ export async function GET(
                     verified_name: phone?.verified_name || null,
                     quality_rating: phone?.quality_rating || null,
                     config_id: waConfigId,
+                    webhook_subscribed: webhookSubscribed,
+                    webhook_subscribe_error: webhookSubscribeError,
                   },
                   connected_by: state.email,
                   status: 'connected',
@@ -433,8 +450,8 @@ export async function GET(
       for (const page of pages) {
         const pageToken = page.access_token || userAccessToken
 
-        // Subscribe this Page to our Meta App's webhook for real-time DMs, echoes & comments (best-effort)
-        fetch(
+        // Subscribe this Page to our Meta App's webhook for real-time DMs, echoes & comments
+        await fetch(
           `https://graph.facebook.com/v21.0/${encodeURIComponent(
             String(page.id)
           )}/subscribed_apps`,
@@ -585,8 +602,8 @@ export async function GET(
       const username = String(meData.username || '').trim()
       const displayName = String(meData.name || username || 'Instagram Account').trim()
 
-      // Subscribe this Instagram account to real-time DMs & comments webhooks (best-effort)
-      fetch(
+      // Subscribe this Instagram account to real-time DMs & comments webhooks
+      await fetch(
         `https://graph.instagram.com/v21.0/${encodeURIComponent(
           igAccountId
         )}/subscribed_apps?subscribed_fields=messages,comments&access_token=${encodeURIComponent(

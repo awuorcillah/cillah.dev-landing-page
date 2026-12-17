@@ -619,10 +619,13 @@ async function pollIgContainerReady(
   token: string,
   containerId: string,
   isVideo: boolean
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; stillProcessing?: boolean; statusCode?: string; error?: string }> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-  const maxAttempts = isVideo ? 16 : 4
-  const pollIntervalMs = isVideo ? 3000 : 1500
+  const maxAttempts = isVideo ? 45 : 10
+  const pollIntervalMs = isVideo ? 4000 : 1500
+  let lastStatusCode = ''
+  let lastStatusDetail = ''
+
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     await sleep(pollIntervalMs)
     const statusRes = await fetch(
@@ -632,15 +635,30 @@ async function pollIgContainerReady(
     ).catch(() => null)
     const statusData = statusRes ? await statusRes.json().catch(() => ({})) : {}
     const statusCode = String(statusData?.status_code || '').toUpperCase()
+    if (statusCode) lastStatusCode = statusCode
+    if (statusData?.status) lastStatusDetail = String(statusData.status)
+
     if (statusCode === 'FINISHED' || statusCode === 'PUBLISHED') {
-      return { ok: true }
+      return { ok: true, statusCode }
     }
     if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
-      const detail = statusData?.status ? ` (${String(statusData.status)})` : ''
-      return { ok: false, error: `Instagram media container processing failed${detail}.` }
+      const detail = lastStatusDetail ? ` (${lastStatusDetail})` : ''
+      return {
+        ok: false,
+        statusCode,
+        error: `Instagram media container processing failed${detail}.`,
+      }
     }
   }
-  return { ok: true }
+
+  const waitedSec = Math.round((maxAttempts * pollIntervalMs) / 1000)
+  const detailSuffix = lastStatusDetail ? ` (${lastStatusDetail})` : ''
+  return {
+    ok: false,
+    stillProcessing: true,
+    statusCode: lastStatusCode || 'IN_PROGRESS',
+    error: `Instagram media container is still processing after ${waitedSec}s (status: ${lastStatusCode || 'IN_PROGRESS'}${detailSuffix}).`,
+  }
 }
 
 async function pollAndPublishIgContainer(
@@ -651,7 +669,7 @@ async function pollAndPublishIgContainer(
   isVideo: boolean
 ): Promise<{ ok: boolean; publishedId?: string; error?: string }> {
   const pollRes = await pollIgContainerReady(containerHost, token, containerId, isVideo)
-  if (!pollRes.ok) {
+  if (!pollRes.ok && !pollRes.stillProcessing) {
     return { ok: false, error: pollRes.error }
   }
 
@@ -669,24 +687,42 @@ async function pollAndPublishIgContainer(
     return { ok: res.ok, data }
   }
 
+  const isNotReadyError = (data: any) => {
+    const code = Number(data?.error?.code || 0)
+    const subcode = Number(data?.error?.error_subcode || 0)
+    const msg = String(data?.error?.message || '')
+    return (
+      code === 9007 ||
+      subcode === 2207027 ||
+      /not available|not ready|in progress/i.test(msg)
+    )
+  }
+
+  const retryDelays = [5000, 8000, 12000, 15000, 20000]
   let publishResult = await publishContainer()
-  for (let retry = 0; retry < 2; retry += 1) {
+  for (const delayMs of retryDelays) {
     if (publishResult.ok && publishResult.data?.id) break
-    if (
-      !/not available|not ready|in progress/i.test(
-        String(publishResult.data?.error?.message || '')
-      )
-    ) {
+    if (!isNotReadyError(publishResult.data)) {
       break
     }
-    await sleep(3000)
+    await sleep(delayMs)
     publishResult = await publishContainer()
   }
 
   if (!publishResult.ok || !publishResult.data?.id) {
+    const rawErr =
+      publishResult.data?.error?.message ||
+      pollRes.error ||
+      'Instagram media_publish failed.'
+    if (isNotReadyError(publishResult.data) || pollRes.stillProcessing) {
+      return {
+        ok: false,
+        error: `${rawErr} — Instagram took too long processing this media. Click Retry Failed Channels, or for videos >100 MB re-export under 100 MB (H.264 MP4).`,
+      }
+    }
     return {
       ok: false,
-      error: publishResult.data?.error?.message || 'Instagram media_publish failed.',
+      error: rawErr,
     }
   }
 

@@ -34,6 +34,7 @@ import {
   SlidersHorizontal,
   Pencil,
   ShieldCheck,
+  RotateCcw,
 } from 'lucide-react'
 import {
   ACTIVE_MARKETING_CHANNELS,
@@ -970,7 +971,12 @@ export default function MarketingPostComposer({
 
   const handleQueueAction = async (
     postId: string,
-    action: 'approve_and_publish' | 'approve_and_schedule' | 'publish_now' | 'move_to_draft'
+    action:
+      | 'approve_and_publish'
+      | 'approve_and_schedule'
+      | 'publish_now'
+      | 'retry_failed_channels'
+      | 'move_to_draft'
   ) => {
     setActionPostId(postId)
     try {
@@ -993,6 +999,10 @@ export default function MarketingPostComposer({
           ? 'Moved back to Awaiting Approval.'
           : action === 'approve_and_schedule'
           ? 'Post approved and scheduled!'
+          : action === 'retry_failed_channels'
+          ? json.publishingAsync
+            ? 'Retrying failed channels in the background — watch live statuses below.'
+            : 'Failed channels retried!'
           : json.publishingAsync
           ? 'Publishing started in the background — watch live channel statuses below.'
           : 'Post published successfully!'
@@ -1087,6 +1097,10 @@ export default function MarketingPostComposer({
   const awaitingApprovalCount = posts.filter(
     (p) => p.status === 'pending_approval' || p.status === 'draft'
   ).length
+
+  const postsWithFailedChannels = posts.filter((p) =>
+    Object.values(p.channel_statuses || {}).some((st) => st?.state === 'failed')
+  )
 
   const filteredQueue = posts.filter((p) => {
     if (queueFilter === 'all') return true
@@ -1323,6 +1337,25 @@ export default function MarketingPostComposer({
                 ))}
               </div>
             )}
+
+            {selectedChannels.includes('instagram') &&
+              mediaFiles.some(
+                (f) => f.kind === 'video' && f.size_bytes > 100 * 1024 * 1024
+              ) && (() => {
+                const largeVid = mediaFiles.find(
+                  (f) => f.kind === 'video' && f.size_bytes > 100 * 1024 * 1024
+                )!
+                const sizeMb = Math.round(largeVid.size_bytes / (1024 * 1024))
+                return (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-200">
+                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Large video ({sizeMb} MB):</strong> Instagram Reels recommends{' '}
+                      <strong>≤100 MB MP4 (H.264)</strong>. Larger files take 2–3 minutes to process on Meta and have a higher chance of timing out.
+                    </span>
+                  </div>
+                )
+              })()}
           </div>
 
           {/* Title / Headline & Caption directly below Upload Media */}
@@ -2318,6 +2351,20 @@ export default function MarketingPostComposer({
 
       {/* PUBLISHING QUEUE & APPROVAL HISTORY */}
       <section className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">
+        {postsWithFailedChannels.length > 0 && (
+          <div className="px-5 py-3.5 bg-red-500/10 border-b border-red-500/30 flex items-start gap-3 text-xs text-red-200">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-red-200">
+                ⚠️ {postsWithFailedChannels.length} post
+                {postsWithFailedChannels.length === 1 ? '' : 's'} have failed channel deliveries
+              </p>
+              <p className="text-red-200/80 mt-0.5">
+                Click <strong>Retry Failed Channels</strong> on the affected post below to push only the failed channel(s) live without re-posting channels that already succeeded.
+              </p>
+            </div>
+          </div>
+        )}
         <div className="p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-white">Publishing Queue &amp; Post History</h3>
@@ -2372,6 +2419,11 @@ export default function MarketingPostComposer({
           <div className="divide-y divide-slate-800/80">
             {filteredQueue.map((post) => {
               const busy = actionPostId === post.id
+              const failedChannelIds = Object.entries(post.channel_statuses || {})
+                .filter(([, st]) => st?.state === 'failed')
+                .map(([ch]) => ch)
+              const hasPartialFailure =
+                post.status === 'published' && failedChannelIds.length > 0
               const hasArticleLive =
                 post.status === 'published' &&
                 post.channels.includes('website_articles') &&
@@ -2394,7 +2446,9 @@ export default function MarketingPostComposer({
                         return (
                           <span
                             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                              post.status === 'published'
+                              hasPartialFailure
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                : post.status === 'published'
                                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                 : post.status === 'scheduled'
                                 ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
@@ -2405,7 +2459,9 @@ export default function MarketingPostComposer({
                                 : 'bg-slate-800 text-slate-300 border-slate-700'
                             }`}
                           >
-                            {post.status === 'published' ? (
+                            {hasPartialFailure ? (
+                              <AlertCircle className="w-3 h-3" />
+                            ) : post.status === 'published' ? (
                               <CheckCircle2 className="w-3 h-3" />
                             ) : post.status === 'failed' ? (
                               <AlertCircle className="w-3 h-3" />
@@ -2413,7 +2469,9 @@ export default function MarketingPostComposer({
                               <Clock className="w-3 h-3" />
                             )}
                             <span>
-                              {isAwaiting
+                              {hasPartialFailure
+                                ? `Published (${failedChannelIds.length} failed)`
+                                : isAwaiting
                                 ? 'Awaiting Approval'
                                 : post.status.replace('_', ' ')}
                             </span>
@@ -2754,7 +2812,18 @@ export default function MarketingPostComposer({
                         </>
                       )}
 
-                    {(post.status === 'scheduled' || post.status === 'failed') &&
+                    {failedChannelIds.length > 0 && permissions.canPublishDirectly && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleQueueAction(post.id, 'retry_failed_channels')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-bold cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Retry Failed Channels
+                      </button>
+                    )}
+
+                    {post.status === 'scheduled' &&
                       permissions.canPublishDirectly && (
                         <button
                           type="button"
@@ -2762,7 +2831,20 @@ export default function MarketingPostComposer({
                           onClick={() => handleQueueAction(post.id, 'publish_now')}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C9A66B]/20 hover:bg-[#C9A66B]/30 border border-[#C9A66B]/40 text-[#E5C992] text-xs font-bold cursor-pointer"
                         >
-                          <Send className="w-3.5 h-3.5" /> {post.status === 'failed' ? 'Retry Publish' : 'Publish Now'}
+                          <Send className="w-3.5 h-3.5" /> Publish Now
+                        </button>
+                      )}
+
+                    {post.status === 'failed' &&
+                      failedChannelIds.length === 0 &&
+                      permissions.canPublishDirectly && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleQueueAction(post.id, 'publish_now')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#C9A66B]/20 hover:bg-[#C9A66B]/30 border border-[#C9A66B]/40 text-[#E5C992] text-xs font-bold cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" /> Retry Publish
                         </button>
                       )}
 

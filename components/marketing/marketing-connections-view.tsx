@@ -581,6 +581,16 @@ export default function MarketingConnectionsView({
           </div>
         </div>
 
+        {waConnections.length > 0 && !waConnections.some((c) => c.metadata?.mode === 'cloud_api') && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Currently in <strong>Status Mode</strong> only (no live Chats). Click{' '}
+              <strong>Connect WhatsApp</strong> to link your WhatsApp Business App via Meta Embedded Signup (Coexistence) so chats &amp; phone replies sync automatically.
+            </span>
+          </div>
+        )}
+
         {waConnections.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-slate-800/80">
             {waConnections.map((conn) => {

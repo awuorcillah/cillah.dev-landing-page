@@ -19,6 +19,10 @@ import {
   extractYouTubeVideoId,
   updateYouTubeScheduledVideo,
 } from '@/lib/social-publishers'
+import {
+  notifyMarketingPublishFailure,
+  type PublishFailureSource,
+} from '@/lib/marketing-failure-notify'
 
 export const maxDuration = 300
 
@@ -131,6 +135,7 @@ const patchPostSchema = z.object({
     'approve_and_publish',
     'approve_and_schedule',
     'publish_now',
+    'retry_failed_channels',
     'move_to_draft',
     'update_content',
   ]),
@@ -233,6 +238,7 @@ async function runSocialDispatchWithPersistence(params: {
   initialStatuses: Record<string, ChannelDeliveryStatus>
   directYtVideoId?: string | null
   postCommentOnYt?: boolean
+  source?: PublishFailureSource
 }): Promise<Record<string, ChannelDeliveryStatus>> {
   const {
     db,
@@ -243,6 +249,7 @@ async function runSocialDispatchWithPersistence(params: {
     initialStatuses,
     directYtVideoId,
     postCommentOnYt = true,
+    source = 'publish_now',
   } = params
 
   const latestStatuses: Record<string, ChannelDeliveryStatus> = { ...initialStatuses }
@@ -348,6 +355,19 @@ async function runSocialDispatchWithPersistence(params: {
       await persistPatch(stuckPatch)
     }
     await writeChain
+  }
+
+  if (Object.values(latestStatuses).some((st) => st?.state === 'failed')) {
+    await notifyMarketingPublishFailure({
+      db,
+      organizationSlug,
+      postId,
+      postTitle: postRecord.title || 'Marketing Post',
+      authorEmail: postRecord.author_email,
+      scheduledAt: postRecord.scheduled_at,
+      channelStatuses: latestStatuses,
+      source,
+    })
   }
 
   return latestStatuses
@@ -885,7 +905,10 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    if (action === 'publish_now' && !context.permissions.canPublishDirectly) {
+    if (
+      (action === 'publish_now' || action === 'retry_failed_channels') &&
+      !context.permissions.canPublishDirectly
+    ) {
       return NextResponse.json(
         { error: 'Only Marketing Admins or Publishers can publish directly.' },
         { status: 403 }
@@ -896,6 +919,115 @@ export async function PATCH(request: NextRequest) {
     let nextStatus: MarketingPostStatus = existing.status
     const updates: Record<string, any> = { updated_at: nowIso }
     const approverIdentity = formatApproverIdentity(context.fullName, context.email)
+
+    const existingChannels: string[] = Array.isArray(existing.channels) ? existing.channels : []
+    const existingStatuses: Record<string, ChannelDeliveryStatus> = existing.channel_statuses || {}
+
+    if (action === 'retry_failed_channels') {
+      const channelsToRetry = existingChannels.filter((ch) => {
+        if (ch === 'website_articles' || ch === 'website_use_cases') {
+          return existingStatuses[ch]?.state === 'failed'
+        }
+        const st = existingStatuses[ch]
+        if (!st) return true
+        if (st.state === 'live' || st.state === 'dispatched') return false
+        if (ch === 'youtube' && st.state === 'scheduled' && st.url) return false
+        return st.state === 'failed' || st.state === 'publishing'
+      })
+
+      if (channelsToRetry.length === 0) {
+        return NextResponse.json(
+          { error: 'No failed channels to retry on this post.' },
+          { status: 400 }
+        )
+      }
+
+      nextStatus = 'published'
+      updates.status = 'published'
+      updates.published_at = existing.published_at || nowIso
+      updates.approved_by = existing.approved_by || approverIdentity
+      updates.approved_at = existing.approved_at || nowIso
+
+      const builtRetryStatuses: Record<string, ChannelDeliveryStatus> = { ...existingStatuses }
+      for (const ch of channelsToRetry) {
+        if (ch === 'website_articles' && existing.website_slug) {
+          builtRetryStatuses[ch] = {
+            state: 'live',
+            url: `/articles/${existing.website_slug}`,
+            note: 'Published live to /articles',
+            updated_at: nowIso,
+          }
+        } else if (ch === 'website_use_cases' && existing.website_slug) {
+          builtRetryStatuses[ch] = {
+            state: 'live',
+            url: `/use-cases/${existing.website_slug}`,
+            note: 'Published live to /use-cases',
+            updated_at: nowIso,
+          }
+        } else {
+          builtRetryStatuses[ch] = {
+            state: 'publishing',
+            note: 'Retrying publish...',
+            updated_at: nowIso,
+          }
+        }
+      }
+      updates.channel_statuses = builtRetryStatuses
+
+      const { data: updated, error: updateError } = await db
+        .from('marketing_posts')
+        .update(updates)
+        .eq('id', id)
+        .select('*')
+        .single()
+
+      if (updateError) {
+        return NextResponse.json({ error: updateError.message }, { status: 500 })
+      }
+
+      if (channelsToRetry.includes('website_articles')) {
+        revalidatePath('/articles')
+        if (updated.website_slug) revalidatePath(`/articles/${updated.website_slug}`)
+      }
+      if (channelsToRetry.includes('website_use_cases')) {
+        revalidatePath('/use-cases')
+        if (updated.website_slug) revalidatePath(`/use-cases/${updated.website_slug}`)
+      }
+
+      const socialChannelsToRetry = channelsToRetry.filter(
+        (ch) => ch !== 'website_articles' && ch !== 'website_use_cases'
+      )
+
+      let finalUpdated = updated
+      let publishingAsync = false
+      if (socialChannelsToRetry.length > 0) {
+        const serviceDb = getServiceRoleClient()
+        const dispatchParams = {
+          db: serviceDb || db,
+          postId: updated.id,
+          organizationSlug: updated.organization_slug || orgSlug,
+          channelsToDispatch: socialChannelsToRetry,
+          postRecord: updated,
+          initialStatuses: builtRetryStatuses,
+          source: 'retry_failed_channels' as const,
+        }
+        if (serviceDb) {
+          publishingAsync = true
+          after(async () => {
+            await runSocialDispatchWithPersistence(dispatchParams)
+          })
+        } else {
+          const mergedStatuses = await runSocialDispatchWithPersistence(dispatchParams)
+          finalUpdated = {
+            ...updated,
+            channel_statuses: mergedStatuses,
+            updated_at: new Date().toISOString(),
+          }
+        }
+      }
+
+      return NextResponse.json({ post: finalUpdated, publishingAsync })
+    }
 
     if (action === 'approve_and_publish' || action === 'publish_now') {
       nextStatus = 'published'
@@ -930,8 +1062,6 @@ export async function PATCH(request: NextRequest) {
       updates.approved_at = null
     }
 
-    const existingChannels: string[] = Array.isArray(existing.channels) ? existing.channels : []
-    const existingStatuses: Record<string, ChannelDeliveryStatus> = existing.channel_statuses || {}
     const builtStatuses = buildChannelStatuses(
       existingChannels,
       nextStatus,
@@ -940,8 +1070,13 @@ export async function PATCH(request: NextRequest) {
     )
     if (nextStatus === 'published') {
       for (const ch of existingChannels) {
-        if (existingStatuses[ch]?.state === 'live') {
-          builtStatuses[ch] = existingStatuses[ch]
+        const prev = existingStatuses[ch]
+        if (
+          prev?.state === 'live' ||
+          prev?.state === 'dispatched' ||
+          (ch === 'youtube' && prev?.state === 'scheduled' && prev?.url)
+        ) {
+          builtStatuses[ch] = prev
         }
       }
     }

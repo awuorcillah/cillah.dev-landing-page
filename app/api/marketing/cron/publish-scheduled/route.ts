@@ -6,6 +6,7 @@ import {
   applyYouTubePostEnhancements,
   extractYouTubeVideoId,
 } from '@/lib/social-publishers'
+import { notifyMarketingPublishFailure } from '@/lib/marketing-failure-notify'
 
 export const maxDuration = 300
 
@@ -153,6 +154,19 @@ async function runScheduledPublisher() {
         })
         .eq('id', post.id)
 
+      if (anyFailed) {
+        await notifyMarketingPublishFailure({
+          db,
+          organizationSlug: post.organization_slug || 'cillah-dev',
+          postId: post.id,
+          postTitle: post.title,
+          authorEmail: post.author_email,
+          scheduledAt: post.scheduled_at,
+          channelStatuses: mergedStatuses,
+          source: 'scheduled_cron',
+        })
+      }
+
       if (finalStatus === 'published') {
         if (channels.includes('website_articles')) {
           revalidatePath('/articles')
@@ -179,6 +193,17 @@ async function runScheduledPublisher() {
           updated_at: errIso,
         })
         .eq('id', post.id)
+      await notifyMarketingPublishFailure({
+        db,
+        organizationSlug: post.organization_slug || 'cillah-dev',
+        postId: post.id,
+        postTitle: post.title,
+        authorEmail: post.author_email,
+        scheduledAt: post.scheduled_at,
+        channelStatuses: existingStatuses,
+        source: 'scheduled_cron',
+        unexpectedError: dispatchErr?.message || 'unexpected error',
+      })
       results.push({
         postId: post.id,
         org: post.organization_slug,

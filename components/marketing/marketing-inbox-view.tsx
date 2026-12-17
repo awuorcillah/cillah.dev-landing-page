@@ -587,8 +587,8 @@ export default function MarketingInboxView({
     const activeSet = new Set<string>()
     for (const acct of connectedAccounts) {
       const norm = normalizeConnectionChannel(acct.channel)
-      // LinkedIn only supports post publishing (no DM API), so hide its empty column unless threads exist or user selects it
-      if (norm !== 'linkedin') {
+      // LinkedIn & TikTok restrict third-party organic DM/comment APIs, so hide empty columns unless threads exist or user selects them
+      if (norm !== 'linkedin' && norm !== 'tiktok') {
         activeSet.add(norm)
       }
     }
@@ -934,7 +934,7 @@ export default function MarketingInboxView({
                             </span>
                             <MarketingChannelLogo channel={ch} className="w-4 h-4 shrink-0" />
                             <span>{meta.label}</span>
-                            {ch === 'linkedin' && (
+                            {(ch === 'linkedin' || ch === 'tiktok') && (
                               <span className="text-[9px] text-slate-500 font-normal">
                                 (Publishing only)
                               </span>
@@ -1263,11 +1263,13 @@ export default function MarketingInboxView({
                         <p className="text-[11px] text-slate-500 leading-relaxed">
                           {ch === 'whatsapp'
                             ? 'WhatsApp chats & phone/WhatsApp Web replies (Coexistence) appear here live once your number is linked via WhatsApp Embedded Signup.'
-                            : ch === 'linkedin'
-                              ? 'LinkedIn is connected for post publishing only — LinkedIn restricts DM API access to Enterprise Partners.'
-                              : colAccounts.length === 0
-                                ? `Connect ${col.label} via + Connect above.`
-                                : `New ${col.label} appear here automatically.`}
+                            : ch === 'tiktok'
+                              ? 'TikTok is connected for video publishing & insights — TikTok restricts third-party DM and comment inbox APIs to select enterprise partners.'
+                              : ch === 'linkedin'
+                                ? 'LinkedIn is connected for post publishing only — LinkedIn restricts DM API access to Enterprise Partners.'
+                                : colAccounts.length === 0
+                                  ? `Connect ${col.label} via + Connect above.`
+                                  : `New ${col.label} appear here automatically.`}
                         </p>
                       </div>
                     ) : (
