@@ -996,6 +996,10 @@ export async function syncOrganizationInbox(
         const myEmail = String(gmailConn.account_handle || gmailConn.account_id || '')
           .trim()
           .toLowerCase()
+        const sendAsAliases = await fetchGmailSendAsAliases(accessToken, myEmail)
+        const ownEmails = new Set<string>(
+          [myEmail, ...sendAsAliases.map((a) => a.email)].filter(Boolean)
+        )
         const listRes = await fetch(
           'https://gmail.googleapis.com/gmail/v1/users/me/threads?maxResults=15&q=-in:spam%20-in:trash',
           { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
@@ -1053,7 +1057,7 @@ export async function syncOrganizationInbox(
                 const fromParsed = parseEmailAddress(fromRaw)
                 const toParsed = parseEmailAddress(toRaw)
                 const isOutbound =
-                  Boolean(myEmail) && fromParsed.email.toLowerCase() === myEmail
+                  Boolean(fromParsed.email) && ownEmails.has(fromParsed.email.toLowerCase())
 
                 if (!isOutbound && fromParsed.email) {
                   contactName = fromParsed.name || fromParsed.email
@@ -1082,6 +1086,11 @@ export async function syncOrganizationInbox(
               }
 
               if (parsedMsgs.length > 0) {
+                const receivedByEmail = resolveReceivedByEmailFromMessages(
+                  tData.messages,
+                  sendAsAliases,
+                  myEmail
+                )
                 const res = await upsertThreadWithMessages(
                   db,
                   {
@@ -1099,6 +1108,7 @@ export async function syncOrganizationInbox(
                       last_message_id_header: lastMessageIdHeader || null,
                       subject,
                       reply_to_email: contactEmail || null,
+                      received_by_email: receivedByEmail || myEmail || null,
                       account_name: gmailConn.account_handle || gmailConn.account_name,
                     },
                   },
@@ -1269,6 +1279,170 @@ function parseEmailAddress(raw: string): { name: string; email: string } {
   }
   const simpleEmail = cleaned.replace(/[<>]/g, '').trim()
   return { name: simpleEmail || 'Email Contact', email: simpleEmail }
+}
+
+interface GmailSendAsAlias {
+  email: string
+  displayName: string
+  isPrimary: boolean
+  isDefault: boolean
+}
+
+function getAllEmailHeaders(
+  headers: Array<{ name?: string; value?: string }>,
+  key: string
+): string[] {
+  const target = key.toLowerCase()
+  return headers
+    .filter((h) => String(h?.name || '').toLowerCase() === target)
+    .map((h) => String(h?.value || '').trim())
+    .filter(Boolean)
+}
+
+function extractAllEmailAddresses(raw: string): string[] {
+  const matches = String(raw || '').match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g)
+  if (!matches) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const m of matches) {
+    const lower = m.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      out.push(lower)
+    }
+  }
+  return out
+}
+
+async function fetchGmailSendAsAliases(
+  accessToken: string,
+  primaryEmailFallback: string
+): Promise<GmailSendAsAlias[]> {
+  const fallbackEmail = String(primaryEmailFallback || '').trim().toLowerCase()
+  const fallback: GmailSendAsAlias[] = fallbackEmail
+    ? [{ email: fallbackEmail, displayName: '', isPrimary: true, isDefault: true }]
+    : []
+  try {
+    const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store',
+    })
+    if (!res.ok) return fallback
+    const json = await res.json().catch(() => ({}))
+    const list: any[] = Array.isArray(json?.sendAs) ? json.sendAs : []
+    const parsed: GmailSendAsAlias[] = list
+      .filter((item) => {
+        if (!item?.sendAsEmail) return false
+        const status = String(item.verificationStatus || '').toLowerCase()
+        return item.isPrimary === true || status === 'accepted'
+      })
+      .map((item) => ({
+        email: String(item.sendAsEmail).trim().toLowerCase(),
+        displayName: String(item.displayName || '').trim(),
+        isPrimary: Boolean(item.isPrimary),
+        isDefault: Boolean(item.isDefault),
+      }))
+    return parsed.length > 0 ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function findVerifiedAliasForEmail(
+  targetEmail: string,
+  aliases: GmailSendAsAlias[]
+): GmailSendAsAlias | null {
+  const lower = String(targetEmail || '').trim().toLowerCase()
+  if (!lower) return null
+  const exact = aliases.find((a) => a.email === lower)
+  if (exact) return exact
+  const atIdx = lower.lastIndexOf('@')
+  const domain = atIdx >= 0 ? lower.slice(atIdx + 1) : ''
+  if (!domain) return null
+  const sameDomainNonPrimary = aliases.filter((a) => !a.isPrimary && a.email.endsWith(`@${domain}`))
+  if (sameDomainNonPrimary.length === 0) return null
+  return sameDomainNonPrimary.find((a) => a.isDefault) || sameDomainNonPrimary[0]
+}
+
+function resolveReceivedByEmailFromMessages(
+  messages: any[],
+  aliases: GmailSendAsAlias[],
+  primaryEmail: string
+): string | null {
+  const primaryLower = String(primaryEmail || '').trim().toLowerCase()
+  const ownEmails = new Set<string>(
+    [primaryLower, ...aliases.map((a) => a.email)].filter(Boolean)
+  )
+  const nonPrimaryAliases = aliases.filter((a) => !a.isPrimary)
+  const nonPrimaryEmails = new Set<string>(nonPrimaryAliases.map((a) => a.email))
+  const nonPrimaryDomains = new Set<string>(
+    nonPrimaryAliases.map((a) => a.email.split('@')[1]).filter(Boolean)
+  )
+
+  const newestFirst = [...messages].reverse()
+  for (const m of newestFirst) {
+    const headers: Array<{ name?: string; value?: string }> = m?.payload?.headers || []
+    const fromEmail = parseEmailAddress(getEmailHeader(headers, 'From')).email.toLowerCase()
+    if (fromEmail && ownEmails.has(fromEmail)) continue
+
+    const directRecipients: string[] = []
+    for (const hName of ['To', 'X-Original-To', 'Cc']) {
+      for (const val of getAllEmailHeaders(headers, hName)) {
+        for (const addr of extractAllEmailAddresses(val)) {
+          if (!directRecipients.includes(addr)) directRecipients.push(addr)
+        }
+      }
+    }
+    const deliveredRecipients: string[] = []
+    for (const val of getAllEmailHeaders(headers, 'Delivered-To')) {
+      for (const addr of extractAllEmailAddresses(val)) {
+        if (!deliveredRecipients.includes(addr)) deliveredRecipients.push(addr)
+      }
+    }
+
+    const directAlias = directRecipients.find((addr) => nonPrimaryEmails.has(addr))
+    if (directAlias) return directAlias
+
+    const deliveredAlias = deliveredRecipients.find((addr) => nonPrimaryEmails.has(addr))
+    if (deliveredAlias) return deliveredAlias
+
+    const directDomainAddr = directRecipients.find((addr) => {
+      const d = addr.split('@')[1]
+      return Boolean(d) && nonPrimaryDomains.has(d)
+    })
+    if (directDomainAddr) {
+      const matched = findVerifiedAliasForEmail(directDomainAddr, nonPrimaryAliases)
+      if (matched) return matched.email
+    }
+
+    if (
+      primaryLower &&
+      (directRecipients.includes(primaryLower) || deliveredRecipients.includes(primaryLower))
+    ) {
+      return primaryLower
+    }
+  }
+
+  for (const m of newestFirst) {
+    const headers: Array<{ name?: string; value?: string }> = m?.payload?.headers || []
+    const fromEmail = parseEmailAddress(getEmailHeader(headers, 'From')).email.toLowerCase()
+    if (fromEmail && ownEmails.has(fromEmail)) {
+      return fromEmail
+    }
+  }
+
+  return null
+}
+
+function formatMimeFromHeader(alias: GmailSendAsAlias): string {
+  const cleanEmail = alias.email.replace(/[\r\n]+/g, '').trim()
+  const cleanName = alias.displayName.replace(/[\r\n]+/g, '').trim()
+  if (!cleanName) return cleanEmail
+  const hasNonAscii = /[^\x20-\x7E]/.test(cleanName)
+  const encodedName = hasNonAscii
+    ? `=?UTF-8?B?${Buffer.from(cleanName, 'utf8').toString('base64')}?=`
+    : `"${cleanName.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  return `${encodedName} <${cleanEmail}>`
 }
 
 function decodeBase64Url(input: string): string {
@@ -1883,11 +2057,40 @@ export async function dispatchInboxReply(
       }
     }
 
+    const primaryEmail = String(socialConn.account_handle || socialConn.account_id || '')
+      .trim()
+      .toLowerCase()
+    const sendAsAliases = await fetchGmailSendAsAliases(accessToken, primaryEmail)
+
+    let targetFromEmail = String(thread.metadata?.received_by_email || '').trim().toLowerCase()
+    if (!targetFromEmail && thread.metadata?.gmail_thread_id) {
+      try {
+        const metaRes = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(
+            String(thread.metadata.gmail_thread_id)
+          )}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Delivered-To&metadataHeaders=X-Original-To`,
+          { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+        )
+        if (metaRes.ok) {
+          const tJson = await metaRes.json().catch(() => ({}))
+          targetFromEmail =
+            resolveReceivedByEmailFromMessages(tJson?.messages || [], sendAsAliases, primaryEmail) ||
+            ''
+        }
+      } catch {
+        // Ignore lookup errors and fall back to Gmail default
+      }
+    }
+    const matchedFromAlias = targetFromEmail
+      ? findVerifiedAliasForEmail(targetFromEmail, sendAsAliases)
+      : null
+
     const rawSubject = String(
       thread.metadata?.subject || thread.post_reference_title || 'Re: Your message'
     ).trim()
     const replySubject = /^re:/i.test(rawSubject) ? rawSubject : `Re: ${rawSubject}`
     const headerLines = [
+      ...(matchedFromAlias ? [`From: ${formatMimeFromHeader(matchedFromAlias)}`] : []),
       `To: ${recipient}`,
       `Subject: ${replySubject}`,
       'MIME-Version: 1.0',
