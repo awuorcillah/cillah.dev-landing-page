@@ -1,7 +1,5 @@
 import type { Metadata } from "next"
-import { DEFAULT_OG_IMAGE, absoluteUrl } from "@/lib/site-config"
-
-const pageUrl = absoluteUrl("/signup")
+import { DEFAULT_OG_IMAGE } from "@/lib/site-config"
 
 export const metadata: Metadata = {
   title: "Sign Up | Cillah Client & Admin Portal",
@@ -11,14 +9,10 @@ export const metadata: Metadata = {
     index: false,
     follow: false,
   },
-  alternates: {
-    canonical: pageUrl,
-  },
   openGraph: {
     title: "Sign Up | Cillah Client & Admin Portal",
     description:
       "Create your Cillah account to access autonomous AI inboxes, lead qualification workflows, and CRM pipeline automation.",
-    url: pageUrl,
     images: [DEFAULT_OG_IMAGE],
   },
   twitter: {
