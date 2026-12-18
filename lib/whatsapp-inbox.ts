@@ -201,7 +201,7 @@ export async function processWhatsAppWebhookPayload(
 
           let savedThread: InboxThreadRecord | null = null
           if (existingThread?.id) {
-            const { data: updated } = await db
+            const { data: updated, error: updErr } = await db
               .from('marketing_inbox_threads')
               .update({
                 external_account_id:
@@ -222,9 +222,12 @@ export async function processWhatsAppWebhookPayload(
               .eq('id', existingThread.id)
               .select('*')
               .single()
+            if (updErr) {
+              console.error('[WhatsApp Inbox] Thread update failed:', updErr.message)
+            }
             savedThread = (updated as InboxThreadRecord) || existingThread
           } else {
-            const { data: inserted } = await db
+            const { data: inserted, error: insErr } = await db
               .from('marketing_inbox_threads')
               .upsert(
                 {
@@ -247,11 +250,14 @@ export async function processWhatsAppWebhookPayload(
               )
               .select('*')
               .single()
+            if (insErr) {
+              console.error('[WhatsApp Inbox] Thread upsert failed:', insErr.message)
+            }
             savedThread = (inserted as InboxThreadRecord) || null
           }
 
           if (savedThread?.id) {
-            await db.from('marketing_inbox_messages').upsert(
+            const { error: msgErr } = await db.from('marketing_inbox_messages').upsert(
               {
                 thread_id: savedThread.id,
                 organization_slug: orgSlug,
@@ -269,6 +275,9 @@ export async function processWhatsAppWebhookPayload(
                 ignoreDuplicates: true,
               }
             )
+            if (msgErr) {
+              console.error('[WhatsApp Inbox] Message upsert failed:', msgErr.message)
+            }
 
             const hInfo = getThreadHandlerInfo(savedThread)
             if (msg.type === 'text' && hInfo.mode === 'ai') {
@@ -290,8 +299,8 @@ export async function processWhatsAppWebhookPayload(
         }
       }
 
-      // 2. Coexistence outbound echoes from WhatsApp Business App / WhatsApp Web
-      if (field === 'smb_message_echoes') {
+      // 2. Coexistence & Cloud API outbound echoes from WhatsApp Business App / WhatsApp Web
+      if (field === 'smb_message_echoes' || field === 'message_echoes') {
         const echoes: any[] = Array.isArray(value?.message_echoes)
           ? value.message_echoes
           : Array.isArray(value?.messages)

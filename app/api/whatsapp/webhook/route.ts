@@ -3,7 +3,9 @@ import { createClient } from '@supabase/supabase-js'
 import { sendWhatsAppTextMessage } from '@/lib/whatsapp'
 import { processWhatsAppWebhookPayload } from '@/lib/whatsapp-inbox'
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://hastygfosgyxrxzrzrur.supabase.co'
+const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://hastygfosgyxrxzrzrur.supabase.co')
+  .replace(/\/rest\/v1\/?$/, '')
+  .replace(/\/$/, '')
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
 
 /**
@@ -36,6 +38,25 @@ export async function POST(request: Request) {
     )
 
     const body = await request.json()
+
+    console.log(
+      '[WhatsApp Webhook] Received:',
+      JSON.stringify({
+        object: body?.object,
+        entries: (Array.isArray(body?.entry) ? body.entry : []).map((e: any) => ({
+          wabaId: e?.id,
+          changes: (Array.isArray(e?.changes) ? e.changes : []).map((c: any) => ({
+            field: c?.field,
+            phoneNumberId: c?.value?.metadata?.phone_number_id,
+            messages: Array.isArray(c?.value?.messages) ? c.value.messages.length : 0,
+            echoes: Array.isArray(c?.value?.message_echoes)
+              ? c.value.message_echoes.length
+              : 0,
+            statuses: Array.isArray(c?.value?.statuses) ? c.value.statuses.length : 0,
+          })),
+        })),
+      })
+    )
 
     const entry = body?.entry?.[0]
     const changes = entry?.changes?.[0]

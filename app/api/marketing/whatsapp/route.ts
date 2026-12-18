@@ -88,7 +88,10 @@ async function resolveWhatsAppCloud(
   const cloudRow = list.find((r: any) => r?.metadata?.mode === 'cloud_api') || null
 
   if (cloudRow) {
-    const token = decryptToken(cloudRow.access_token_enc)
+    const token =
+      decryptToken(cloudRow.access_token_enc) ||
+      (process.env.WHATSAPP_ACCESS_TOKEN || '').trim() ||
+      null
     let wabaId = cloudRow?.metadata?.waba_id ? String(cloudRow.metadata.waba_id) : null
     const phoneNumberId = cloudRow?.metadata?.phone_number_id
       ? String(cloudRow.metadata.phone_number_id)
