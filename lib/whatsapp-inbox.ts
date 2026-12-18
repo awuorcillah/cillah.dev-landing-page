@@ -85,6 +85,8 @@ export async function resolveWhatsAppOrgConnection(
   orgSlug: string
   accountName: string
   displayPhone: string | null
+  aiAutoReplyEnabled: boolean
+  ownPhoneDigits: Set<string>
 }> {
   const phoneNumberId = (ids.phoneNumberId || '').trim()
   const wabaId = (ids.wabaId || '').trim()
@@ -97,6 +99,15 @@ export async function resolveWhatsAppOrgConnection(
     .order('updated_at', { ascending: false })
 
   const list = Array.isArray(rows) ? rows : []
+
+  const ownPhoneDigits = new Set<string>()
+  for (const r of list) {
+    const candidates = [r?.metadata?.display_phone_number, r?.account_handle]
+    for (const c of candidates) {
+      const d = String(c || '').replace(/\D/g, '')
+      if (d.length >= 7) ownPhoneDigits.add(d)
+    }
+  }
 
   let matched = phoneNumberId
     ? list.find((r: any) => {
@@ -120,6 +131,8 @@ export async function resolveWhatsAppOrgConnection(
         ? String(matched.metadata.display_phone_number)
         : null) ||
       (matched?.account_handle ? String(matched.account_handle) : null),
+    aiAutoReplyEnabled: Boolean(matched?.metadata?.ai_auto_reply === true),
+    ownPhoneDigits,
   }
 }
 
@@ -145,7 +158,13 @@ export async function processWhatsAppWebhookPayload(
         ? String(value.metadata.display_phone_number)
         : null
 
-      const { orgSlug, accountName, displayPhone } = await resolveWhatsAppOrgConnection(db, {
+      const {
+        orgSlug,
+        accountName,
+        displayPhone,
+        aiAutoReplyEnabled,
+        ownPhoneDigits,
+      } = await resolveWhatsAppOrgConnection(db, {
         phoneNumberId,
         wabaId,
       })
@@ -196,7 +215,7 @@ export async function processWhatsAppWebhookPayload(
               resolvedDisplayPhone || existingMeta.display_phone_number || null,
             account_name: accountName,
             last_inbound_at: sentAtIso,
-            handler_mode: existingMeta.handler_mode || 'ai',
+            handler_mode: existingMeta.handler_mode || 'human',
           }
 
           let savedThread: InboxThreadRecord | null = null
@@ -280,7 +299,14 @@ export async function processWhatsAppWebhookPayload(
             }
 
             const hInfo = getThreadHandlerInfo(savedThread)
-            if (msg.type === 'text' && hInfo.mode === 'ai') {
+            const senderDigits = fromPhone.replace(/\D/g, '')
+            const isOwnNumber = Boolean(senderDigits && ownPhoneDigits.has(senderDigits))
+            if (
+              aiAutoReplyEnabled === true &&
+              !isOwnNumber &&
+              msg.type === 'text' &&
+              hInfo.mode === 'ai'
+            ) {
               const { data: recentMsgs } = await db
                 .from('marketing_inbox_messages')
                 .select('*')
@@ -515,7 +541,7 @@ export async function processWhatsAppWebhookPayload(
               ...(latestInbound
                 ? { last_inbound_at: latestInbound.sent_at }
                 : {}),
-              handler_mode: existingMeta.handler_mode || 'ai',
+              handler_mode: existingMeta.handler_mode || 'human',
             }
 
             let savedThreadId: string | null = null

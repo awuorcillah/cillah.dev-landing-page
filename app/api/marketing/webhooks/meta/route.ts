@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
             ? 'ai'
             : isEcho
             ? 'human'
-            : existingMeta.handler_mode || 'ai',
+            : existingMeta.handler_mode || 'human',
           ...(isEcho && !isBotCommand
             ? {
                 assigned_to_name: conn?.account_name || 'Account Owner',
@@ -224,9 +224,10 @@ export async function POST(request: NextRequest) {
             }
           )
 
-          // AI-first handling for incoming customer DMs when thread is in AI mode
+          // Auto-AI only runs when explicitly enabled via metadata.ai_auto_reply === true
           const hInfo = getThreadHandlerInfo(savedThread as InboxThreadRecord)
-          if (!isEcho && hInfo.mode === 'ai') {
+          const metaAiEnabled = Boolean((conn?.metadata as any)?.ai_auto_reply === true)
+          if (metaAiEnabled && !isEcho && hInfo.mode === 'ai') {
             const { data: recentMsgs } = await db
               .from('marketing_inbox_messages')
               .select('*')
@@ -315,7 +316,7 @@ export async function POST(request: NextRequest) {
                     media_id: val?.media?.id || null,
                     ig_id: entryId,
                     account_name: conn?.account_handle || conn?.account_name,
-                    handler_mode: 'ai',
+                    handler_mode: 'human',
                   },
                   updated_at: nowIso,
                 },
