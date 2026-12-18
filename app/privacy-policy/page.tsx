@@ -22,7 +22,7 @@ export default function PrivacyPolicy() {
                 Privacy Policy
               </h1>
               <p className="text-sm text-[#F9F7F6]/50 uppercase tracking-widest font-sans font-medium">
-                Last Updated: December 6, 2026 &bull; Cillah AI Automation (cillah.dev)
+                Last Updated: December 19, 2026 &bull; Cillah AI Automation (cillah.dev)
               </p>
             </motion.div>
           </div>
@@ -80,7 +80,14 @@ export default function PrivacyPolicy() {
                       <li>
                         <strong>YouTube:</strong> Upload videos and Shorts you author, display your
                         channel&apos;s performance metrics inside your private Marketing Analytics view,
-                        and read/reply to comments on your own videos inside your Chats inbox.
+                        and read/reply to comments on your own videos inside your Chats inbox. No
+                        external MCP server, public API, external connector, or outside AI agent can
+                        read YouTube data or perform any action on YouTube (such as uploading,
+                        posting, or replying) through Cillah. Optional in-app AI writing tools only
+                        generate editable draft text suggestions; every YouTube video upload,
+                        scheduled post, and comment reply requires explicit human review and manual
+                        approval by the authenticated user before any request is sent to YouTube API
+                        Services.
                       </li>
                       <li>
                         <strong>Gmail:</strong> Read incoming/outgoing email threads and send threaded
