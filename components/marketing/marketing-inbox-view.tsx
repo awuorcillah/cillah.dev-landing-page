@@ -1129,8 +1129,87 @@ export default function MarketingInboxView({
                 label: string
                 mode: 'dm' | 'comment' | 'all'
                 meta: (typeof CHANNEL_META)['all']
+                accountId?: string
+                accountSubtitle?: string | null
+                isUnassignedWa?: boolean
               }> => {
                 const baseMeta = CHANNEL_META[ch] || CHANNEL_META.all
+                if (ch === 'whatsapp') {
+                  const allWaAccounts = connectedAccounts.filter(
+                    (a) => normalizeConnectionChannel(a.channel) === 'whatsapp'
+                  )
+                  const allWaIds = new Set(allWaAccounts.map((a) => String(a.account_id)))
+                  const waAccounts =
+                    selectedAccounts.length > 0 && !selectedChannels.includes('whatsapp')
+                      ? allWaAccounts.filter(
+                          (a) =>
+                            selectedAccounts.includes(`whatsapp:${a.account_id}`) ||
+                            selectedAccounts.includes(String(a.account_id))
+                        )
+                      : allWaAccounts
+
+                  if (waAccounts.length > 0) {
+                    const cols: Array<{
+                      key: string
+                      channel: string
+                      label: string
+                      mode: 'dm' | 'comment' | 'all'
+                      meta: (typeof CHANNEL_META)['all']
+                      accountId?: string
+                      accountSubtitle?: string | null
+                      isUnassignedWa?: boolean
+                    }> = waAccounts.map((acct, idx) => ({
+                      key: `whatsapp:${acct.account_id}`,
+                      channel: 'whatsapp',
+                      label: acct.account_name ? `WhatsApp · ${acct.account_name}` : 'WhatsApp',
+                      mode: 'all',
+                      accountId: String(acct.account_id),
+                      accountSubtitle: acct.account_handle || acct.account_id,
+                      meta:
+                        idx % 2 === 1
+                          ? {
+                              ...baseMeta,
+                              dot: 'bg-teal-400',
+                              headerBg: 'bg-teal-500/12',
+                              headerBorder: 'border-teal-400/40',
+                              headerText: 'text-teal-300',
+                              columnBorder: 'border-teal-400/25',
+                              cardHover: 'hover:border-teal-400/55',
+                              countPill: 'bg-teal-500/20 text-teal-200',
+                            }
+                          : baseMeta,
+                    }))
+
+                    const hasOrphanWaThreads = timeFilteredThreads.some((t) => {
+                      if (t.channel !== 'whatsapp') return false
+                      const extId = String(t.external_account_id || '')
+                      const metaPhoneId = String((t.metadata as any)?.phone_number_id || '')
+                      return !allWaIds.has(extId) && !allWaIds.has(metaPhoneId)
+                    })
+                    if (hasOrphanWaThreads) {
+                      cols.push({
+                        key: 'whatsapp:other',
+                        channel: 'whatsapp',
+                        label: 'WhatsApp (Other)',
+                        mode: 'all',
+                        accountSubtitle: 'Other / Unassigned',
+                        isUnassignedWa: true,
+                        meta: baseMeta,
+                      })
+                    }
+                    return cols
+                  }
+
+                  return [
+                    {
+                      key: 'whatsapp',
+                      channel: 'whatsapp',
+                      label: baseMeta.label,
+                      mode: 'all',
+                      meta: baseMeta,
+                    },
+                  ]
+                }
                 if (ch === 'instagram') {
                   return [
                     {
@@ -1199,15 +1278,37 @@ export default function MarketingInboxView({
             .map((col) => {
               const ch = col.channel
               const meta = col.meta
+              const allChannelAccounts = connectedAccounts.filter(
+                (a) => normalizeConnectionChannel(a.channel) === ch
+              )
+              const allChannelAccountIds = new Set(
+                allChannelAccounts.map((a) => String(a.account_id))
+              )
               const colThreads = timeFilteredThreads.filter((t) => {
                 if (t.channel !== ch) return false
+                if (col.accountId) {
+                  const extId = String(t.external_account_id || '')
+                  const metaPhoneId = String((t.metadata as any)?.phone_number_id || '')
+                  if (extId !== col.accountId && metaPhoneId !== col.accountId) return false
+                } else if (col.isUnassignedWa) {
+                  const extId = String(t.external_account_id || '')
+                  const metaPhoneId = String((t.metadata as any)?.phone_number_id || '')
+                  if (allChannelAccountIds.has(extId) || allChannelAccountIds.has(metaPhoneId)) {
+                    return false
+                  }
+                }
                 if (col.mode === 'dm') return t.thread_type !== 'comment'
                 if (col.mode === 'comment') return t.thread_type === 'comment'
                 return true
               })
-              const colAccounts = connectedAccounts.filter(
-                (a) => normalizeConnectionChannel(a.channel) === ch
-              )
+              const colAccounts = col.accountId
+                ? allChannelAccounts.filter((a) => String(a.account_id) === col.accountId)
+                : allChannelAccounts
+              const headerSubtitle =
+                col.accountSubtitle ??
+                (colAccounts.length > 0
+                  ? colAccounts.map((a) => a.account_handle || a.account_name).join(' • ')
+                  : '')
               const unreadInCol = colThreads.reduce(
                 (sum, t) => sum + Number(t.unread_count || 0),
                 0
@@ -1225,12 +1326,12 @@ export default function MarketingInboxView({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <MarketingChannelLogo channel={ch} className="w-6 h-6 shrink-0" />
                       <div className="min-w-0">
-                        <h3 className={`text-xs font-black uppercase tracking-wider ${meta.headerText}`}>
+                        <h3 className={`text-xs font-black uppercase tracking-wider truncate ${meta.headerText}`}>
                           {col.label}
                         </h3>
-                        {colAccounts.length > 0 && (
+                        {headerSubtitle && (
                           <p className="text-[10px] text-slate-400 truncate">
-                            {colAccounts.map((a) => a.account_handle || a.account_name).join(' • ')}
+                            {headerSubtitle}
                           </p>
                         )}
                       </div>
