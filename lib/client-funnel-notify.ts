@@ -399,7 +399,7 @@ export async function sendConsultationReminderNotifications(params: {
   const label = params.windowType === '24h' ? 'Tomorrow (24h Reminder)' : 'Starting in ~1 Hour'
   const scheduledEat = formatEatDate(params.scheduledAt)
   const meetUrl =
-    params.googleMeetUrl || process.env.GOOGLE_MEET_URL || 'https://meet.google.com/nic-uekp-fwh'
+    params.googleMeetUrl || process.env.GOOGLE_MEET_URL || 'https://meet.google.com/iko-pnsd-mvq'
   const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
   const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
   const fromAddr =

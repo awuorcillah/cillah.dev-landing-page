@@ -193,7 +193,7 @@ export async function POST(request: Request) {
     }
 
     if (!googleMeetUrl) {
-      googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/nic-uekp-fwh"
+      googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/iko-pnsd-mvq"
     }
 
     // 2. Record CRM hot lead, appointment, and legacy booking in Supabase

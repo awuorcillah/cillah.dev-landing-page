@@ -191,7 +191,7 @@ async function legacyUnverifiedBookingPOST(request: Request) {
 
     // Fallback Google Meet link if not returned
     if (!googleMeetUrl) {
-      googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/nic-uekp-fwh"
+      googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/iko-pnsd-mvq"
     }
 
     // 5. Create Appointment in public.appointments

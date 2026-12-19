@@ -168,7 +168,7 @@ export async function finalizeConfirmedConsultation(
   }
 
   if (!googleMeetUrl) {
-    googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/nic-uekp-fwh"
+    googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/iko-pnsd-mvq"
   }
 
   // 2. Record CRM lead, note, appointment & booking in Supabase (strictly under atulah@cillah.dev)
