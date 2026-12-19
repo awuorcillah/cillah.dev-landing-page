@@ -247,7 +247,7 @@ export async function finalizeOnboardingSubscription(
       })}`,
     ].join("\n")
 
-    const defaultSalesEmail = "awuorcillah@gmail.com"
+    const defaultSalesEmail = "atulah@cillah.dev"
     const [{ data: existingLead }, { data: defaultStaff }] = await Promise.all([
       db
         .from("sales_leads")

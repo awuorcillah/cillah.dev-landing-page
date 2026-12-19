@@ -42,8 +42,10 @@ function AuditFunnelInner() {
       searchParams.get('src') ||
       searchParams.get('utm_source') ||
       searchParams.get('ref') ||
-      'linkedin'
-    return `${raw.toLowerCase().replace(/[^a-z0-9_-]/g, '')}_audit`
+      ''
+    const clean = raw.toLowerCase().replace(/[^a-z0-9_-]/g, '')
+    if (!clean) return 'website_form'
+    return `${clean}_audit`
   }, [searchParams])
 
   const [step, setStep] = useState<AuditStep>(1)

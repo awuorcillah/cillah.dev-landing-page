@@ -10,7 +10,7 @@ import {
 } from '@/lib/audit-scoring'
 import { notifyOwnerNewClientFunnel } from '@/lib/client-funnel-notify'
 
-const DEFAULT_CILLAH_AGENT_EMAIL = 'awuorcillah@gmail.com'
+const DEFAULT_CILLAH_AGENT_EMAIL = 'atulah@cillah.dev'
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '')
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const companyName = String(body.companyName || '').trim()
     const website = String(body.website || '').trim()
     const primaryGoal = String(body.primaryGoal || '').trim()
-    const sourceChannel = String(body.sourceChannel || 'linkedin_audit').trim().toLowerCase()
+    const sourceChannel = String(body.sourceChannel || 'website_form').trim().toLowerCase()
 
     if (!fullName || !email) {
       return NextResponse.json(
@@ -115,7 +115,10 @@ export async function POST(request: Request) {
           .from('sales_leads')
           .update({
             full_name: fullName,
+            source: sourceChannel,
             stage: 'warm_lead', // Lands in Nurture column until they book consultation or pay retainer
+            assigned_agent_email: defaultStaff?.email || DEFAULT_CILLAH_AGENT_EMAIL,
+            assigned_agent_id: defaultStaff?.id || existingLead.assigned_agent_id || null,
             is_qualified: evaluation.isQualified,
             estimated_value: evaluation.estimatedValueKes,
             company_name: companyName || existingLead.company_name || null,
