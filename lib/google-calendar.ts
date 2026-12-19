@@ -205,7 +205,7 @@ export async function createCalendarEvent(event: {
   meetUrl?: string;
 }): Promise<{ htmlLink: string; hangoutLink: string }> {
   const token = await getGoogleAccessToken();
-  const calendarId = process.env.GOOGLE_CALENDAR_ID || "atulah@cillah.dev";
+  const calendarId = process.env.GOOGLE_CALENDAR_ID || "awuorcillah@gmail.com";
 
   if (!calendarId) {
     throw new Error("Missing GOOGLE_CALENDAR_ID environment variable");
@@ -232,6 +232,7 @@ export async function createCalendarEvent(event: {
     reminders: {
       useDefault: false,
       overrides: [
+        { method: "popup", minutes: 1440 },
         { method: "popup", minutes: 30 }
       ]
     }

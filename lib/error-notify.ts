@@ -18,7 +18,7 @@ export async function notifyOwnerOfError(context: {
 
   try {
     const token = await getGoogleAccessToken();
-    const calendarId = process.env.GOOGLE_CALENDAR_ID;
+    const calendarId = process.env.GOOGLE_CALENDAR_ID || "awuorcillah@gmail.com";
 
     if (!token || !calendarId) {
       console.error("[Error Notify] Cannot send notification — missing Google Calendar credentials");
@@ -53,9 +53,6 @@ export async function notifyOwnerOfError(context: {
         dateTime: end.toISOString(),
         timeZone: "Africa/Nairobi",
       },
-      attendees: [
-        { email: ownerEmail },
-      ],
       reminders: {
         useDefault: false,
         overrides: [
@@ -67,7 +64,7 @@ export async function notifyOwnerOfError(context: {
     };
 
     const response = await fetch(
-      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=all`,
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
       {
         method: "POST",
         headers: {

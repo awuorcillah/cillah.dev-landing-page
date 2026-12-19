@@ -8,6 +8,7 @@ import {
   AUDIT_BUDGET_TIERS,
   type AuditSubmissionInput,
 } from '@/lib/audit-scoring'
+import { notifyOwnerNewClientFunnel } from '@/lib/client-funnel-notify'
 
 const DEFAULT_CILLAH_AGENT_EMAIL = 'awuorcillah@gmail.com'
 
@@ -173,6 +174,24 @@ export async function POST(request: Request) {
       // Never block the user's on-screen audit diagnosis on a transient CRM error
       console.warn('[Audit API] CRM lead save warning:', crmErr)
     }
+
+    // Send instant categorized Email + WhatsApp alert to owner (never blocks response)
+    await notifyOwnerNewClientFunnel({
+      category: 'free_audit',
+      clientName: fullName,
+      clientEmail: email,
+      clientPhone: fullPhone || null,
+      companyName: companyName || null,
+      sourceChannel,
+      details: [
+        `Score: ${evaluation.score}/100 (${evaluation.tierLabel})`,
+        `Industry: ${industryLabel}`,
+        `Team: ${teamLabel}`,
+        `Budget: ${budgetLabel}`,
+        bottleneckLabels ? `Bottlenecks: ${bottleneckLabels}` : null,
+        primaryGoal ? `90-Day Goal: ${primaryGoal}` : null,
+      ].filter((d): d is string => Boolean(d)),
+    })
 
     // Build pre-filled destination URLs for seamless 1-click conversion
     const consultParams = new URLSearchParams()

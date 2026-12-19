@@ -3,6 +3,10 @@ import { createClient } from "@supabase/supabase-js"
 import { createCalendarEvent } from "@/lib/google-calendar"
 import { CONSULTATION_PRICE_DISPLAY } from "@/lib/consultation-price"
 import { sendMetaCapiEvent } from "@/lib/meta-capi"
+import {
+  notifyOwnerNewClientFunnel,
+  sendConsultationClientInviteEmail,
+} from "@/lib/client-funnel-notify"
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
@@ -265,6 +269,9 @@ export async function POST(request: Request) {
         const { error: aptErr } = await supabase.from("appointments").insert({
           lead_id: leadId,
           assigned_agent_email: assignedAgentEmail,
+          client_name: fullName,
+          client_email: cleanEmail,
+          client_phone: cleanPhone || null,
           title: `1-on-1 AI Strategy Call: ${fullName}`,
           description: `Agency: ${agencyName || "N/A"} | Receipt: ${mpesaReceipt} | Focus: ${bottlenecks || "N/A"}`,
           scheduled_at: scheduledAt,
@@ -299,6 +306,35 @@ export async function POST(request: Request) {
     } catch (crmErr: any) {
       console.error("[Mpesa Callback] CRM record notice:", crmErr.message)
     }
+
+    // 2b. Send instant categorized owner alert (Email + WhatsApp) & client .ics calendar invite
+    await Promise.allSettled([
+      notifyOwnerNewClientFunnel({
+        category: "booked_consultation",
+        clientName: fullName,
+        clientEmail: cleanEmail,
+        clientPhone: cleanPhone || null,
+        companyName: agencyName || null,
+        sourceChannel: "website_appointment",
+        amountLabel: priceLabel,
+        receipt: mpesaReceipt || null,
+        scheduledAt,
+        googleMeetUrl,
+        details: [
+          websiteUrl && websiteUrl !== "N/A" ? `Website: ${websiteUrl}` : null,
+          bottlenecks ? `Bottlenecks: ${bottlenecks}` : null,
+        ].filter((d): d is string => Boolean(d)),
+      }),
+      sendConsultationClientInviteEmail({
+        bookingId: claimedRow.id,
+        clientName: fullName,
+        clientEmail: cleanEmail,
+        companyName: agencyName || null,
+        scheduledAt,
+        googleMeetUrl,
+        receipt: mpesaReceipt || null,
+      }),
+    ])
 
     // 3. Fire confirmed-payment webhook (supports BOOKING_CONFIRMED_WEBHOOK_URL or websiteWEBHOOKBOOKING_CONFIRMED_URL)
     const webhookUrl =

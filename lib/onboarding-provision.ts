@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js"
 import { isSuperAdminEmail } from "@/lib/auth-roles"
 import { normalizeDepartments } from "@/lib/onboarding-plans"
+import { notifyOwnerNewClientFunnel } from "@/lib/client-funnel-notify"
 
 export function getOnboardingServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
@@ -318,6 +319,24 @@ export async function finalizeOnboardingSubscription(
   } catch (crmErr: any) {
     console.warn("[Onboarding Provision] Sales CRM retainer sync warning:", crmErr?.message)
   }
+
+  // 6. Send instant categorized Email + WhatsApp alert to owner (never blocks provisioning)
+  await notifyOwnerNewClientFunnel({
+    category: "sign_up",
+    clientName: ownerName,
+    clientEmail: ownerEmail,
+    clientPhone: ownerPhone,
+    companyName: orgName,
+    sourceChannel: "website_signup",
+    amountLabel: `KES ${Number(params.paidAmountKes ?? sub.amount_kes ?? 0).toLocaleString("en-US")}`,
+    receipt: params.paymentReference,
+    details: [
+      `Organization: ${orgName} (${organizationSlug})`,
+      `Departments: ${finalDepartments.join(", ").toUpperCase()}`,
+      `Billing Cycle: ${sub.billing_cycle}`,
+      `Payment Provider: ${params.paymentProvider}`,
+    ],
+  })
 
   return {
     subscriptionId: sub.id,
