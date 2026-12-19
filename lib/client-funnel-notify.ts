@@ -99,7 +99,86 @@ function getCategoryMeta(category: ClientFunnelCategory) {
 }
 
 /**
- * Sends instant categorized Email (via Resend -> atulah@cillah.dev -> awuorcillah@gmail.com)
+ * Sends an owner alert email via Resend with automatic `onboarding@resend.dev` fallback
+ * and clear stdout logging so delivery issues are immediately visible in Vercel logs.
+ */
+async function sendOwnerResendEmail(params: {
+  to: string
+  replyTo?: string
+  subject: string
+  html: string
+}): Promise<void> {
+  const resendKey = process.env.RESEND_API_KEY
+  if (!resendKey || !params.to) {
+    console.warn('[Client Funnel Notify] Resend email skipped — RESEND_API_KEY or recipient missing')
+    return
+  }
+
+  const primaryFrom =
+    process.env.RESEND_FROM_EMAIL || 'Cillah Notifications <notifications@cillah.dev>'
+  const fallbackFrom = 'Cillah Notifications <onboarding@resend.dev>'
+
+  const attempt = async (fromAddr: string) => {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddr,
+        to: [params.to],
+        reply_to: params.replyTo || params.to,
+        subject: params.subject,
+        html: params.html,
+      }),
+    })
+    const text = await res.text().catch(() => '')
+    let json: any = {}
+    try {
+      json = text ? JSON.parse(text) : {}
+    } catch {}
+    return { ok: res.ok, status: res.status, text, id: json?.id || null }
+  }
+
+  const first = await attempt(primaryFrom)
+  if (first.ok) {
+    console.log('[Client Funnel Notify] Resend email sent:', {
+      to: params.to,
+      from: primaryFrom,
+      subject: params.subject,
+      id: first.id,
+    })
+    return
+  }
+
+  console.warn('[Client Funnel Notify] Resend primary send failed:', {
+    status: first.status,
+    from: primaryFrom,
+    body: first.text,
+  })
+
+  if (primaryFrom !== fallbackFrom) {
+    const second = await attempt(fallbackFrom)
+    if (second.ok) {
+      console.log('[Client Funnel Notify] Resend fallback email sent:', {
+        to: params.to,
+        from: fallbackFrom,
+        subject: params.subject,
+        id: second.id,
+      })
+    } else {
+      console.warn('[Client Funnel Notify] Resend fallback send failed:', {
+        status: second.status,
+        from: fallbackFrom,
+        body: second.text,
+      })
+    }
+  }
+}
+
+/**
+ * Sends instant categorized Email (directly to awuorcillah@gmail.com via Resend)
  * and WhatsApp alert (0764357910 -> 0794357912) to the owner whenever a client submits
  * a Free Audit, completes a Paid Sign Up, or books a Paid Consultation. Never throws.
  */
@@ -117,11 +196,8 @@ export async function notifyOwnerNewClientFunnel(params: {
   details?: string[]
 }): Promise<void> {
   const meta = getCategoryMeta(params.category)
-  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
+  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'awuorcillah@gmail.com').trim()
   const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
-  const fromAddr =
-    process.env.RESEND_FROM_EMAIL || 'Cillah Notifications <atulah@cillah.dev>'
-  const resendKey = process.env.RESEND_API_KEY
   const scheduledEat = params.scheduledAt ? formatEatDate(params.scheduledAt) : null
 
   const subjectTarget =
@@ -131,7 +207,7 @@ export async function notifyOwnerNewClientFunnel(params: {
   const subject = `${meta.subjectPrefix} — ${subjectTarget}`
 
   // 1. Branded Email Alert via Resend
-  if (resendKey && ownerEmail) {
+  if (ownerEmail) {
     try {
       const infoRows: Array<[string, string]> = [
         ['Category', meta.label],
@@ -194,24 +270,12 @@ export async function notifyOwnerNewClientFunnel(params: {
         </div>
       `
 
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddr,
-          to: [ownerEmail],
-          reply_to: params.clientEmail || ownerEmail,
-          subject,
-          html,
-        }),
+      await sendOwnerResendEmail({
+        to: ownerEmail,
+        replyTo: params.clientEmail || ownerEmail,
+        subject,
+        html,
       })
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '')
-        console.warn('[Client Funnel Notify] Resend alert failed:', res.status, errText)
-      }
     } catch (err: any) {
       console.warn('[Client Funnel Notify] Email alert exception:', err?.message || err)
     }
@@ -253,9 +317,14 @@ export async function notifyOwnerNewClientFunnel(params: {
           bodyParameters: fitTemplateParams(rawParams, tpl.paramCount),
         })
         sentViaTemplate = tplRes.success
-        if (!tplRes.success) {
-          console.warn('[Client Funnel Notify] WhatsApp template fallback:', tplRes.error)
-        }
+        console.log('[Client Funnel Notify] WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'template',
+          templateName: tpl.name,
+          success: tplRes.success,
+          messageId: (tplRes as any)?.data?.messages?.[0]?.id || null,
+          error: tplRes.success ? null : tplRes.error,
+        })
       }
 
       if (!sentViaTemplate) {
@@ -282,9 +351,14 @@ export async function notifyOwnerNewClientFunnel(params: {
           to: ownerWhatsApp,
           text: lines.join('\n'),
         })
-        if (!waRes.success) {
-          console.warn('[Client Funnel Notify] WhatsApp alert warning:', waRes.error)
-        }
+        console.log('[Client Funnel Notify] WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'text',
+          templateName: null,
+          success: waRes.success,
+          messageId: (waRes as any)?.data?.messages?.[0]?.id || null,
+          error: waRes.success ? null : waRes.error,
+        })
       }
     } catch (err: any) {
       console.warn('[Client Funnel Notify] WhatsApp alert exception:', err?.message || err)
@@ -466,7 +540,7 @@ export async function sendConsultationReminderNotifications(params: {
   const rescheduleUrl = params.rescheduleToken
     ? `https://www.cillah.dev/reschedule/${params.rescheduleToken}`
     : null
-  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
+  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'awuorcillah@gmail.com').trim()
   const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
   const fromAddr =
     process.env.RESEND_FROM_EMAIL || 'Cillah AI Automation <atulah@cillah.dev>'
@@ -541,13 +615,18 @@ export async function sendConsultationReminderNotifications(params: {
           ),
         })
         sentViaTemplate = tplRes.success
-        if (!tplRes.success) {
-          console.warn('[Reminder Notify] Client template fallback:', tplRes.error)
-        }
+        console.log('[Reminder Notify] Client WhatsApp send:', {
+          to: params.clientPhone,
+          method: 'template',
+          templateName: clientTpl.name,
+          success: tplRes.success,
+          messageId: (tplRes as any)?.data?.messages?.[0]?.id || null,
+          error: tplRes.success ? null : tplRes.error,
+        })
       }
 
       if (!sentViaTemplate) {
-        await sendWhatsAppTextMessage({
+        const waRes = await sendWhatsAppTextMessage({
           to: params.clientPhone,
           text: [
             `⏰ *Reminder (${label})*`,
@@ -561,6 +640,14 @@ export async function sendConsultationReminderNotifications(params: {
           ]
             .filter((l): l is string => l !== null)
             .join('\n'),
+        })
+        console.log('[Reminder Notify] Client WhatsApp send:', {
+          to: params.clientPhone,
+          method: 'text',
+          templateName: null,
+          success: waRes.success,
+          messageId: (waRes as any)?.data?.messages?.[0]?.id || null,
+          error: waRes.success ? null : waRes.error,
         })
       }
     } catch (err: any) {
@@ -589,13 +676,18 @@ export async function sendConsultationReminderNotifications(params: {
           ),
         })
         sentViaTemplate = tplRes.success
-        if (!tplRes.success) {
-          console.warn('[Reminder Notify] Owner template fallback:', tplRes.error)
-        }
+        console.log('[Reminder Notify] Owner WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'template',
+          templateName: ownerTpl.name,
+          success: tplRes.success,
+          messageId: (tplRes as any)?.data?.messages?.[0]?.id || null,
+          error: tplRes.success ? null : tplRes.error,
+        })
       }
 
       if (!sentViaTemplate) {
-        await sendWhatsAppTextMessage({
+        const waRes = await sendWhatsAppTextMessage({
           to: ownerWhatsApp,
           text: [
             `⏰ *[CONSULTATION REMINDER — ${params.windowType.toUpperCase()}]*`,
@@ -609,6 +701,14 @@ export async function sendConsultationReminderNotifications(params: {
             .filter((l): l is string => l !== null)
             .join('\n'),
         })
+        console.log('[Reminder Notify] Owner WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'text',
+          templateName: null,
+          success: waRes.success,
+          messageId: (waRes as any)?.data?.messages?.[0]?.id || null,
+          error: waRes.success ? null : waRes.error,
+        })
       }
     } catch (err: any) {
       console.warn('[Reminder Notify] Owner WhatsApp warning:', err?.message || err)
@@ -616,20 +716,13 @@ export async function sendConsultationReminderNotifications(params: {
   }
 
   // 4. Owner Email Reminder
-  if (resendKey && ownerEmail) {
+  if (ownerEmail) {
     try {
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddr,
-          to: [ownerEmail],
-          reply_to: params.clientEmail || ownerEmail,
-          subject: `[REMINDER ${params.windowType.toUpperCase()}] ${params.title} — ${scheduledEat}`,
-          html: `<div style="font-family:Inter,Arial,sans-serif;padding:20px;background:#0f172a;color:#e2e8f0;border-radius:10px;">
+      await sendOwnerResendEmail({
+        to: ownerEmail,
+        replyTo: params.clientEmail || ownerEmail,
+        subject: `[REMINDER ${params.windowType.toUpperCase()}] ${params.title} — ${scheduledEat}`,
+        html: `<div style="font-family:Inter,Arial,sans-serif;padding:20px;background:#0f172a;color:#e2e8f0;border-radius:10px;">
             <h3 style="margin:0 0 10px;color:#f59e0b;">⏰ Consultation Reminder (${escapeHtml(label)})</h3>
             <p style="margin:4px 0;"><strong>Client:</strong> ${escapeHtml(params.clientName)}</p>
             ${
@@ -651,7 +744,6 @@ export async function sendConsultationReminderNotifications(params: {
               meetUrl
             )}" style="display:inline-block;padding:10px 16px;background:#C9A66B;color:#111111;text-decoration:none;border-radius:8px;font-weight:600;">Join Google Meet</a></p>
           </div>`,
-        }),
       })
     } catch (err: any) {
       console.warn('[Reminder Notify] Owner email warning:', err?.message || err)
@@ -703,25 +795,16 @@ export async function notifyOwnerConsultationAction(params: {
 
   const oldEat = params.oldScheduledAt ? formatEatDate(params.oldScheduledAt) : null
   const newEat = params.newScheduledAt ? formatEatDate(params.newScheduledAt) : null
-  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
+  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'awuorcillah@gmail.com').trim()
   const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
-  const fromAddr = process.env.RESEND_FROM_EMAIL || 'Cillah Notifications <atulah@cillah.dev>'
-  const resendKey = process.env.RESEND_API_KEY
 
-  if (resendKey && ownerEmail) {
+  if (ownerEmail) {
     try {
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddr,
-          to: [ownerEmail],
-          reply_to: params.clientEmail || ownerEmail,
-          subject: `[${config.tag}] ${params.clientName}`,
-          html: `<div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0f172a;color:#e2e8f0;border-radius:12px;">
+      await sendOwnerResendEmail({
+        to: ownerEmail,
+        replyTo: params.clientEmail || ownerEmail,
+        subject: `[${config.tag}] ${params.clientName}`,
+        html: `<div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0f172a;color:#e2e8f0;border-radius:12px;">
             <h2 style="margin:0 0 10px;color:${config.color};">${config.emoji} ${escapeHtml(config.tag)}</h2>
             <p style="margin:0 0 14px;color:#cbd5e1;font-size:14px;">${escapeHtml(config.summary)}</p>
             <div style="background:#1e293b;padding:14px 18px;border-radius:8px;font-size:13px;">
@@ -733,7 +816,6 @@ export async function notifyOwnerConsultationAction(params: {
               ${params.googleMeetUrl ? `<div><strong>Google Meet:</strong> ${escapeHtml(params.googleMeetUrl)}</div>` : ''}
             </div>
           </div>`,
-        }),
       })
     } catch (err: any) {
       console.warn('[Consultation Action Notify] Email warning:', err?.message || err)
@@ -774,6 +856,14 @@ export async function notifyOwnerConsultationAction(params: {
           bodyParameters: fitTemplateParams(rawParams, tpl.paramCount),
         })
         sentViaTemplate = tplRes.success
+        console.log('[Consultation Action Notify] WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'template',
+          templateName: tpl.name,
+          success: tplRes.success,
+          messageId: (tplRes as any)?.data?.messages?.[0]?.id || null,
+          error: tplRes.success ? null : tplRes.error,
+        })
       }
 
       if (!sentViaTemplate) {
@@ -788,7 +878,15 @@ export async function notifyOwnerConsultationAction(params: {
           newEat ? `🗓️ *New Time:* ${newEat}` : null,
           params.googleMeetUrl ? `🎥 *Meet:* ${params.googleMeetUrl}` : null,
         ].filter((l): l is string => l !== null)
-        await sendWhatsAppTextMessage({ to: ownerWhatsApp, text: lines.join('\n') })
+        const waRes = await sendWhatsAppTextMessage({ to: ownerWhatsApp, text: lines.join('\n') })
+        console.log('[Consultation Action Notify] WhatsApp send:', {
+          to: ownerWhatsApp,
+          method: 'text',
+          templateName: null,
+          success: waRes.success,
+          messageId: (waRes as any)?.data?.messages?.[0]?.id || null,
+          error: waRes.success ? null : waRes.error,
+        })
       }
     } catch (err: any) {
       console.warn('[Consultation Action Notify] WhatsApp warning:', err?.message || err)
