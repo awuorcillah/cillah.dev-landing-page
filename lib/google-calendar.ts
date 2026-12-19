@@ -203,7 +203,7 @@ export async function createCalendarEvent(event: {
   startDateTime: string; // ISO string with EAT offset, e.g. 2026-08-06T10:30:00+03:00
   guestEmail: string;
   meetUrl?: string;
-}): Promise<{ htmlLink: string; hangoutLink: string }> {
+}): Promise<{ htmlLink: string; hangoutLink: string; eventId: string }> {
   const token = await getGoogleAccessToken();
   const calendarId = process.env.GOOGLE_CALENDAR_ID || "awuorcillah@gmail.com";
 
@@ -259,6 +259,30 @@ export async function createCalendarEvent(event: {
 
   return {
     htmlLink: data.htmlLink || "",
-    hangoutLink: designatedMeetUrl
+    hangoutLink: designatedMeetUrl,
+    eventId: data.id || ""
   };
+}
+
+export async function deleteCalendarEvent(eventId: string): Promise<void> {
+  if (!eventId) return;
+  try {
+    const token = await getGoogleAccessToken();
+    const calendarId = process.env.GOOGLE_CALENDAR_ID || "awuorcillah@gmail.com";
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    if (!res.ok && res.status !== 204 && res.status !== 404 && res.status !== 410) {
+      const errText = await res.text().catch(() => "");
+      console.warn(`[Calendar] deleteCalendarEvent(${eventId}) returned ${res.status}:`, errText);
+    }
+  } catch (err: any) {
+    console.warn(`[Calendar] deleteCalendarEvent(${eventId}) warning:`, err?.message || err);
+  }
 }

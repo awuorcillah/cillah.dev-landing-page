@@ -1,4 +1,15 @@
-import { sendWhatsAppTextMessage } from '@/lib/whatsapp'
+import {
+  sendWhatsAppTextMessage,
+  findApprovedWhatsAppTemplate,
+  sendWhatsAppTemplateMessage,
+} from '@/lib/whatsapp'
+
+function fitTemplateParams(params: string[], count: number): string[] {
+  if (count <= 0) return []
+  const cleaned = params.map((p) => String(p ?? '').trim() || 'N/A')
+  if (cleaned.length >= count) return cleaned.slice(0, count)
+  return [...cleaned, ...Array(count - cleaned.length).fill('N/A')]
+}
 
 export type ClientFunnelCategory = 'free_audit' | 'sign_up' | 'booked_consultation'
 
@@ -206,34 +217,74 @@ export async function notifyOwnerNewClientFunnel(params: {
     }
   }
 
-  // 2. Instant WhatsApp Alert (from business bot -> owner personal number)
+  // 2. Instant WhatsApp Alert (approved Utility template first, free-form text fallback)
   if (ownerWhatsApp) {
     try {
-      const lines = [
-        `*${meta.badge}*`,
-        '',
-        `👤 *Name:* ${params.clientName}`,
-        `📧 *Email:* ${params.clientEmail}`,
-        params.clientPhone ? `📞 *Phone:* ${params.clientPhone}` : null,
-        params.companyName ? `🏢 *Company:* ${params.companyName}` : null,
-        params.sourceChannel ? `🔗 *Source:* ${params.sourceChannel}` : null,
-        params.amountLabel ? `💰 *Paid:* ${params.amountLabel}` : null,
-        params.receipt ? `🧾 *Ref:* ${params.receipt}` : null,
-        scheduledEat ? `🗓️ *When:* ${scheduledEat}` : null,
-        params.googleMeetUrl ? `🎥 *Meet:* ${params.googleMeetUrl}` : null,
-        ...(params.details && params.details.length > 0
-          ? ['', ...params.details.slice(0, 6).map((d) => `• ${d}`)]
-          : []),
-        '',
-        `CRM: https://www.cillah.dev/admin/pipeline`,
-      ].filter((line): line is string => line !== null)
+      const compactSummary = [
+        params.amountLabel ? `Paid ${params.amountLabel}` : null,
+        params.receipt ? `Ref ${params.receipt}` : null,
+        scheduledEat ? `When: ${scheduledEat}` : null,
+        ...(params.details || []).slice(0, 3),
+      ]
+        .filter(Boolean)
+        .join(' | ') || 'Check CRM for full details'
 
-      const waRes = await sendWhatsAppTextMessage({
-        to: ownerWhatsApp,
-        text: lines.join('\n'),
-      })
-      if (!waRes.success) {
-        console.warn('[Client Funnel Notify] WhatsApp alert warning:', waRes.error)
+      let sentViaTemplate = false
+      const tpl = await findApprovedWhatsAppTemplate('cillah_new_lead_alert')
+      if (tpl) {
+        const rawParams = /client name is \{\{1\}\}/i.test(tpl.bodyText)
+          ? [
+              `${params.clientName} (${meta.label})`,
+              params.clientEmail,
+              params.companyName || 'Not provided',
+              compactSummary,
+            ]
+          : [
+              meta.label,
+              params.clientName,
+              params.clientEmail,
+              params.companyName || 'Not provided',
+              compactSummary,
+            ]
+        const tplRes = await sendWhatsAppTemplateMessage({
+          to: ownerWhatsApp,
+          templateName: tpl.name,
+          language: tpl.language,
+          bodyParameters: fitTemplateParams(rawParams, tpl.paramCount),
+        })
+        sentViaTemplate = tplRes.success
+        if (!tplRes.success) {
+          console.warn('[Client Funnel Notify] WhatsApp template fallback:', tplRes.error)
+        }
+      }
+
+      if (!sentViaTemplate) {
+        const lines = [
+          `*${meta.badge}*`,
+          '',
+          `👤 *Name:* ${params.clientName}`,
+          `📧 *Email:* ${params.clientEmail}`,
+          params.clientPhone ? `📞 *Phone:* ${params.clientPhone}` : null,
+          params.companyName ? `🏢 *Company:* ${params.companyName}` : null,
+          params.sourceChannel ? `🔗 *Source:* ${params.sourceChannel}` : null,
+          params.amountLabel ? `💰 *Paid:* ${params.amountLabel}` : null,
+          params.receipt ? `🧾 *Ref:* ${params.receipt}` : null,
+          scheduledEat ? `🗓️ *When:* ${scheduledEat}` : null,
+          params.googleMeetUrl ? `🎥 *Meet:* ${params.googleMeetUrl}` : null,
+          ...(params.details && params.details.length > 0
+            ? ['', ...params.details.slice(0, 6).map((d) => `• ${d}`)]
+            : []),
+          '',
+          `CRM: https://www.cillah.dev/admin/pipeline`,
+        ].filter((line): line is string => line !== null)
+
+        const waRes = await sendWhatsAppTextMessage({
+          to: ownerWhatsApp,
+          text: lines.join('\n'),
+        })
+        if (!waRes.success) {
+          console.warn('[Client Funnel Notify] WhatsApp alert warning:', waRes.error)
+        }
       }
     } catch (err: any) {
       console.warn('[Client Funnel Notify] WhatsApp alert exception:', err?.message || err)
@@ -253,6 +304,7 @@ export async function sendConsultationClientInviteEmail(params: {
   scheduledAt: string
   googleMeetUrl: string
   receipt?: string | null
+  rescheduleToken?: string | null
   durationMinutes?: number
 }): Promise<void> {
   const resendKey = process.env.RESEND_API_KEY
@@ -264,6 +316,9 @@ export async function sendConsultationClientInviteEmail(params: {
     const endDt = new Date(startDt.getTime() + durationMinutes * 60 * 1000)
     const nowDt = new Date()
     const scheduledEat = formatEatDate(params.scheduledAt)
+    const rescheduleUrl = params.rescheduleToken
+      ? `https://www.cillah.dev/reschedule/${params.rescheduleToken}`
+      : null
     const title = `1-on-1 AI Strategy & Architecture Call — Cillah AI Automation`
     const plainDescription = [
       `Hi ${params.clientName},`,
@@ -271,6 +326,7 @@ export async function sendConsultationClientInviteEmail(params: {
       params.companyName ? `Company: ${params.companyName}` : null,
       params.receipt ? `Payment Ref: ${params.receipt}` : null,
       `Google Meet Link: ${params.googleMeetUrl}`,
+      rescheduleUrl ? `Reschedule: ${rescheduleUrl}` : null,
     ]
       .filter(Boolean)
       .join('\n')
@@ -347,7 +403,13 @@ export async function sendConsultationClientInviteEmail(params: {
           )}" style="display:inline-block;margin-bottom:10px;padding:11px 20px;background:#292524;color:#f5f5f4;text-decoration:none;border-radius:8px;font-weight:600;font-size:14px;">Add to Google Calendar</a>
         </div>
         <p style="margin:18px 0 0;color:#a8a29e;font-size:12px;">
-          Need to reschedule? Simply reply to this email or reach us at atulah@cillah.dev.
+          ${
+            rescheduleUrl
+              ? `Need to reschedule? <a href="${escapeHtml(
+                  rescheduleUrl
+                )}" style="color:#C9A66B;">Click here to pick a new date and time</a> (no extra payment required), or reply to this email.`
+              : `Need to reschedule? Simply reply to this email or reach us at atulah@cillah.dev.`
+          }
         </p>
       </div>
     `
@@ -395,11 +457,15 @@ export async function sendConsultationReminderNotifications(params: {
   title: string
   scheduledAt: string
   googleMeetUrl?: string | null
+  rescheduleToken?: string | null
 }): Promise<void> {
   const label = params.windowType === '24h' ? 'Tomorrow (24h Reminder)' : 'Starting in ~1 Hour'
   const scheduledEat = formatEatDate(params.scheduledAt)
   const meetUrl =
     params.googleMeetUrl || process.env.GOOGLE_MEET_URL || 'https://meet.google.com/iko-pnsd-mvq'
+  const rescheduleUrl = params.rescheduleToken
+    ? `https://www.cillah.dev/reschedule/${params.rescheduleToken}`
+    : null
   const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
   const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
   const fromAddr =
@@ -426,6 +492,13 @@ export async function sendConsultationReminderNotifications(params: {
           <a href="${escapeHtml(
             meetUrl
           )}" style="display:inline-block;padding:11px 20px;background:#C9A66B;color:#111111;text-decoration:none;border-radius:8px;font-weight:600;font-size:14px;">Join Google Meet</a>
+          ${
+            rescheduleUrl
+              ? `<p style="margin:16px 0 0;color:#a8a29e;font-size:12px;">Need to change the time? <a href="${escapeHtml(
+                  rescheduleUrl
+                )}" style="color:#C9A66B;">Click here to select a new date and time</a> (no extra payment required).</p>`
+              : ''
+          }
         </div>
       `
       await fetch('https://api.resend.com/emails', {
@@ -447,43 +520,96 @@ export async function sendConsultationReminderNotifications(params: {
     }
   }
 
-  // 2. Client Best-Effort WhatsApp Reminder
+  // 2. Client WhatsApp Reminder (approved Utility template with Quick Reply buttons first, text fallback)
   if (params.clientPhone) {
     try {
-      await sendWhatsAppTextMessage({
-        to: params.clientPhone,
-        text: [
-          `⏰ *Reminder (${label})*`,
-          `Hi ${params.clientName}, your 1-on-1 AI Strategy Call with Cillah AI Automation is coming up:`,
-          ``,
-          `🗓️ *When:* ${scheduledEat}`,
-          `🎥 *Google Meet:* ${meetUrl}`,
-          ``,
-          `See you soon!`,
-        ].join('\n'),
-      })
+      let sentViaTemplate = false
+      const clientTpl = await findApprovedWhatsAppTemplate('cillah_consultation_reminder_client')
+      if (clientTpl) {
+        const tplRes = await sendWhatsAppTemplateMessage({
+          to: params.clientPhone,
+          templateName: clientTpl.name,
+          language: clientTpl.language,
+          bodyParameters: fitTemplateParams(
+            [
+              params.clientName,
+              params.windowType === '24h' ? 'in 24 hours' : 'in 1 hour',
+              scheduledEat,
+              meetUrl,
+            ],
+            clientTpl.paramCount
+          ),
+        })
+        sentViaTemplate = tplRes.success
+        if (!tplRes.success) {
+          console.warn('[Reminder Notify] Client template fallback:', tplRes.error)
+        }
+      }
+
+      if (!sentViaTemplate) {
+        await sendWhatsAppTextMessage({
+          to: params.clientPhone,
+          text: [
+            `⏰ *Reminder (${label})*`,
+            `Hi ${params.clientName}, your 1-on-1 AI Strategy Call with Cillah AI Automation is coming up:`,
+            ``,
+            `🗓️ *When:* ${scheduledEat}`,
+            `🎥 *Google Meet:* ${meetUrl}`,
+            rescheduleUrl ? `🔁 *Need to reschedule?* ${rescheduleUrl}` : null,
+            ``,
+            `See you soon!`,
+          ]
+            .filter((l): l is string => l !== null)
+            .join('\n'),
+        })
+      }
     } catch (err: any) {
       console.warn('[Reminder Notify] Client WhatsApp warning:', err?.message || err)
     }
   }
 
-  // 3. Owner WhatsApp Reminder
+  // 3. Owner WhatsApp Reminder (approved Utility template first, text fallback)
   if (ownerWhatsApp) {
     try {
-      await sendWhatsAppTextMessage({
-        to: ownerWhatsApp,
-        text: [
-          `⏰ *[CONSULTATION REMINDER — ${params.windowType.toUpperCase()}]*`,
-          ``,
-          `👤 *Client:* ${params.clientName}`,
-          params.clientEmail ? `📧 *Email:* ${params.clientEmail}` : null,
-          params.clientPhone ? `📞 *Phone:* ${params.clientPhone}` : null,
-          `🗓️ *When:* ${scheduledEat}`,
-          `🎥 *Meet:* ${meetUrl}`,
-        ]
-          .filter((l): l is string => l !== null)
-          .join('\n'),
-      })
+      let sentViaTemplate = false
+      const ownerTpl = await findApprovedWhatsAppTemplate('cillah_consultation_reminder_owner')
+      if (ownerTpl) {
+        const tplRes = await sendWhatsAppTemplateMessage({
+          to: ownerWhatsApp,
+          templateName: ownerTpl.name,
+          language: ownerTpl.language,
+          bodyParameters: fitTemplateParams(
+            [
+              params.windowType === '24h' ? '24-hour' : '1-hour',
+              params.clientName,
+              scheduledEat,
+              meetUrl,
+            ],
+            ownerTpl.paramCount
+          ),
+        })
+        sentViaTemplate = tplRes.success
+        if (!tplRes.success) {
+          console.warn('[Reminder Notify] Owner template fallback:', tplRes.error)
+        }
+      }
+
+      if (!sentViaTemplate) {
+        await sendWhatsAppTextMessage({
+          to: ownerWhatsApp,
+          text: [
+            `⏰ *[CONSULTATION REMINDER — ${params.windowType.toUpperCase()}]*`,
+            ``,
+            `👤 *Client:* ${params.clientName}`,
+            params.clientEmail ? `📧 *Email:* ${params.clientEmail}` : null,
+            params.clientPhone ? `📞 *Phone:* ${params.clientPhone}` : null,
+            `🗓️ *When:* ${scheduledEat}`,
+            `🎥 *Meet:* ${meetUrl}`,
+          ]
+            .filter((l): l is string => l !== null)
+            .join('\n'),
+        })
+      }
     } catch (err: any) {
       console.warn('[Reminder Notify] Owner WhatsApp warning:', err?.message || err)
     }
@@ -529,6 +655,143 @@ export async function sendConsultationReminderNotifications(params: {
       })
     } catch (err: any) {
       console.warn('[Reminder Notify] Owner email warning:', err?.message || err)
+    }
+  }
+}
+
+/**
+ * Notifies the owner via Email + WhatsApp whenever a client taps Confirmed, Reschedule, or Cancel
+ * on WhatsApp or finishes picking a new slot on `/reschedule/[token]`. Never throws.
+ */
+export async function notifyOwnerConsultationAction(params: {
+  action: 'confirmed' | 'reschedule_requested' | 'rescheduled' | 'cancelled'
+  clientName: string
+  clientEmail?: string | null
+  clientPhone?: string | null
+  oldScheduledAt?: string | null
+  newScheduledAt?: string | null
+  googleMeetUrl?: string | null
+}): Promise<void> {
+  const config =
+    params.action === 'confirmed'
+      ? {
+          tag: 'CONSULTATION CONFIRMED',
+          emoji: '✅',
+          color: '#10b981',
+          summary: 'Client confirmed attendance via WhatsApp.',
+        }
+      : params.action === 'reschedule_requested'
+      ? {
+          tag: 'RESCHEDULE REQUESTED',
+          emoji: '🔁',
+          color: '#f59e0b',
+          summary: 'Client tapped Reschedule on WhatsApp and was sent their private booking link.',
+        }
+      : params.action === 'rescheduled'
+      ? {
+          tag: 'CONSULTATION RESCHEDULED',
+          emoji: '📅',
+          color: '#38bdf8',
+          summary: 'Client selected a new date and time. Calendar & reminders updated automatically.',
+        }
+      : {
+          tag: 'CONSULTATION CANCELLED',
+          emoji: '❌',
+          color: '#f87171',
+          summary: 'Client cancelled their consultation. Calendar slot has been re-opened.',
+        }
+
+  const oldEat = params.oldScheduledAt ? formatEatDate(params.oldScheduledAt) : null
+  const newEat = params.newScheduledAt ? formatEatDate(params.newScheduledAt) : null
+  const ownerEmail = (process.env.OWNER_ALERT_EMAIL || 'atulah@cillah.dev').trim()
+  const ownerWhatsApp = (process.env.OWNER_WHATSAPP_PHONE || '254794357912').trim()
+  const fromAddr = process.env.RESEND_FROM_EMAIL || 'Cillah Notifications <atulah@cillah.dev>'
+  const resendKey = process.env.RESEND_API_KEY
+
+  if (resendKey && ownerEmail) {
+    try {
+      await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [ownerEmail],
+          reply_to: params.clientEmail || ownerEmail,
+          subject: `[${config.tag}] ${params.clientName}`,
+          html: `<div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#0f172a;color:#e2e8f0;border-radius:12px;">
+            <h2 style="margin:0 0 10px;color:${config.color};">${config.emoji} ${escapeHtml(config.tag)}</h2>
+            <p style="margin:0 0 14px;color:#cbd5e1;font-size:14px;">${escapeHtml(config.summary)}</p>
+            <div style="background:#1e293b;padding:14px 18px;border-radius:8px;font-size:13px;">
+              <div><strong>Client:</strong> ${escapeHtml(params.clientName)}</div>
+              ${params.clientEmail ? `<div><strong>Email:</strong> ${escapeHtml(params.clientEmail)}</div>` : ''}
+              ${params.clientPhone ? `<div><strong>Phone:</strong> ${escapeHtml(params.clientPhone)}</div>` : ''}
+              ${oldEat ? `<div><strong>Previous Time:</strong> ${escapeHtml(oldEat)}</div>` : ''}
+              ${newEat ? `<div><strong>New Time:</strong> ${escapeHtml(newEat)}</div>` : ''}
+              ${params.googleMeetUrl ? `<div><strong>Google Meet:</strong> ${escapeHtml(params.googleMeetUrl)}</div>` : ''}
+            </div>
+          </div>`,
+        }),
+      })
+    } catch (err: any) {
+      console.warn('[Consultation Action Notify] Email warning:', err?.message || err)
+    }
+  }
+
+  if (ownerWhatsApp) {
+    try {
+      const compactSummary = [
+        config.summary,
+        oldEat ? `Previous: ${oldEat}` : null,
+        newEat ? `New: ${newEat}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+
+      let sentViaTemplate = false
+      const tpl = await findApprovedWhatsAppTemplate('cillah_new_lead_alert')
+      if (tpl) {
+        const rawParams = /client name is \{\{1\}\}/i.test(tpl.bodyText)
+          ? [
+              `${params.clientName} (${config.tag})`,
+              params.clientEmail || params.clientPhone || 'N/A',
+              'Existing Consultation',
+              compactSummary,
+            ]
+          : [
+              config.tag,
+              params.clientName,
+              params.clientEmail || params.clientPhone || 'N/A',
+              'Existing Consultation',
+              compactSummary,
+            ]
+        const tplRes = await sendWhatsAppTemplateMessage({
+          to: ownerWhatsApp,
+          templateName: tpl.name,
+          language: tpl.language,
+          bodyParameters: fitTemplateParams(rawParams, tpl.paramCount),
+        })
+        sentViaTemplate = tplRes.success
+      }
+
+      if (!sentViaTemplate) {
+        const lines = [
+          `${config.emoji} *[${config.tag}]*`,
+          config.summary,
+          '',
+          `👤 *Client:* ${params.clientName}`,
+          params.clientEmail ? `📧 *Email:* ${params.clientEmail}` : null,
+          params.clientPhone ? `📞 *Phone:* ${params.clientPhone}` : null,
+          oldEat ? `🕒 *Previous:* ${oldEat}` : null,
+          newEat ? `🗓️ *New Time:* ${newEat}` : null,
+          params.googleMeetUrl ? `🎥 *Meet:* ${params.googleMeetUrl}` : null,
+        ].filter((l): l is string => l !== null)
+        await sendWhatsAppTextMessage({ to: ownerWhatsApp, text: lines.join('\n') })
+      }
+    } catch (err: any) {
+      console.warn('[Consultation Action Notify] WhatsApp warning:', err?.message || err)
     }
   }
 }

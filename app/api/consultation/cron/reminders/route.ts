@@ -27,7 +27,7 @@ async function runConsultationReminders() {
   const { data: appointments, error } = await db
     .from('appointments')
     .select(
-      'id, lead_id, title, scheduled_at, meeting_link, client_name, client_email, client_phone, reminder_24h_sent_at, reminder_1h_sent_at'
+      'id, lead_id, title, scheduled_at, meeting_link, client_name, client_email, client_phone, reschedule_token, reminder_24h_sent_at, reminder_1h_sent_at'
     )
     .eq('status', 'upcoming')
     .gt('scheduled_at', nowIso)
@@ -98,6 +98,7 @@ async function runConsultationReminders() {
           title: apt.title || '1-on-1 AI Strategy Call',
           scheduledAt: apt.scheduled_at,
           googleMeetUrl: apt.meeting_link || null,
+          rescheduleToken: apt.reschedule_token || null,
         })
         sent24h += 1
       }
@@ -121,6 +122,7 @@ async function runConsultationReminders() {
           title: apt.title || '1-on-1 AI Strategy Call',
           scheduledAt: apt.scheduled_at,
           googleMeetUrl: apt.meeting_link || null,
+          rescheduleToken: apt.reschedule_token || null,
         })
         sent1h += 1
       }

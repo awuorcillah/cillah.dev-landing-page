@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import { createClient } from "@supabase/supabase-js"
 import { createCalendarEvent } from "@/lib/google-calendar"
 import { CONSULTATION_PRICE_DISPLAY } from "@/lib/consultation-price"
@@ -118,9 +119,11 @@ export async function finalizeConfirmedConsultation(
     claimedRow.amount_usd
   ).toLocaleString("en-US")} USD`
 
-  // 1. Create Google Calendar event on atulah@cillah.dev
+  // 1. Create Google Calendar event on awuorcillah@gmail.com
   let calendarEventUrl = ""
   let googleMeetUrl = ""
+  let googleCalendarEventId: string | null = null
+  const rescheduleToken = crypto.randomBytes(18).toString("base64url")
 
   if (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY) {
     try {
@@ -144,6 +147,7 @@ export async function finalizeConfirmedConsultation(
       })
       calendarEventUrl = calResult.htmlLink
       googleMeetUrl = calResult.hangoutLink
+      googleCalendarEventId = calResult.eventId || null
     } catch (calErr: any) {
       console.error("[Consultation Confirm] Google Calendar error:", calErr.message)
     }
@@ -283,6 +287,9 @@ export async function finalizeConfirmedConsultation(
           client_name: fullName,
           client_email: cleanEmail,
           client_phone: cleanPhone || null,
+          reschedule_token: rescheduleToken,
+          google_calendar_event_id: googleCalendarEventId,
+          client_confirmation_status: "pending",
           title: `1-on-1 AI Strategy Call: ${fullName}`,
           description: `Agency: ${agencyName || "N/A"} | Ref: ${receipt} | Focus: ${bottlenecks || "N/A"}`,
           scheduled_at: scheduledAt,
@@ -351,6 +358,7 @@ export async function finalizeConfirmedConsultation(
       scheduledAt,
       googleMeetUrl,
       receipt: receipt || null,
+      rescheduleToken,
     }),
   ])
 

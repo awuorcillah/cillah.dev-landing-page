@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import { createCalendarEvent } from "@/lib/google-calendar"
@@ -150,9 +151,11 @@ export async function POST(request: Request) {
     const scheduledAt = claimedRow.scheduled_at
     const priceLabel = `KES ${Number(claimedRow.amount_kes).toLocaleString("en-US")} / $${Number(claimedRow.amount_usd).toLocaleString("en-US")} USD`
 
-    // 1. Create Google Calendar event on atulah@cillah.dev
+    // 1. Create Google Calendar event on awuorcillah@gmail.com
     let calendarEventUrl = ""
     let googleMeetUrl = ""
+    let googleCalendarEventId: string | null = null
+    const rescheduleToken = crypto.randomBytes(18).toString("base64url")
 
     if (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY) {
       try {
@@ -176,6 +179,7 @@ export async function POST(request: Request) {
         })
         calendarEventUrl = calResult.htmlLink
         googleMeetUrl = calResult.hangoutLink
+        googleCalendarEventId = calResult.eventId || null
       } catch (calErr: any) {
         console.error("[Mpesa Callback] Google Calendar error:", calErr.message)
       }
@@ -272,6 +276,9 @@ export async function POST(request: Request) {
           client_name: fullName,
           client_email: cleanEmail,
           client_phone: cleanPhone || null,
+          reschedule_token: rescheduleToken,
+          google_calendar_event_id: googleCalendarEventId,
+          client_confirmation_status: "pending",
           title: `1-on-1 AI Strategy Call: ${fullName}`,
           description: `Agency: ${agencyName || "N/A"} | Receipt: ${mpesaReceipt} | Focus: ${bottlenecks || "N/A"}`,
           scheduled_at: scheduledAt,
@@ -333,6 +340,7 @@ export async function POST(request: Request) {
         scheduledAt,
         googleMeetUrl,
         receipt: mpesaReceipt || null,
+        rescheduleToken,
       }),
     ])
 
