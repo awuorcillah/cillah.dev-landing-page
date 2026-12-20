@@ -48,6 +48,8 @@ import {
   Mail,
   Menu,
   Bookmark,
+  MessageCircle,
+  MessageSquare,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
@@ -545,6 +547,7 @@ export default function MarketingInboxView({
   const [emailFolderByCol, setEmailFolderByCol] = useState<Record<string, EmailFolderKey>>({})
   const [emailMenuOpenCol, setEmailMenuOpenCol] = useState<string | null>(null)
   const [togglingStarId, setTogglingStarId] = useState<string | null>(null)
+  const [socialTabByCol, setSocialTabByCol] = useState<Record<string, 'dm' | 'comment'>>({})
 
   // Emoji reactions, quote replies, and non-WhatsApp emoji picker state
   const [replyingToMsg, setReplyingToMsg] = useState<InboxMessageRecord | null>(null)
@@ -1665,60 +1668,6 @@ export default function MarketingInboxView({
                     },
                   ]
                 }
-                if (ch === 'instagram') {
-                  return [
-                    {
-                      key: 'instagram:dm',
-                      channel: 'instagram',
-                      label: 'Instagram DMs',
-                      mode: 'dm',
-                      meta: baseMeta,
-                    },
-                    {
-                      key: 'instagram:comment',
-                      channel: 'instagram',
-                      label: 'Instagram Comments',
-                      mode: 'comment',
-                      meta: {
-                        ...baseMeta,
-                        dot: 'bg-fuchsia-400',
-                        headerBg: 'bg-fuchsia-500/12',
-                        headerBorder: 'border-fuchsia-500/40',
-                        headerText: 'text-fuchsia-300',
-                        columnBorder: 'border-fuchsia-500/25',
-                        cardHover: 'hover:border-fuchsia-400/55',
-                        countPill: 'bg-fuchsia-500/20 text-fuchsia-200',
-                      },
-                    },
-                  ]
-                }
-                if (ch === 'facebook') {
-                  return [
-                    {
-                      key: 'facebook:dm',
-                      channel: 'facebook',
-                      label: 'Facebook DMs',
-                      mode: 'dm',
-                      meta: baseMeta,
-                    },
-                    {
-                      key: 'facebook:comment',
-                      channel: 'facebook',
-                      label: 'Facebook Comments',
-                      mode: 'comment',
-                      meta: {
-                        ...baseMeta,
-                        dot: 'bg-sky-400',
-                        headerBg: 'bg-sky-500/12',
-                        headerBorder: 'border-sky-500/40',
-                        headerText: 'text-sky-300',
-                        columnBorder: 'border-sky-500/25',
-                        cardHover: 'hover:border-sky-400/55',
-                        countPill: 'bg-sky-500/20 text-sky-200',
-                      },
-                    },
-                  ]
-                }
                 return [
                   {
                     key: ch,
@@ -1740,6 +1689,7 @@ export default function MarketingInboxView({
                 allChannelAccounts.map((a) => String(a.account_id))
               )
               const isEmailCol = ch === 'gmail' || ch === 'outlook'
+              const isSocialSplitCol = ch === 'instagram' || ch === 'facebook'
               const allColThreads = sortThreadsWithPinnedFirst(
                 timeFilteredThreads.filter((t) => {
                   if (t.channel !== ch) return false
@@ -1761,9 +1711,36 @@ export default function MarketingInboxView({
               )
               const activeEmailFolder: EmailFolderKey = emailFolderByCol[col.key] || 'primary'
               const isEmailMenuOpen = emailMenuOpenCol === col.key
+              const activeSocialTab: 'dm' | 'comment' = socialTabByCol[col.key] || 'dm'
+              const socialTabStats = isSocialSplitCol
+                ? (() => {
+                    const dmThreads = allColThreads.filter((t) => t.thread_type !== 'comment')
+                    const commentThreads = allColThreads.filter((t) => t.thread_type === 'comment')
+                    const dmUnread = dmThreads.reduce(
+                      (sum, t) => sum + Number(t.unread_count || 0),
+                      0
+                    )
+                    const commentUnread = commentThreads.reduce(
+                      (sum, t) => sum + Number(t.unread_count || 0),
+                      0
+                    )
+                    return {
+                      dmThreads,
+                      commentThreads,
+                      dmCount: dmThreads.length,
+                      commentCount: commentThreads.length,
+                      dmUnread,
+                      commentUnread,
+                    }
+                  })()
+                : null
               const colThreads = isEmailCol
                 ? allColThreads.filter((t) => matchesEmailFolder(t, activeEmailFolder))
-                : allColThreads
+                : isSocialSplitCol && socialTabStats
+                  ? activeSocialTab === 'comment'
+                    ? socialTabStats.commentThreads
+                    : socialTabStats.dmThreads
+                  : allColThreads
 
               const emailFolderStats = isEmailCol
                 ? (() => {
@@ -1875,6 +1852,70 @@ export default function MarketingInboxView({
                       </span>
                     </div>
                   </div>
+
+                  {/* Two-header tabs (DMs / Comments) for Instagram & Facebook */}
+                  {isSocialSplitCol && socialTabStats && (
+                    <div className="grid grid-cols-2 gap-1.5 px-2.5 py-2 border-b border-white/[0.08] bg-[#0B0F1A]">
+                      {(
+                        [
+                          {
+                            key: 'dm' as const,
+                            label: 'DMs',
+                            Icon: MessageCircle,
+                            count: socialTabStats.dmCount,
+                            unread: socialTabStats.dmUnread,
+                            activeClass:
+                              ch === 'instagram'
+                                ? 'bg-pink-500/20 border-pink-400/55 text-pink-200'
+                                : 'bg-blue-500/20 border-blue-400/55 text-blue-200',
+                          },
+                          {
+                            key: 'comment' as const,
+                            label: 'Comments',
+                            Icon: MessageSquare,
+                            count: socialTabStats.commentCount,
+                            unread: socialTabStats.commentUnread,
+                            activeClass:
+                              ch === 'instagram'
+                                ? 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-200'
+                                : 'bg-sky-500/20 border-sky-400/55 text-sky-200',
+                          },
+                        ] as const
+                      ).map(({ key, label, Icon, count, unread, activeClass }) => {
+                        const active = activeSocialTab === key
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() =>
+                              setSocialTabByCol((prev) => ({ ...prev, [col.key]: key }))
+                            }
+                            aria-pressed={active}
+                            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                              active
+                                ? activeClass
+                                : 'bg-[#090B12] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/20'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{label}</span>
+                            <span
+                              className={`px-1.5 py-0.2 rounded-full text-[9px] font-black tabular-nums ${
+                                active ? 'bg-white/15 text-current' : 'bg-white/[0.06] text-slate-300'
+                              }`}
+                            >
+                              {count}
+                            </span>
+                            {unread > 0 && (
+                              <span className="px-1.5 py-0.2 rounded-full bg-[#C9A66B] text-[#090B12] text-[9px] font-black tabular-nums">
+                                {unread}
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
 
                   {/* Gmail-style folder bar & slide-down drawer menu for Gmail / Outlook */}
                   {isEmailCol && emailFolderStats && (
@@ -2091,9 +2132,13 @@ export default function MarketingInboxView({
                         <p className="text-xs font-bold text-slate-300">
                           {isEmailCol
                             ? `No emails in ${getEmailFolderLabel(activeEmailFolder)}`
-                            : timeRange === 'today'
-                              ? `No ${col.label} today`
-                              : `No ${col.label} yet`}
+                            : isSocialSplitCol
+                              ? `No ${col.label} ${activeSocialTab === 'dm' ? 'DMs' : 'Comments'} ${
+                                  timeRange === 'today' ? 'today' : 'yet'
+                                }`
+                              : timeRange === 'today'
+                                ? `No ${col.label} today`
+                                : `No ${col.label} yet`}
                         </p>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
                           {isEmailCol && colAccounts.length > 0
