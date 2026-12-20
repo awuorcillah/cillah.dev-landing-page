@@ -1716,21 +1716,11 @@ export default function MarketingInboxView({
                 ? (() => {
                     const dmThreads = allColThreads.filter((t) => t.thread_type !== 'comment')
                     const commentThreads = allColThreads.filter((t) => t.thread_type === 'comment')
-                    const dmUnread = dmThreads.reduce(
-                      (sum, t) => sum + Number(t.unread_count || 0),
-                      0
-                    )
-                    const commentUnread = commentThreads.reduce(
-                      (sum, t) => sum + Number(t.unread_count || 0),
-                      0
-                    )
                     return {
                       dmThreads,
                       commentThreads,
                       dmCount: dmThreads.length,
                       commentCount: commentThreads.length,
-                      dmUnread,
-                      commentUnread,
                     }
                   })()
                 : null
@@ -1841,16 +1831,18 @@ export default function MarketingInboxView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {unreadInCol > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
-                          {unreadInCol} new
+                    {!isSocialSplitCol && !isEmailCol && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {unreadInCol > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
+                            {unreadInCol} new
+                          </span>
+                        )}
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${meta.countPill}`}>
+                          {colThreads.length}
                         </span>
-                      )}
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${meta.countPill}`}>
-                        {colThreads.length}
-                      </span>
-                    </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Two-header tabs (DMs / Comments) for Instagram & Facebook */}
@@ -1863,7 +1855,6 @@ export default function MarketingInboxView({
                             label: 'DMs',
                             Icon: MessageCircle,
                             count: socialTabStats.dmCount,
-                            unread: socialTabStats.dmUnread,
                             activeClass:
                               ch === 'instagram'
                                 ? 'bg-pink-500/20 border-pink-400/55 text-pink-200'
@@ -1874,14 +1865,13 @@ export default function MarketingInboxView({
                             label: 'Comments',
                             Icon: MessageSquare,
                             count: socialTabStats.commentCount,
-                            unread: socialTabStats.commentUnread,
                             activeClass:
                               ch === 'instagram'
                                 ? 'bg-fuchsia-500/20 border-fuchsia-400/55 text-fuchsia-200'
                                 : 'bg-sky-500/20 border-sky-400/55 text-sky-200',
                           },
                         ] as const
-                      ).map(({ key, label, Icon, count, unread, activeClass }) => {
+                      ).map(({ key, label, Icon, count, activeClass }) => {
                         const active = activeSocialTab === key
                         return (
                           <button
@@ -1906,11 +1896,6 @@ export default function MarketingInboxView({
                             >
                               {count}
                             </span>
-                            {unread > 0 && (
-                              <span className="px-1.5 py-0.2 rounded-full bg-[#C9A66B] text-[#090B12] text-[9px] font-black tabular-nums">
-                                {unread}
-                              </span>
-                            )}
                           </button>
                         )
                       })}
