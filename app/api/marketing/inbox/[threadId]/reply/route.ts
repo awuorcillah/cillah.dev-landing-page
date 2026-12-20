@@ -1,6 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { resolveMarketingAuth, getServiceRoleClient } from '@/lib/marketing-auth'
-import { dispatchInboxReply, type InboxThreadRecord } from '@/lib/social-inbox'
+import {
+  dispatchInboxReply,
+  type InboxReplyAttachment,
+  type InboxThreadRecord,
+} from '@/lib/social-inbox'
+
+function formatAttachmentFallbackBody(attachment: InboxReplyAttachment): string {
+  switch (attachment.type) {
+    case 'image':
+      return attachment.caption?.trim() || '[Image]'
+    case 'video':
+      return attachment.caption?.trim() || '[Video]'
+    case 'audio':
+      return '[Voice note]'
+    case 'document':
+      return attachment.caption?.trim() || `[Document: ${attachment.filename || 'file'}]`
+    case 'sticker':
+      return '[Sticker]'
+    case 'location':
+      return `📍 ${attachment.name || attachment.address || `${attachment.latitude}, ${attachment.longitude}`}`
+    case 'contact':
+      return `👤 ${attachment.name} — ${attachment.phone}`
+    case 'poll':
+      return `📊 Poll: ${attachment.question}`
+    case 'event':
+      return `📅 Event: ${attachment.title}${attachment.date ? ` (${attachment.date}${attachment.time ? ` ${attachment.time}` : ''})` : ''}`
+    case 'catalogue':
+      return `🛍️ ${attachment.title}${attachment.price ? ` — ${attachment.price}` : ''}`
+  }
+}
 
 export async function POST(
   request: NextRequest,
@@ -10,11 +39,24 @@ export async function POST(
     const { threadId } = await routeContext.params
     const body = await request.json().catch(() => ({}))
     const orgSlug = String(body.organization_slug || 'cillah-dev')
-    const replyText = String(body.text || '').trim()
+    const rawText = String(body.text || '').trim()
+    const attachment = (body.attachment || null) as InboxReplyAttachment | null
+    const replyToMessageId = body.reply_to_message_id ? String(body.reply_to_message_id) : null
+    const replyToExternalMessageId = body.reply_to_external_message_id
+      ? String(body.reply_to_external_message_id)
+      : null
+    const replyToPreview = body.reply_to_preview
+      ? {
+          sender_name: String(body.reply_to_preview.sender_name || ''),
+          body: String(body.reply_to_preview.body || '').slice(0, 180),
+        }
+      : null
 
-    if (!replyText) {
+    if (!rawText && !attachment) {
       return NextResponse.json({ error: 'Message text cannot be empty.' }, { status: 400 })
     }
+
+    const replyText = rawText || (attachment ? formatAttachmentFallbackBody(attachment) : '')
 
     const { context, supabase, error, status } = await resolveMarketingAuth(orgSlug)
     if (!context) {
@@ -40,12 +82,23 @@ export async function POST(
       return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 })
     }
 
-    const dispatch = await dispatchInboxReply(db, thread as InboxThreadRecord, replyText, {
+    const dispatch = await dispatchInboxReply(db, thread as InboxThreadRecord, rawText || replyText, {
       isHumanAgent: true,
+      attachment,
+      replyToExternalMessageId,
     })
     const nowIso = new Date().toISOString()
 
     const senderDisplayName = context.fullName || context.email.split('@')[0]
+    const mediaUrl =
+      attachment &&
+      (attachment.type === 'image' ||
+        attachment.type === 'video' ||
+        attachment.type === 'audio' ||
+        attachment.type === 'document' ||
+        attachment.type === 'sticker')
+        ? attachment.url
+        : null
 
     const { data: savedMsg, error: insertErr } = await db
       .from('marketing_inbox_messages')
@@ -58,6 +111,7 @@ export async function POST(
         sender_name: senderDisplayName,
         sender_id: context.userId,
         body: replyText,
+        media_url: mediaUrl,
         sent_at: nowIso,
         sent_by_email: context.email,
         delivery_status: dispatch.deliveryStatus,
@@ -70,14 +124,28 @@ export async function POST(
       return NextResponse.json({ error: insertErr.message }, { status: 500 })
     }
 
+    const existingMeta = (thread.metadata || {}) as Record<string, any>
+    const nextMessageMeta =
+      attachment || replyToMessageId || replyToPreview
+        ? {
+            ...(existingMeta.message_meta || {}),
+            [savedMsg.id]: {
+              ...(attachment ? { attachment } : {}),
+              ...(replyToMessageId ? { reply_to_message_id: replyToMessageId } : {}),
+              ...(replyToPreview ? { reply_to_preview: replyToPreview } : {}),
+            },
+          }
+        : existingMeta.message_meta
+
     // Automatically claim & tag this chat with the exact Marketing user who replied!
     const nextMetadata = {
-      ...(thread.metadata || {}),
+      ...existingMeta,
       handler_mode: 'human',
       assigned_to_name: senderDisplayName,
       last_handled_by_email: context.email,
       last_handled_by_name: senderDisplayName,
       human_requested_reason: null,
+      ...(nextMessageMeta ? { message_meta: nextMessageMeta } : {}),
     }
 
     const { data: updatedThread } = await db

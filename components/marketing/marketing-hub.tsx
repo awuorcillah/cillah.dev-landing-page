@@ -53,6 +53,10 @@ export default function MarketingHub({
   onRoleLabelResolved,
 }: MarketingHubProps) {
   const [activeAction, setActiveAction] = useState<MarketingActionTab>('post')
+  const activeActionRef = useRef<MarketingActionTab>('post')
+  useEffect(() => {
+    activeActionRef.current = activeAction
+  }, [activeAction])
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [channelDropdownOpen, setChannelDropdownOpen] = useState(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
@@ -60,25 +64,31 @@ export default function MarketingHub({
 
   const selectActionTab = useCallback(
     (nextTab: MarketingActionTab) => {
-      setActiveAction((prev) => {
-        if (typeof window !== 'undefined') {
-          try {
-            window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, nextTab)
-          } catch {}
-          const url = new URL(window.location.href)
-          url.searchParams.set('marketing_tab', nextTab)
-          if (nextTab !== 'inbox') {
-            url.searchParams.delete('thread')
-          }
-          const nextUrl = `${url.pathname}${url.search}`
-          if (prev !== nextTab && `${window.location.pathname}${window.location.search}` !== nextUrl) {
-            window.history.pushState({ marketing_tab: nextTab }, '', nextUrl)
-          } else {
-            window.history.replaceState({ marketing_tab: nextTab }, '', nextUrl)
-          }
+      const prev = activeActionRef.current
+      activeActionRef.current = nextTab
+      setActiveAction(nextTab)
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, nextTab)
+        } catch {}
+        const url = new URL(window.location.href)
+        url.searchParams.set('marketing_tab', nextTab)
+        if (nextTab !== 'inbox') {
+          url.searchParams.delete('thread')
         }
-        return nextTab
-      })
+        const nextUrl = `${url.pathname}${url.search}`
+        const mergedState = {
+          ...(window.history.state && typeof window.history.state === 'object'
+            ? window.history.state
+            : {}),
+          marketing_tab: nextTab,
+        }
+        if (prev !== nextTab && `${window.location.pathname}${window.location.search}` !== nextUrl) {
+          window.history.pushState(mergedState, '', nextUrl)
+        } else {
+          window.history.replaceState(mergedState, '', nextUrl)
+        }
+      }
     },
     [organizationSlug]
   )
@@ -90,8 +100,23 @@ export default function MarketingHub({
     const handlePopState = () => {
       const params = new URLSearchParams(window.location.search)
       const tabParam = params.get('marketing_tab') as MarketingActionTab | null
-      const resolved: MarketingActionTab =
-        tabParam && validTabs.includes(tabParam) ? tabParam : 'post'
+      const threadParam = params.get('thread')
+      let resolved: MarketingActionTab = 'post'
+      if (threadParam) {
+        resolved = 'inbox'
+      } else if (tabParam && validTabs.includes(tabParam)) {
+        resolved = tabParam
+      } else {
+        try {
+          const stored = window.sessionStorage.getItem(
+            `marketing_tab:${organizationSlug}`
+          ) as MarketingActionTab | null
+          if (stored && validTabs.includes(stored)) {
+            resolved = stored
+          }
+        } catch {}
+      }
+      activeActionRef.current = resolved
       setActiveAction(resolved)
       try {
         window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, resolved)
@@ -131,7 +156,9 @@ export default function MarketingHub({
     const oauthError = params.get('oauth_error')
 
     let resolvedTab: MarketingActionTab | null = null
-    if (tabParam && validTabs.includes(tabParam)) {
+    if (params.get('thread')) {
+      resolvedTab = 'inbox'
+    } else if (tabParam && validTabs.includes(tabParam)) {
       resolvedTab = tabParam
     } else {
       try {
@@ -145,6 +172,7 @@ export default function MarketingHub({
     }
 
     if (resolvedTab) {
+      activeActionRef.current = resolvedTab
       setActiveAction(resolvedTab)
       try {
         window.sessionStorage.setItem(`marketing_tab:${organizationSlug}`, resolvedTab)
@@ -167,7 +195,13 @@ export default function MarketingHub({
       params.delete('oauth_error')
       const cleanQuery = params.toString()
       const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}`
-      window.history.replaceState({}, '', nextUrl)
+      const mergedState = {
+        ...(window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {}),
+        ...(resolvedTab ? { marketing_tab: resolvedTab } : {}),
+      }
+      window.history.replaceState(mergedState, '', nextUrl)
     }
   }, [organizationSlug])
 

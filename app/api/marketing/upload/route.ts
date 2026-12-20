@@ -19,13 +19,23 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'text/plain',
+  'text/csv',
   'text/markdown',
   'application/x-subrip',
   'text/srt',
   'text/vtt',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/webm',
+  'audio/wav',
+  'audio/amr',
 ])
 
 function sanitizeFileName(name: string): string {
@@ -60,15 +70,20 @@ function validateFileMeta(
   }
 
   const isCaptionExt = /\.(srt|vtt)$/i.test(fileName)
+  const isAudioExt = /\.(ogg|mp3|m4a|aac|wav|webm|amr|opus)$/i.test(fileName)
+  const isDocExt = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|csv|txt|md)$/i.test(fileName)
   const isAllowed =
     ALLOWED_MIME_TYPES.has(mimeType) ||
     mimeType.startsWith('image/') ||
     mimeType.startsWith('video/') ||
-    isCaptionExt
+    mimeType.startsWith('audio/') ||
+    isCaptionExt ||
+    isAudioExt ||
+    isDocExt
 
   if (!isAllowed) {
     return {
-      error: `Unsupported file type (${mimeType}). Upload images, videos (MP4/MOV/WebM), PDF, Word, PowerPoint, SRT/VTT captions, or Markdown files.`,
+      error: `Unsupported file type (${mimeType}). Upload images, videos, audio/voice notes, PDF, Word, Excel, PowerPoint, CSV, SRT/VTT captions, or Markdown files.`,
     }
   }
   return null

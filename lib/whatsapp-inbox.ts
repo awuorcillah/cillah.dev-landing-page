@@ -82,6 +82,7 @@ export async function resolveWhatsAppOrgConnection(
   db: SupabaseClient,
   ids: { phoneNumberId?: string | null; wabaId?: string | null }
 ): Promise<{
+  matched: boolean
   orgSlug: string
   accountName: string
   displayPhone: string | null
@@ -124,6 +125,7 @@ export async function resolveWhatsAppOrgConnection(
   }
 
   return {
+    matched: Boolean(matched),
     orgSlug: String(matched?.organization_slug || 'cillah-dev'),
     accountName: String(matched?.account_name || 'WhatsApp Business'),
     displayPhone:
@@ -134,6 +136,79 @@ export async function resolveWhatsAppOrgConnection(
     aiAutoReplyEnabled: Boolean(matched?.metadata?.ai_auto_reply === true),
     ownPhoneDigits,
   }
+}
+
+async function applyWhatsAppWebhookReaction(
+  db: SupabaseClient,
+  params: {
+    orgSlug: string
+    phoneNumberId: string | null
+    peerPhone: string
+    actorId: string
+    actorName: string
+    targetExternalMsgId: string
+    emoji: string
+  }
+): Promise<boolean> {
+  const extThreadId = `wa-${params.peerPhone}`
+  const existingThread = await findExistingProfileThread(db, {
+    organization_slug: params.orgSlug,
+    channel: 'whatsapp',
+    thread_type: 'dm',
+    external_account_id: params.phoneNumberId || null,
+    external_thread_id: extThreadId,
+    contact_id: params.peerPhone,
+    contact_handle: formatPhoneHandle(params.peerPhone),
+    contact_name: params.actorName,
+  })
+  if (!existingThread?.id) return false
+
+  const { data: targetMsg } = await db
+    .from('marketing_inbox_messages')
+    .select('id')
+    .eq('thread_id', existingThread.id)
+    .eq('external_message_id', params.targetExternalMsgId)
+    .maybeSingle()
+  if (!targetMsg?.id) return false
+
+  const existingMeta = (existingThread.metadata || {}) as Record<string, any>
+  const allReactions = { ...(existingMeta.message_reactions || {}) } as Record<
+    string,
+    Array<{ emoji: string; actor_email: string; actor_name: string; updated_at: string }>
+  >
+  const currentList = Array.isArray(allReactions[targetMsg.id])
+    ? [...allReactions[targetMsg.id]]
+    : []
+  const actorKey = params.actorId.toLowerCase()
+  const filtered = currentList.filter(
+    (r) => String(r?.actor_email || '').toLowerCase() !== actorKey
+  )
+  if (params.emoji) {
+    filtered.push({
+      emoji: params.emoji,
+      actor_email: actorKey,
+      actor_name: params.actorName,
+      updated_at: new Date().toISOString(),
+    })
+  }
+  if (filtered.length > 0) {
+    allReactions[targetMsg.id] = filtered
+  } else {
+    delete allReactions[targetMsg.id]
+  }
+
+  await db
+    .from('marketing_inbox_threads')
+    .update({
+      metadata: {
+        ...existingMeta,
+        message_reactions: allReactions,
+      },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', existingThread.id)
+
+  return true
 }
 
 /**
@@ -159,6 +234,7 @@ export async function processWhatsAppWebhookPayload(
         : null
 
       const {
+        matched,
         orgSlug,
         accountName,
         displayPhone,
@@ -168,6 +244,14 @@ export async function processWhatsAppWebhookPayload(
         phoneNumberId,
         wabaId,
       })
+      if (!matched) {
+        console.info('[WhatsApp Webhook] Ignoring event for disconnected number:', {
+          phoneNumberId,
+          wabaId,
+          metaDisplayPhone,
+        })
+        continue
+      }
       const resolvedDisplayPhone = displayPhone || metaDisplayPhone
 
       // 1. Inbound customer messages
@@ -185,11 +269,25 @@ export async function processWhatsAppWebhookPayload(
         const messages: any[] = Array.isArray(value?.messages) ? value.messages : []
         for (const msg of messages) {
           if (!msg?.from) continue
+          const fromPhone = String(msg.from).trim()
+          const contactName = contactMap.get(fromPhone) || fromPhone
+
+          if (msg.type === 'reaction' && msg.reaction?.message_id) {
+            const handled = await applyWhatsAppWebhookReaction(db, {
+              orgSlug,
+              phoneNumberId: phoneNumberId || null,
+              peerPhone: fromPhone,
+              actorId: `wa-contact:${fromPhone}`,
+              actorName: contactName,
+              targetExternalMsgId: String(msg.reaction.message_id),
+              emoji: String(msg.reaction.emoji || '').trim(),
+            })
+            if (handled) continue
+          }
+
           const textBody = extractWhatsAppMessageBody(msg)
           if (!textBody) continue
 
-          const fromPhone = String(msg.from).trim()
-          const contactName = contactMap.get(fromPhone) || fromPhone
           const contactHandle = formatPhoneHandle(fromPhone)
           const sentAtIso = toIsoTimestamp(msg.timestamp)
           const nowIso = new Date().toISOString()
@@ -346,6 +444,21 @@ export async function processWhatsAppWebhookPayload(
         for (const echo of echoes) {
           const recipientPhone = String(echo?.to || echo?.to_user_id || '').trim()
           if (!recipientPhone) continue
+          const appHandlerLabel = `${accountName} (WhatsApp App)`
+
+          if (echo.type === 'reaction' && echo.reaction?.message_id) {
+            const handled = await applyWhatsAppWebhookReaction(db, {
+              orgSlug,
+              phoneNumberId: phoneNumberId || null,
+              peerPhone: recipientPhone,
+              actorId: `wa-app:${phoneNumberId || accountName}`,
+              actorName: appHandlerLabel,
+              targetExternalMsgId: String(echo.reaction.message_id),
+              emoji: String(echo.reaction.emoji || '').trim(),
+            })
+            if (handled) continue
+          }
+
           const textBody = extractWhatsAppMessageBody(echo)
           if (!textBody) continue
 
@@ -355,7 +468,6 @@ export async function processWhatsAppWebhookPayload(
           const contactHandle = formatPhoneHandle(recipientPhone)
           const contactName = contactMap.get(recipientPhone) || contactHandle
           const isBotCommand = textBody.toLowerCase().includes('#bot')
-          const appHandlerLabel = `${accountName} (WhatsApp App)`
 
           const existingThread = await findExistingProfileThread(db, {
             organization_slug: orgSlug,

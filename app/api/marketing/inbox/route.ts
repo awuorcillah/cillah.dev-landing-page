@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
       .limit(200),
     db
       .from('marketing_social_connections')
-      .select('id, channel, account_id, account_name, account_handle, status')
+      .select('id, channel, account_id, account_name, account_handle, status, metadata')
       .eq('organization_slug', orgSlug)
       .eq('status', 'connected')
       .order('channel', { ascending: true }),
@@ -76,7 +76,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: threadsErr.message }, { status: 500 })
   }
 
-  const rawThreads = allThreads || []
+  const connectedWaIds = new Set<string>()
+  for (const c of connRows || []) {
+    if (c.channel === 'whatsapp_status') {
+      if (c.account_id) connectedWaIds.add(String(c.account_id).trim())
+      if (c.metadata?.phone_number_id) {
+        connectedWaIds.add(String(c.metadata.phone_number_id).trim())
+      }
+    }
+  }
+
+  const rawThreads = (allThreads || []).filter((t: any) => {
+    if (t.channel === 'whatsapp' && t.external_account_id) {
+      const extId = String(t.external_account_id).trim()
+      if (extId && !connectedWaIds.has(extId)) return false
+    }
+    return true
+  })
   const channelCounts: Record<string, number> = {
     all: 0,
     whatsapp: 0,
@@ -147,6 +163,18 @@ export async function GET(request: NextRequest) {
       if (!hay.includes(searchQuery)) return false
     }
     return true
+  }).sort((a: any, b: any) => {
+    const aPinned = Boolean(a?.metadata?.pinned)
+    const bPinned = Boolean(b?.metadata?.pinned)
+    if (aPinned !== bPinned) return aPinned ? -1 : 1
+    if (aPinned && bPinned) {
+      const aPinTs = Date.parse(String(a?.metadata?.pinned_at || '')) || 0
+      const bPinTs = Date.parse(String(b?.metadata?.pinned_at || '')) || 0
+      if (aPinTs !== bPinTs) return bPinTs - aPinTs
+    }
+    const aMsgTs = Date.parse(String(a?.last_message_at || '')) || 0
+    const bMsgTs = Date.parse(String(b?.last_message_at || '')) || 0
+    return bMsgTs - aMsgTs
   })
 
   return NextResponse.json({

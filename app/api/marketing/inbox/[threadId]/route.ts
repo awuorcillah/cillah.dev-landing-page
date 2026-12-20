@@ -65,6 +65,7 @@ export async function PATCH(
   const orgSlug = String(body.organization_slug || 'cillah-dev')
   const nextStatus = body.status
   const nextHandlerMode = body.handler_mode as 'ai' | 'request_human' | 'human' | undefined
+  const nextPinned = typeof body.pinned === 'boolean' ? body.pinned : undefined
 
   if (nextStatus && !['open', 'resolved', 'archived'].includes(nextStatus)) {
     return NextResponse.json({ error: 'Invalid status value' }, { status: 400 })
@@ -72,8 +73,11 @@ export async function PATCH(
   if (nextHandlerMode && !['ai', 'request_human', 'human'].includes(nextHandlerMode)) {
     return NextResponse.json({ error: 'Invalid handler_mode value' }, { status: 400 })
   }
-  if (!nextStatus && !nextHandlerMode) {
-    return NextResponse.json({ error: 'Provide status or handler_mode to update' }, { status: 400 })
+  if (!nextStatus && !nextHandlerMode && nextPinned === undefined) {
+    return NextResponse.json(
+      { error: 'Provide status, handler_mode, or pinned to update' },
+      { status: 400 }
+    )
   }
 
   const { context, supabase, error, status } = await resolveMarketingAuth(orgSlug)
@@ -93,49 +97,57 @@ export async function PATCH(
     return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
   }
 
+  const nowIso = new Date().toISOString()
   const updatePayload: Record<string, any> = {
-    updated_at: new Date().toISOString(),
+    updated_at: nowIso,
   }
 
   if (nextStatus) {
     updatePayload.status = nextStatus
   }
 
+  const mergedMeta: Record<string, any> = {
+    ...((existing.metadata || {}) as Record<string, any>),
+  }
+  let metaChanged = false
+
   if (nextHandlerMode) {
-    const existingMeta = (existing.metadata || {}) as Record<string, any>
     const actorName = context.fullName || context.email.split('@')[0]
+    metaChanged = true
 
     if (nextHandlerMode === 'ai') {
       // Hand back to AI Bot symbol while preserving last_handled_by audit trail
       updatePayload.assigned_to_email = null
-      updatePayload.metadata = {
-        ...existingMeta,
-        handler_mode: 'ai',
-        assigned_to_name: null,
-        human_requested_reason: null,
-        handed_back_to_ai_by: context.email,
-        handed_back_to_ai_at: new Date().toISOString(),
-      }
+      mergedMeta.handler_mode = 'ai'
+      mergedMeta.assigned_to_name = null
+      mergedMeta.human_requested_reason = null
+      mergedMeta.handed_back_to_ai_by = context.email
+      mergedMeta.handed_back_to_ai_at = nowIso
     } else if (nextHandlerMode === 'request_human') {
       updatePayload.assigned_to_email = null
-      updatePayload.metadata = {
-        ...existingMeta,
-        handler_mode: 'request_human',
-        assigned_to_name: null,
-        human_requested_reason:
-          String(body.reason || '').trim() || 'Escalated for human attention.',
-      }
+      mergedMeta.handler_mode = 'request_human'
+      mergedMeta.assigned_to_name = null
+      mergedMeta.human_requested_reason =
+        String(body.reason || '').trim() || 'Escalated for human attention.'
     } else if (nextHandlerMode === 'human') {
       updatePayload.assigned_to_email = context.email
-      updatePayload.metadata = {
-        ...existingMeta,
-        handler_mode: 'human',
-        assigned_to_name: actorName,
-        last_handled_by_email: context.email,
-        last_handled_by_name: actorName,
-        human_requested_reason: null,
-      }
+      mergedMeta.handler_mode = 'human'
+      mergedMeta.assigned_to_name = actorName
+      mergedMeta.last_handled_by_email = context.email
+      mergedMeta.last_handled_by_name = actorName
+      mergedMeta.human_requested_reason = null
     }
+  }
+
+  if (nextPinned !== undefined) {
+    metaChanged = true
+    mergedMeta.pinned = nextPinned
+    mergedMeta.pinned_at = nextPinned ? nowIso : null
+    mergedMeta.pinned_by = nextPinned ? context.email : null
+  }
+
+  if (metaChanged) {
+    updatePayload.metadata = mergedMeta
   }
 
   const { data, error: updateErr } = await db

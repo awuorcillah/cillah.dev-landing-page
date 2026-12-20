@@ -5,7 +5,7 @@ import {
   getServiceRoleClient,
   isMissingTableError,
 } from '@/lib/marketing-auth'
-import { encryptToken } from '@/lib/social-crypto'
+import { decryptToken, encryptToken } from '@/lib/social-crypto'
 
 const whatsappConnectSchema = z.object({
   organization_slug: z.string().default('cillah-dev'),
@@ -235,6 +235,13 @@ export async function DELETE(request: NextRequest) {
   }
 
   const db = getServiceRoleClient() || supabase
+  const { data: conn } = await db
+    .from('marketing_social_connections')
+    .select('id, provider, channel, account_id, access_token_enc, metadata')
+    .eq('id', id)
+    .eq('organization_slug', orgSlug)
+    .maybeSingle()
+
   const { error: delErr } = await db
     .from('marketing_social_connections')
     .delete()
@@ -243,6 +250,41 @@ export async function DELETE(request: NextRequest) {
 
   if (delErr) {
     return NextResponse.json({ error: delErr.message }, { status: 500 })
+  }
+
+  if (conn && (conn.provider === 'whatsapp' || conn.channel === 'whatsapp_status')) {
+    const phoneId = String(conn.metadata?.phone_number_id || conn.account_id || '').trim()
+    if (phoneId) {
+      await db
+        .from('marketing_inbox_threads')
+        .delete()
+        .eq('organization_slug', orgSlug)
+        .eq('channel', 'whatsapp')
+        .eq('external_account_id', phoneId)
+    }
+
+    const wabaId = String(conn.metadata?.waba_id || '').trim()
+    if (wabaId) {
+      const { data: remainingWa } = await db
+        .from('marketing_social_connections')
+        .select('id, metadata')
+        .eq('organization_slug', orgSlug)
+        .eq('provider', 'whatsapp')
+        .eq('status', 'connected')
+      const stillUsesWaba = (remainingWa || []).some(
+        (r: any) => String(r?.metadata?.waba_id || '').trim() === wabaId
+      )
+      const accessToken = decryptToken(conn.access_token_enc)
+      if (!stillUsesWaba && accessToken) {
+        await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(wabaId)}/subscribed_apps`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${accessToken}` },
+          }
+        ).catch(() => null)
+      }
+    }
   }
 
   return NextResponse.json({ deleted: true, id })

@@ -90,6 +90,16 @@ export async function sendWhatsAppInteractiveButtons({
   }
 }
 
+function normalizeWhatsAppRecipient(to: string): string {
+  let cleanPhone = to.trim().replace(/\D/g, '')
+  if (cleanPhone.startsWith('0')) {
+    cleanPhone = '254' + cleanPhone.substring(1)
+  } else if (!cleanPhone.startsWith('254') && cleanPhone.length === 9) {
+    cleanPhone = '254' + cleanPhone
+  }
+  return cleanPhone
+}
+
 /**
  * Sends a standard text message via Meta WhatsApp Cloud API.
  */
@@ -98,11 +108,13 @@ export async function sendWhatsAppTextMessage({
   text,
   phoneNumberId: overridePhoneNumberId,
   accessToken: overrideAccessToken,
+  contextMessageId,
 }: {
   to: string
   text: string
   phoneNumberId?: string | null
   accessToken?: string | null
+  contextMessageId?: string | null
 }) {
   const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
   const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
@@ -112,21 +124,18 @@ export async function sendWhatsAppTextMessage({
     return { success: false, error: 'WhatsApp API credentials missing' }
   }
 
-  let cleanPhone = to.trim().replace(/\D/g, '')
-  if (cleanPhone.startsWith('0')) {
-    cleanPhone = '254' + cleanPhone.substring(1)
-  } else if (!cleanPhone.startsWith('254') && cleanPhone.length === 9) {
-    cleanPhone = '254' + cleanPhone
-  }
+  const cleanPhone = normalizeWhatsAppRecipient(to)
 
-  const payload = {
+  const payload: Record<string, any> = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
     to: cleanPhone,
     type: 'text',
     text: {
-      body: text
-    }
+      preview_url: true,
+      body: text,
+    },
+    ...(contextMessageId ? { context: { message_id: contextMessageId } } : {}),
   }
 
   try {
@@ -147,6 +156,298 @@ export async function sendWhatsAppTextMessage({
           data?.error?.error_user_msg ||
           data?.error?.message ||
           `WhatsApp API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
+    }
+    return { success: true, data }
+  } catch (err: any) {
+    return { success: false, error: err.message }
+  }
+}
+
+export type WhatsAppRichPayload =
+  | { kind: 'image'; link: string; caption?: string }
+  | { kind: 'video'; link: string; caption?: string }
+  | { kind: 'audio'; link: string }
+  | { kind: 'document'; link: string; filename?: string; caption?: string }
+  | { kind: 'sticker'; link: string }
+  | { kind: 'location'; latitude: number; longitude: number; name?: string; address?: string }
+  | { kind: 'contact'; name: string; phone: string; email?: string; org?: string }
+  | { kind: 'poll'; question: string; options: string[] }
+  | { kind: 'text'; body: string }
+
+/**
+ * Sends rich WhatsApp Cloud API messages (media, voice notes, documents, stickers, location, contact vCard, interactive polls).
+ */
+export async function sendWhatsAppRichMessage({
+  to,
+  message,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
+  contextMessageId,
+}: {
+  to: string
+  message: WhatsAppRichPayload
+  phoneNumberId?: string | null
+  accessToken?: string | null
+  contextMessageId?: string | null
+}) {
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+
+  if (!phoneNumberId || !accessToken) {
+    return { success: false, error: 'WhatsApp API credentials missing' }
+  }
+
+  const cleanPhone = normalizeWhatsAppRecipient(to)
+  const base: Record<string, any> = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: cleanPhone,
+    ...(contextMessageId ? { context: { message_id: contextMessageId } } : {}),
+  }
+
+  let bodyPayload: Record<string, any>
+  switch (message.kind) {
+    case 'image':
+      bodyPayload = {
+        ...base,
+        type: 'image',
+        image: {
+          link: message.link,
+          ...(message.caption ? { caption: message.caption } : {}),
+        },
+      }
+      break
+    case 'video':
+      bodyPayload = {
+        ...base,
+        type: 'video',
+        video: {
+          link: message.link,
+          ...(message.caption ? { caption: message.caption } : {}),
+        },
+      }
+      break
+    case 'audio':
+      bodyPayload = {
+        ...base,
+        type: 'audio',
+        audio: {
+          link: message.link,
+        },
+      }
+      break
+    case 'document':
+      bodyPayload = {
+        ...base,
+        type: 'document',
+        document: {
+          link: message.link,
+          ...(message.filename ? { filename: message.filename } : {}),
+          ...(message.caption ? { caption: message.caption } : {}),
+        },
+      }
+      break
+    case 'sticker':
+      bodyPayload = {
+        ...base,
+        type: 'sticker',
+        sticker: {
+          link: message.link,
+        },
+      }
+      break
+    case 'location':
+      bodyPayload = {
+        ...base,
+        type: 'location',
+        location: {
+          latitude: Number(message.latitude),
+          longitude: Number(message.longitude),
+          ...(message.name ? { name: message.name } : {}),
+          ...(message.address ? { address: message.address } : {}),
+        },
+      }
+      break
+    case 'contact': {
+      const fullName = message.name.trim() || 'Contact'
+      const firstName = fullName.split(/\s+/)[0] || fullName
+      bodyPayload = {
+        ...base,
+        type: 'contacts',
+        contacts: [
+          {
+            name: {
+              formatted_name: fullName,
+              first_name: firstName,
+            },
+            phones: [
+              {
+                phone: message.phone.trim(),
+                type: 'CELL',
+              },
+            ],
+            ...(message.email?.trim()
+              ? { emails: [{ email: message.email.trim(), type: 'WORK' }] }
+              : {}),
+            ...(message.org?.trim()
+              ? { org: { company: message.org.trim() } }
+              : {}),
+          },
+        ],
+      }
+      break
+    }
+    case 'poll': {
+      const cleanOptions = message.options
+        .map((o) => String(o || '').trim())
+        .filter(Boolean)
+        .slice(0, 10)
+      if (cleanOptions.length <= 3) {
+        bodyPayload = {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'button',
+            body: { text: message.question.trim() || 'Please choose an option:' },
+            action: {
+              buttons: cleanOptions.map((opt, idx) => ({
+                type: 'reply',
+                reply: {
+                  id: `poll_${Date.now()}_${idx}`,
+                  title: opt.slice(0, 20),
+                },
+              })),
+            },
+          },
+        }
+      } else {
+        bodyPayload = {
+          ...base,
+          type: 'interactive',
+          interactive: {
+            type: 'list',
+            body: { text: message.question.trim() || 'Please choose an option:' },
+            action: {
+              button: 'View options',
+              sections: [
+                {
+                  title: 'Options',
+                  rows: cleanOptions.map((opt, idx) => ({
+                    id: `poll_${Date.now()}_${idx}`,
+                    title: opt.slice(0, 24),
+                  })),
+                },
+              ],
+            },
+          },
+        }
+      }
+      break
+    }
+    case 'text':
+    default:
+      bodyPayload = {
+        ...base,
+        type: 'text',
+        text: {
+          preview_url: true,
+          body: message.body,
+        },
+      }
+      break
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+      }
+    )
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      return {
+        success: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `WhatsApp API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
+    }
+    return { success: true, data }
+  } catch (err: any) {
+    return { success: false, error: err.message }
+  }
+}
+
+/**
+ * Sends or removes an emoji reaction on a specific WhatsApp message.
+ * Passing an empty string for `emoji` removes the reaction.
+ */
+export async function sendWhatsAppReaction({
+  to,
+  messageId,
+  emoji,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
+}: {
+  to: string
+  messageId: string
+  emoji: string
+  phoneNumberId?: string | null
+  accessToken?: string | null
+}) {
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+
+  if (!phoneNumberId || !accessToken) {
+    return { success: false, error: 'WhatsApp API credentials missing' }
+  }
+
+  const cleanPhone = normalizeWhatsAppRecipient(to)
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: cleanPhone,
+    type: 'reaction',
+    reaction: {
+      message_id: messageId,
+      emoji,
+    },
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    )
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      return {
+        success: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `WhatsApp reaction error (HTTP ${res.status})`,
         errorCode: data?.error?.code,
         data,
       }

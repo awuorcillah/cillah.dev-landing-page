@@ -1,7 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptToken, encryptToken } from '@/lib/social-crypto'
 import { refreshYouTubeAccessToken, type SocialConnectionRow } from '@/lib/social-publishers'
-import { sendWhatsAppTextMessage } from '@/lib/whatsapp'
+import {
+  sendWhatsAppTextMessage,
+  sendWhatsAppRichMessage,
+  sendWhatsAppReaction,
+  type WhatsAppRichPayload,
+} from '@/lib/whatsapp'
 
 export type InboxChannel =
   | 'instagram'
@@ -1643,11 +1648,179 @@ async function isThreadOutside24hWindow(
   return ageMs > 24 * 60 * 60 * 1000 && ageMs <= 7 * 24 * 60 * 60 * 1000
 }
 
+export type InboxReplyAttachment =
+  | {
+      type: 'image' | 'video' | 'audio' | 'document' | 'sticker'
+      url: string
+      filename?: string
+      mime_type?: string
+      caption?: string
+    }
+  | {
+      type: 'location'
+      latitude: number
+      longitude: number
+      name?: string
+      address?: string
+    }
+  | {
+      type: 'contact'
+      name: string
+      phone: string
+      email?: string
+      org?: string
+    }
+  | {
+      type: 'poll'
+      question: string
+      options: string[]
+    }
+  | {
+      type: 'event'
+      title: string
+      date: string
+      time?: string
+      location?: string
+      description?: string
+    }
+  | {
+      type: 'catalogue'
+      title: string
+      price?: string
+      description?: string
+      url?: string
+    }
+
+export interface MessageReactionEntry {
+  emoji: string
+  actor_email: string
+  actor_name: string
+  updated_at: string
+}
+
+async function resolveWhatsAppCredentialsForThread(
+  db: SupabaseClient,
+  thread: InboxThreadRecord
+): Promise<{ orgToken: string | null; orgPhoneId: string | null }> {
+  const { data: waRows } = await db
+    .from('marketing_social_connections')
+    .select('account_id, access_token_enc, metadata, updated_at')
+    .eq('organization_slug', thread.organization_slug)
+    .eq('provider', 'whatsapp')
+    .eq('status', 'connected')
+    .order('updated_at', { ascending: false })
+
+  const cloudRows = (Array.isArray(waRows) ? waRows : []).filter(
+    (r: any) => r?.metadata?.mode === 'cloud_api'
+  )
+  const matchedWa =
+    (thread.external_account_id
+      ? cloudRows.find(
+          (r: any) =>
+            String(r?.metadata?.phone_number_id || '') === String(thread.external_account_id) ||
+            String(r?.account_id || '') === String(thread.external_account_id)
+        )
+      : null) || cloudRows[0]
+
+  const orgToken = matchedWa?.access_token_enc
+    ? decryptToken(matchedWa.access_token_enc)
+    : null
+  const orgPhoneId =
+    (matchedWa?.metadata?.phone_number_id
+      ? String(matchedWa.metadata.phone_number_id)
+      : null) ||
+    (thread.external_account_id ? String(thread.external_account_id) : null) ||
+    (thread.metadata?.phone_number_id ? String(thread.metadata.phone_number_id) : null)
+
+  return { orgToken, orgPhoneId }
+}
+
+function buildWhatsAppRichPayload(
+  attachment: InboxReplyAttachment,
+  captionText: string
+): WhatsAppRichPayload {
+  switch (attachment.type) {
+    case 'image':
+      return {
+        kind: 'image',
+        link: attachment.url,
+        caption: (attachment.caption || captionText || '').trim() || undefined,
+      }
+    case 'video':
+      return {
+        kind: 'video',
+        link: attachment.url,
+        caption: (attachment.caption || captionText || '').trim() || undefined,
+      }
+    case 'audio':
+      return {
+        kind: 'audio',
+        link: attachment.url,
+      }
+    case 'document':
+      return {
+        kind: 'document',
+        link: attachment.url,
+        filename: attachment.filename || undefined,
+        caption: (attachment.caption || captionText || '').trim() || undefined,
+      }
+    case 'sticker':
+      return {
+        kind: 'sticker',
+        link: attachment.url,
+      }
+    case 'location':
+      return {
+        kind: 'location',
+        latitude: Number(attachment.latitude),
+        longitude: Number(attachment.longitude),
+        name: attachment.name || undefined,
+        address: attachment.address || undefined,
+      }
+    case 'contact':
+      return {
+        kind: 'contact',
+        name: attachment.name,
+        phone: attachment.phone,
+        email: attachment.email,
+        org: attachment.org,
+      }
+    case 'poll':
+      return {
+        kind: 'poll',
+        question: attachment.question,
+        options: attachment.options,
+      }
+    case 'event': {
+      const lines = [
+        `📅 *${attachment.title.trim()}*`,
+        `🗓️ ${attachment.date}${attachment.time ? ` • ${attachment.time}` : ''}`,
+        attachment.location ? `📍 ${attachment.location}` : '',
+        attachment.description ? `\n${attachment.description}` : '',
+      ].filter(Boolean)
+      return { kind: 'text', body: lines.join('\n') }
+    }
+    case 'catalogue': {
+      const lines = [
+        `🛍️ *${attachment.title.trim()}*`,
+        attachment.price ? `💰 ${attachment.price}` : '',
+        attachment.description ? attachment.description : '',
+        attachment.url ? `🔗 ${attachment.url}` : '',
+      ].filter(Boolean)
+      return { kind: 'text', body: lines.join('\n') }
+    }
+  }
+}
+
 export async function dispatchInboxReply(
   db: SupabaseClient,
   thread: InboxThreadRecord,
   replyText: string,
-  options?: { isHumanAgent?: boolean }
+  options?: {
+    isHumanAgent?: boolean
+    attachment?: InboxReplyAttachment | null
+    replyToExternalMessageId?: string | null
+  }
 ): Promise<{
   externalMessageId: string
   deliveryStatus: 'sent' | 'delivered' | 'failed' | 'local_only'
@@ -1667,42 +1840,28 @@ export async function dispatchInboxReply(
       }
     }
 
-    const { data: waRows } = await db
-      .from('marketing_social_connections')
-      .select('account_id, access_token_enc, metadata, updated_at')
-      .eq('organization_slug', thread.organization_slug)
-      .eq('provider', 'whatsapp')
-      .eq('status', 'connected')
-      .order('updated_at', { ascending: false })
+    const { orgToken, orgPhoneId } = await resolveWhatsAppCredentialsForThread(db, thread)
+    const contextMessageId =
+      options?.replyToExternalMessageId &&
+      !String(options.replyToExternalMessageId).startsWith('local-')
+        ? String(options.replyToExternalMessageId)
+        : null
 
-    const cloudRows = (Array.isArray(waRows) ? waRows : []).filter(
-      (r: any) => r?.metadata?.mode === 'cloud_api'
-    )
-    const matchedWa =
-      (thread.external_account_id
-        ? cloudRows.find(
-            (r: any) =>
-              String(r?.metadata?.phone_number_id || '') === String(thread.external_account_id) ||
-              String(r?.account_id || '') === String(thread.external_account_id)
-          )
-        : null) || cloudRows[0]
-
-    const orgToken = matchedWa?.access_token_enc
-      ? decryptToken(matchedWa.access_token_enc)
-      : null
-    const orgPhoneId =
-      (matchedWa?.metadata?.phone_number_id
-        ? String(matchedWa.metadata.phone_number_id)
-        : null) ||
-      (thread.external_account_id ? String(thread.external_account_id) : null) ||
-      (thread.metadata?.phone_number_id ? String(thread.metadata.phone_number_id) : null)
-
-    const res = await sendWhatsAppTextMessage({
-      to: recipient,
-      text: replyText,
-      phoneNumberId: orgPhoneId,
-      accessToken: orgToken,
-    })
+    const res = options?.attachment
+      ? await sendWhatsAppRichMessage({
+          to: recipient,
+          message: buildWhatsAppRichPayload(options.attachment, replyText),
+          phoneNumberId: orgPhoneId,
+          accessToken: orgToken,
+          contextMessageId,
+        })
+      : await sendWhatsAppTextMessage({
+          to: recipient,
+          text: replyText,
+          phoneNumberId: orgPhoneId,
+          accessToken: orgToken,
+          contextMessageId,
+        })
     if (res.success) {
       return {
         externalMessageId: String(res.data?.messages?.[0]?.id || fallbackId),
@@ -2411,4 +2570,107 @@ export async function moderateSocialComment(
     ok: false,
     errorMessage: json?.error?.message || 'Meta rejected Facebook comment moderation action.',
   }
+}
+
+/**
+ * Dispatches an emoji reaction to WhatsApp Cloud API (or Meta IG/FB DMs when supported).
+ * Always falls back gracefully to `local_only` so reactions still persist in the unified inbox.
+ */
+export async function dispatchInboxReaction(
+  db: SupabaseClient,
+  thread: InboxThreadRecord,
+  message: InboxMessageRecord,
+  emoji: string
+): Promise<{
+  deliveryStatus: 'sent' | 'local_only'
+  errorMessage?: string
+}> {
+  const extMsgId = String(message.external_message_id || '').trim()
+  if (!extMsgId || extMsgId.startsWith('local-')) {
+    return { deliveryStatus: 'local_only' }
+  }
+
+  // WhatsApp Cloud API reaction
+  if (thread.channel === 'whatsapp') {
+    const recipient = (thread.contact_id || '').trim()
+    if (!recipient) return { deliveryStatus: 'local_only' }
+    const { orgToken, orgPhoneId } = await resolveWhatsAppCredentialsForThread(db, thread)
+    const res = await sendWhatsAppReaction({
+      to: recipient,
+      messageId: extMsgId,
+      emoji,
+      phoneNumberId: orgPhoneId,
+      accessToken: orgToken,
+    })
+    if (res.success) {
+      return { deliveryStatus: 'sent' }
+    }
+    return {
+      deliveryStatus: 'local_only',
+      errorMessage: typeof res.error === 'string' ? res.error : undefined,
+    }
+  }
+
+  // Facebook & Instagram DM reactions (best-effort via Meta Messaging API)
+  if (
+    (thread.channel === 'facebook' || thread.channel === 'instagram') &&
+    thread.thread_type === 'dm' &&
+    thread.contact_id
+  ) {
+    try {
+      const { data: conns } = await db
+        .from('marketing_social_connections')
+        .select('*')
+        .eq('organization_slug', thread.organization_slug)
+        .eq('channel', thread.channel)
+        .eq('status', 'connected')
+        .order('updated_at', { ascending: false })
+
+      const connList = (conns || []) as SocialConnectionRow[]
+      const conn =
+        (thread.external_account_id
+          ? connList.find((c) => String(c.account_id) === String(thread.external_account_id))
+          : null) || connList[0]
+
+      const token = conn?.access_token_enc ? decryptToken(conn.access_token_enc) : null
+      if (!token) return { deliveryStatus: 'local_only' }
+
+      const isDirectIgLogin =
+        thread.channel === 'instagram' &&
+        ((conn?.metadata as any)?.auth_method === 'instagram_login' ||
+          thread.metadata?.auth_method === 'instagram_login')
+
+      const endpoint = isDirectIgLogin
+        ? 'https://graph.instagram.com/v21.0/me/messages'
+        : `https://graph.facebook.com/v21.0/${encodeURIComponent(
+            String(thread.metadata?.page_id || conn?.account_id || 'me')
+          )}/messages`
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: thread.contact_id },
+          sender_action: emoji ? 'react' : 'unreact',
+          payload: {
+            message_id: extMsgId,
+            ...(emoji ? { reaction: emoji } : {}),
+          },
+          access_token: token,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok && !json?.error) {
+        return { deliveryStatus: 'sent' }
+      }
+      return {
+        deliveryStatus: 'local_only',
+        errorMessage: json?.error?.message,
+      }
+    } catch {
+      return { deliveryStatus: 'local_only' }
+    }
+  }
+
+  return { deliveryStatus: 'local_only' }
 }
