@@ -788,7 +788,13 @@ export default function MarketingInsightsView({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-4">Channel</th>
+                    <th
+                      className="py-3.5 px-4 whitespace-nowrap cursor-help"
+                      title="The marketing platform or outreach channel where this activity happened"
+                    >
+                      <span>Channel</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
                     <th
                       className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
                       title="People who saw or watched your content on this platform"
@@ -803,13 +809,55 @@ export default function MarketingInsightsView({
                       <span>Clicks</span>
                       <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
                     </th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Saves</th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Shares</th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">DMs</th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Retention</th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{activeGoals.secondaryGoalLabel}</th>
-                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{activeGoals.primaryGoalLabel}</th>
-                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Posts</th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="People who saved or bookmarked your posts to revisit later"
+                    >
+                      <span>Saves</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="People who shared or forwarded your content to others"
+                    >
+                      <span>Shares</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="Direct messages, story replies, or chat conversations started on this platform"
+                    >
+                      <span>DMs</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="Average percentage of your video people watched before leaving"
+                    >
+                      <span>Retention</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title={`${activeGoals.secondaryGoalLabel}: ${activeGoals.secondaryGoalSublabel}`}
+                    >
+                      <span>{activeGoals.secondaryGoalLabel}</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title={`${activeGoals.primaryGoalLabel}: ${activeGoals.primaryGoalSublabel}`}
+                    >
+                      <span>{activeGoals.primaryGoalLabel}</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-4 text-right whitespace-nowrap cursor-help"
+                      title="Total posts, videos, or articles published on this channel in this period"
+                    >
+                      <span>Posts</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">

@@ -48,6 +48,18 @@ export interface PublishedPostSummary {
   thumbnailUrl?: string | null
 }
 
+export interface EmailOutreachTierStats {
+  clicks: number
+  replies: number
+  signups: number
+  bookedConsultations: number
+}
+
+export interface EmailOutreachBreakdown {
+  cold: EmailOutreachTierStats
+  warm: EmailOutreachTierStats
+}
+
 export interface ChannelInsightRow {
   channel: InsightsChannelId
   label: string
@@ -67,6 +79,7 @@ export interface ChannelInsightRow {
   spendKes: number
   signals: ChannelSignalSummary
   publishedItems?: PublishedPostSummary[]
+  emailOutreachBreakdown?: EmailOutreachBreakdown
 }
 
 export interface ValueAttributionSlice {

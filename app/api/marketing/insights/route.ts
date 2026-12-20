@@ -269,6 +269,23 @@ export interface PublishedPostSummary {
   thumbnailUrl?: string | null
 }
 
+export interface EmailOutreachTierStats {
+  clicks: number
+  replies: number
+  signups: number
+  bookedConsultations: number
+}
+
+export interface EmailOutreachBreakdown {
+  cold: EmailOutreachTierStats
+  warm: EmailOutreachTierStats
+}
+
+function classifyOutreachTier(source?: string | null, campaign?: string | null): 'cold' | 'warm' {
+  const combined = `${source || ''} ${campaign || ''}`.toLowerCase()
+  return /\bcold\b|cold[_-]/.test(combined) ? 'cold' : 'warm'
+}
+
 interface ChannelInsightRow {
   channel: InsightsChannelId
   label: string
@@ -288,6 +305,7 @@ interface ChannelInsightRow {
   spendKes: number
   signals: ChannelSignalSummary
   publishedItems: PublishedPostSummary[]
+  emailOutreachBreakdown?: EmailOutreachBreakdown
 }
 
 function getRangeCutoff(range: string): Date | null {
@@ -600,6 +618,11 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  const emailOutreachBreakdown: EmailOutreachBreakdown = {
+    cold: { clicks: 0, replies: 0, signups: 0, bookedConsultations: 0 },
+    warm: { clicks: 0, replies: 0, signups: 0, bookedConsultations: 0 },
+  }
+
   // Fold live CRM sales_leads attributed to each channel (excluding spam & trash)
   for (const lead of leads) {
     const stage = String(lead.stage || '').toLowerCase()
@@ -618,6 +641,16 @@ export async function GET(request: NextRequest) {
       if (stage === 'closed_won') row.conversions += 1
       if (isQualifiedCallStage && !isSignupSource) row.acc.bookedCalls += 1
     }
+    if (mapped === 'outreach') {
+      const tier = classifyOutreachTier(lead.source)
+      if (isSignupSource) {
+        emailOutreachBreakdown[tier].signups += 1
+      } else if (isQualifiedCallStage || stage === 'closed_won') {
+        emailOutreachBreakdown[tier].bookedConsultations += 1
+      } else if (orgGoals.preset !== 'saas_agency') {
+        emailOutreachBreakdown[tier].signups += 1
+      }
+    }
 
     if (channelFilter === 'all' || channelFilter === mapped) {
       const day = String(lead.created_at || '').slice(0, 10)
@@ -634,6 +667,10 @@ export async function GET(request: NextRequest) {
     if (!mapped) continue
     const row = channelMap.get(mapped)
     if (row) row.clicks += 1
+    if (mapped === 'outreach') {
+      const tier = classifyOutreachTier(click.source, click.campaign_name)
+      emailOutreachBreakdown[tier].clicks += 1
+    }
 
     if (channelFilter === 'all' || channelFilter === mapped) {
       const day = String(click.clicked_at || '').slice(0, 10)
@@ -670,6 +707,7 @@ export async function GET(request: NextRequest) {
       spendKes: r.spendKes,
       signals,
       publishedItems: r.publishedItems,
+      ...(r.channel === 'outreach' ? { emailOutreachBreakdown } : {}),
     }
   })
 

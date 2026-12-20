@@ -17,8 +17,8 @@ export interface InsightsChannelConfig {
 
 export const OUTREACH_INSIGHTS_CHANNEL: InsightsChannelConfig = {
   id: 'outreach',
-  label: 'Outreach (Email · DMs · Calls · IRL)',
-  shortLabel: 'Outreach',
+  label: 'Email Outreach (Cold & Warm)',
+  shortLabel: 'Email Outreach',
   accentHex: '#F59E0B',
   badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   selectedCardClass: 'border-amber-500/70 bg-amber-500/10 ring-1 ring-amber-500/40',
@@ -48,6 +48,8 @@ export function normalizeLeadSourceToInsightsChannel(
   if (
     s.includes('email') ||
     s.includes('outreach') ||
+    s.includes('cold') ||
+    s.includes('warm') ||
     s.includes('cold_call') ||
     s.includes('cold-call') ||
     s.includes('event') ||

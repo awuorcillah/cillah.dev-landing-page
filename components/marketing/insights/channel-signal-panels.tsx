@@ -1209,7 +1209,112 @@ export function ChannelRowDropdownContent({
         />
       )}
 
-      {items.length > 0 ? (
+      {row.channel === 'outreach' ? (
+        <div className="space-y-3">
+          {(row.signals.outreachSent > 0 ||
+            row.signals.avgOpenRatePct > 0 ||
+            row.signals.microYesReplies > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {row.signals.outreachSent > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10.5px] text-slate-400">
+                  <span>Sent:</span>
+                  <strong className="text-white">{row.signals.outreachSent.toLocaleString()}</strong>
+                </span>
+              )}
+              {row.signals.avgOpenRatePct > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10.5px] text-slate-400">
+                  <span>Open Rate:</span>
+                  <strong className="text-emerald-300">{row.signals.avgOpenRatePct}%</strong>
+                </span>
+              )}
+              {row.signals.microYesReplies > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10.5px] text-slate-400">
+                  <span>Positive Replies:</span>
+                  <strong className="text-amber-300">{row.signals.microYesReplies.toLocaleString()}</strong>
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Cold Email Outreach */}
+            <div className="rounded-xl bg-slate-950/90 border border-sky-500/25 p-4 space-y-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
+                  <h5 className="text-xs font-extrabold text-sky-300">Cold Email Outreach</h5>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  First-touch outreach to new prospects · tag links with{' '}
+                  <code className="text-sky-300">?src=cold_email</code>
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase">Clicks</p>
+                  <p className="text-base font-black text-sky-300 mt-0.5">
+                    {(row.emailOutreachBreakdown?.cold.clicks || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase truncate">
+                    {secondaryLabel}
+                  </p>
+                  <p className="text-base font-black text-purple-300 mt-0.5">
+                    {(row.emailOutreachBreakdown?.cold.signups || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase truncate">
+                    {primaryLabel}
+                  </p>
+                  <p className="text-base font-black text-emerald-400 mt-0.5">
+                    {(row.emailOutreachBreakdown?.cold.bookedConsultations || 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Warm Email Outreach */}
+            <div className="rounded-xl bg-slate-950/90 border border-amber-500/25 p-4 space-y-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                  <h5 className="text-xs font-extrabold text-amber-300">Warm Email Outreach</h5>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Follow-ups, referrals &amp; engaged leads · tag links with{' '}
+                  <code className="text-amber-300">?src=warm_email</code>
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase">Clicks</p>
+                  <p className="text-base font-black text-sky-300 mt-0.5">
+                    {(row.emailOutreachBreakdown?.warm.clicks || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase truncate">
+                    {secondaryLabel}
+                  </p>
+                  <p className="text-base font-black text-purple-300 mt-0.5">
+                    {(row.emailOutreachBreakdown?.warm.signups || 0).toLocaleString()}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
+                  <p className="text-[10px] font-semibold text-slate-400 uppercase truncate">
+                    {primaryLabel}
+                  </p>
+                  <p className="text-base font-black text-emerald-400 mt-0.5">
+                    {(row.emailOutreachBreakdown?.warm.bookedConsultations || 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : items.length > 0 ? (
         <RecentContentList
           items={items}
           primaryGoalLabel={primaryLabel}
