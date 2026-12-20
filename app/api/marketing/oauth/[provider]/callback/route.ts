@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServerSupabase } from '@/lib/supabase/server'
 import { getServiceRoleClient } from '@/lib/marketing-auth'
 import { encryptToken, verifyOAuthState } from '@/lib/social-crypto'
+import {
+  TIKTOK_MCP_RESOURCE,
+  TIKTOK_MCP_SCOPES,
+  TIKTOK_MCP_TOKEN_URL,
+  createTikTokMcpClient,
+} from '@/lib/tiktok-mcp'
 
 function resolveOrigin(request: NextRequest): string {
   const forwardedHost = request.headers.get('x-forwarded-host')
@@ -43,7 +49,9 @@ export async function GET(
   const provider = rawProvider.toLowerCase()
   const origin = resolveOrigin(request)
 
-  const code = request.nextUrl.searchParams.get('code')
+  const code =
+    request.nextUrl.searchParams.get('code') ||
+    request.nextUrl.searchParams.get('auth_code')
   const waCookieState =
     provider === 'meta' ? request.cookies.get('cillah_wa_oauth_state')?.value || null : null
   const stateParam = request.nextUrl.searchParams.get('state') || waCookieState
@@ -852,6 +860,233 @@ export async function GET(
 
       return redirectBack(origin, returnTo, {
         oauth_success: `TikTok connected (${user.display_name || user.username || 'Account'})!`,
+      })
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 4b. TIKTOK FOR BUSINESS (Accounts API v1.3 — Direct Post + Captions)
+    // ────────────────────────────────────────────────────────────────────────
+    if (provider === 'tiktok-business') {
+      const appId = (process.env.TIKTOK_BUSINESS_APP_ID || '').trim()
+      const appSecret = (process.env.TIKTOK_BUSINESS_APP_SECRET || '').trim()
+      if (!appId || !appSecret) {
+        throw new Error(
+          'TIKTOK_BUSINESS_APP_ID and TIKTOK_BUSINESS_APP_SECRET are not configured.'
+        )
+      }
+
+      const tokenRes = await fetch(
+        'https://business-api.tiktok.com/open_api/v1.3/tt_user/oauth2/token/',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client_id: appId,
+            client_secret: appSecret,
+            grant_type: 'authorization_code',
+            auth_code: code,
+            redirect_uri: callbackUrl,
+          }),
+        }
+      )
+      const rawToken = await tokenRes.json().catch(() => ({}))
+      const tokenData = rawToken?.data || rawToken
+      if (
+        !tokenRes.ok ||
+        (rawToken?.code !== undefined && Number(rawToken.code) !== 0) ||
+        !tokenData?.access_token
+      ) {
+        throw new Error(
+          rawToken?.message ||
+            tokenData?.error_description ||
+            'TikTok Business token exchange failed.'
+        )
+      }
+
+      const accessToken = String(tokenData.access_token)
+      const refreshToken = tokenData.refresh_token ? String(tokenData.refresh_token) : null
+      const businessId = String(
+        tokenData.open_id || tokenData.business_id || `tt_biz_${Date.now()}`
+      )
+      const expiresAt = tokenData.expires_in
+        ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+        : null
+      const rawScopes = tokenData.scope ?? tokenData.scopes
+      const grantedScopes: string[] = Array.isArray(rawScopes)
+        ? rawScopes.map(String)
+        : typeof rawScopes === 'string' && rawScopes.trim()
+        ? rawScopes
+            .split(/[,\s]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [
+            'user.info.basic',
+            'user.info.username',
+            'user.info.stats',
+            'user.info.profile',
+            'video.list',
+            'video.publish',
+            'comment.list',
+            'comment.list.manage',
+          ]
+
+      const profileFields = JSON.stringify(['username', 'display_name', 'profile_image'])
+      const profileRes = await fetch(
+        `https://business-api.tiktok.com/open_api/v1.3/business/get/?business_id=${encodeURIComponent(businessId)}&fields=${encodeURIComponent(profileFields)}`,
+        {
+          headers: { 'Access-Token': accessToken },
+        }
+      ).catch(() => null)
+      const profileJson = profileRes ? await profileRes.json().catch(() => ({})) : {}
+      const profile = profileJson?.data || {}
+      const username = String(profile.username || '').trim()
+      const displayName = String(profile.display_name || username || 'TikTok Business Account').trim()
+      const avatarUrl = profile.profile_image || null
+      const handleLabel = username ? `@${username.replace(/^@/, '')}` : null
+
+      const { error: dbErr } = await db
+        .from('marketing_social_connections')
+        .upsert(
+          {
+            organization_slug: state.org,
+            provider: 'tiktok',
+            channel: 'tiktok',
+            account_id: businessId,
+            account_name: displayName,
+            account_handle: handleLabel,
+            account_avatar_url: avatarUrl,
+            access_token_enc: encryptToken(accessToken),
+            refresh_token_enc: refreshToken ? encryptToken(refreshToken) : null,
+            token_expires_at: expiresAt,
+            scopes: grantedScopes,
+            metadata: {
+              auth_method: 'tiktok_business',
+              api_base: 'https://business-api.tiktok.com',
+              business_id: businessId,
+              tiktok_open_id: businessId,
+            },
+            connected_by: state.email,
+            status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          },
+          { onConflict: 'organization_slug,channel,account_id' }
+        )
+
+      if (dbErr) throw new Error(dbErr.message)
+
+      return redirectBack(origin, returnTo, {
+        oauth_success: `TikTok Business connected (${handleLabel || displayName}) — direct posting with captions & hashtags is now active!`,
+      })
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // 4c. TIKTOK SOCIAL MCP (OAuth 2.1 + PKCE + Dynamic Client Registration)
+    // ────────────────────────────────────────────────────────────────────────
+    if (provider === 'tiktok-mcp') {
+      if (!state.clientId || !state.codeVerifier) {
+        throw new Error('Missing TikTok Social MCP OAuth PKCE/client state. Please try connecting again.')
+      }
+
+      const tokenRes = await fetch(TIKTOK_MCP_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: callbackUrl,
+          client_id: state.clientId,
+          code_verifier: state.codeVerifier,
+          resource: TIKTOK_MCP_RESOURCE,
+        }),
+      })
+      const tokenData = await tokenRes.json().catch(() => ({}))
+      if (!tokenRes.ok || !tokenData?.access_token) {
+        throw new Error(
+          tokenData?.error_description ||
+            tokenData?.error ||
+            tokenData?.message ||
+            'TikTok Social MCP token exchange failed.'
+        )
+      }
+
+      const accessToken = String(tokenData.access_token)
+      const refreshToken = tokenData.refresh_token ? String(tokenData.refresh_token) : null
+      const expiresAt = tokenData.expires_in
+        ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+        : null
+      const rawScopes = tokenData.scope
+      const grantedScopes: string[] =
+        typeof rawScopes === 'string' && rawScopes.trim()
+          ? rawScopes.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+          : TIKTOK_MCP_SCOPES.split(' ')
+
+      let toolCount = 0
+      let toolNames: string[] = []
+      let displayName: string | null = null
+      let username: string | null = null
+      let avatarUrl: string | null = null
+
+      try {
+        const mcpClient = createTikTokMcpClient(accessToken)
+        await mcpClient.initialize()
+        const tools = await mcpClient.listTools()
+        toolNames = tools.map((t) => String(t.name || '')).filter(Boolean)
+        toolCount = toolNames.length
+
+        if (toolNames.includes('account_user_get')) {
+          const userRaw = await mcpClient.callTool('account_user_get', {})
+          try {
+            const parsedUser = JSON.parse(userRaw)
+            const u = parsedUser?.data?.user || parsedUser?.data || parsedUser
+            if (u?.display_name) displayName = String(u.display_name)
+            if (u?.username) username = String(u.username)
+            if (u?.profile_image || u?.avatar_url) {
+              avatarUrl = String(u.profile_image || u.avatar_url)
+            }
+          } catch {
+            // Leave default labels if MCP returns prose/non-JSON
+          }
+        }
+      } catch (mcpErr) {
+        console.warn('[TikTok Social MCP Callback Introspection Warning]:', mcpErr)
+      }
+
+      const { error: dbErr } = await db
+        .from('marketing_social_connections')
+        .upsert(
+          {
+            organization_slug: state.org,
+            provider: 'tiktok',
+            channel: 'tiktok',
+            account_id: `tiktok_mcp:${state.org}`,
+            account_name: displayName || 'TikTok Social MCP',
+            account_handle: username ? `@${username.replace(/^@/, '')}` : 'AI Research MCP',
+            account_avatar_url: avatarUrl || null,
+            access_token_enc: encryptToken(accessToken),
+            refresh_token_enc: refreshToken ? encryptToken(refreshToken) : null,
+            token_expires_at: expiresAt,
+            scopes: grantedScopes,
+            metadata: {
+              auth_method: 'tiktok_mcp',
+              mcp_url: TIKTOK_MCP_RESOURCE,
+              mcp_client_id: state.clientId,
+              mcp_tool_count: toolCount,
+              mcp_tools: toolNames.slice(0, 40),
+            },
+            connected_by: state.email,
+            status: 'connected',
+            last_error: null,
+            updated_at: nowIso,
+          },
+          { onConflict: 'organization_slug,channel,account_id' }
+        )
+
+      if (dbErr) throw new Error(dbErr.message)
+
+      return redirectBack(origin, returnTo, {
+        oauth_success:
+          'TikTok Social MCP connected! AI Marketing Studio & Insights AI can now run live TikTok trend, keyword, comment, and benchmark research.',
       })
     }
 

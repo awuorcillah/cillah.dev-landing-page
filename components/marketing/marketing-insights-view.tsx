@@ -10,6 +10,9 @@ import {
   Eye,
   Sparkles,
   SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  TrendingUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { MarketingChannelLogo } from '@/components/marketing/channel-brand-logo'
@@ -26,7 +29,6 @@ import {
 } from '@/lib/org-insights-goals'
 import type {
   ChannelInsightRow,
-  ChannelSignalSummary,
   ExperimentRecord,
   FacebookInsightsResponse,
   InsightsResponse,
@@ -34,11 +36,7 @@ import type {
   TikTokInsightsResponse,
   YouTubeAnalyticsResponse,
 } from './insights/types'
-import {
-  ConversionFunnelCard,
-  MomentumAndRetentionChart,
-  ValueAttributionDonut,
-} from './insights/value-charts'
+import { MomentumAndRetentionChart } from './insights/value-charts'
 import { ChannelSignalPanels } from './insights/channel-signal-panels'
 import { ExperimentGanttStrip } from './insights/experiment-gantt-strip'
 import { InsightsAiDrawer } from './insights/insights-ai-drawer'
@@ -64,45 +62,6 @@ const DURATION_OPTIONS: { value: DurationRange; label: string }[] = [
 
 const SYNC_COOLDOWN_MS = 5 * 60 * 1000
 
-const EMPTY_SIGNALS: ChannelSignalSummary = {
-  avgSwipeRatePct: 0,
-  avgRetentionPct: 0,
-  watchTimeMinutes: 0,
-  shares: 0,
-  saves: 0,
-  highIntentComments: 0,
-  profileVisits: 0,
-  followersGained: 0,
-  emailSignups: 0,
-  bookedCalls: 0,
-  communityPostsCount: 0,
-  storyViews: 0,
-  avgStoryDropoffPct: 0,
-  storyRepliesDms: 0,
-  followerCountSnapshot: 0,
-  commentReplyVideos: 0,
-  invitesSent: 0,
-  repeatViews: 0,
-  quietConversions: 0,
-  avgDwellSec: 0,
-  outboundComments: 0,
-  connectionRequestsSent: 0,
-  outreachSent: 0,
-  avgDeliverabilityPct: 0,
-  avgOpenRatePct: 0,
-  microYesReplies: 0,
-  day7Escalated: 0,
-  day14ClosedOrNurture: 0,
-  resolutionsAdvance: 0,
-  resolutionsDisqualify: 0,
-  resolutionsCloseLoop: 0,
-  avgSameDayReplyPct: 0,
-  noShowsRecovered: 0,
-  vanityLikes: 0,
-  vanityComments: 0,
-  highIntentTotal: 0,
-}
-
 export default function MarketingInsightsView({
   organizationSlug,
   permissions,
@@ -120,6 +79,7 @@ export default function MarketingInsightsView({
   const [fbData, setFbData] = useState<FacebookInsightsResponse | null>(null)
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
   const [goalsModalOpen, setGoalsModalOpen] = useState(false)
+  const [showTrendChart, setShowTrendChart] = useState(false)
   const [customGoals, setCustomGoals] = useState<OrgInsightsGoals | null>(null)
 
   useEffect(() => {
@@ -507,81 +467,44 @@ export default function MarketingInsightsView({
   const effectivePrimaryCount =
     effectiveTotals.bookedCalls + effectiveTotals.conversions + effectiveTotals.quietConversions
 
-  const effectiveFilteredSignals: ChannelSignalSummary = useMemo(
-    () => ({
-      ...(data?.filteredSignals || EMPTY_SIGNALS),
-      saves: Math.max(data?.filteredSignals?.saves || 0, effectiveTotals.saves),
-      shares: Math.max(data?.filteredSignals?.shares || 0, effectiveTotals.shares),
-      storyRepliesDms: Math.max(data?.filteredSignals?.storyRepliesDms || 0, effectiveTotals.dms),
-      highIntentComments: Math.max(
-        data?.filteredSignals?.highIntentComments || 0,
-        effectiveTotals.highIntentComments
-      ),
-      highIntentTotal: Math.max(
-        data?.filteredSignals?.highIntentTotal || 0,
-        effectiveTotals.highIntent
-      ),
-    }),
-    [data?.filteredSignals, effectiveTotals]
-  )
-
-  const effectiveFunnelStages = useMemo(() => {
-    if (selectedChannel === 'youtube' || selectedChannel === 'outreach') {
-      const stages = data?.funnelStages || []
-      return stages.map((stage, idx) => {
-        if (idx === 0 && !stage.isPct) {
-          return { ...stage, value: Math.max(stage.value, effectiveTotals.reach) }
+  const scorecardTotals = useMemo(() => {
+    const sums = effectiveChannelRows.reduce(
+      (acc, row) => {
+        const secondaryCount =
+          activeGoals.preset === 'saas_agency'
+            ? (row.signupLeads || 0) + row.signals.emailSignups
+            : row.leads + row.signals.emailSignups
+        const primaryCount =
+          row.signals.bookedCalls + row.conversions + row.signals.quietConversions
+        return {
+          reach: acc.reach + row.reach,
+          clicks: acc.clicks + row.clicks,
+          highIntent: acc.highIntent + row.signals.highIntentTotal,
+          retentionSum:
+            acc.retentionSum + (row.signals.avgRetentionPct > 0 ? row.signals.avgRetentionPct : 0),
+          retentionCount: acc.retentionCount + (row.signals.avgRetentionPct > 0 ? 1 : 0),
+          secondary: acc.secondary + secondaryCount,
+          primary: acc.primary + primaryCount,
+          posts: acc.posts + row.postsPublished,
         }
-        return stage
-      })
+      },
+      {
+        reach: 0,
+        clicks: 0,
+        highIntent: 0,
+        retentionSum: 0,
+        retentionCount: 0,
+        secondary: 0,
+        primary: 0,
+        posts: 0,
+      }
+    )
+    return {
+      ...sums,
+      avgRetention:
+        sums.retentionCount > 0 ? Number((sums.retentionSum / sums.retentionCount).toFixed(1)) : 0,
     }
-
-    return [
-      {
-        label: 'Reach',
-        value: effectiveTotals.reach,
-        sublabel: 'People reached',
-        color: '#38bdf8',
-      },
-      {
-        label: 'Saves',
-        value: effectiveTotals.saves,
-        sublabel: 'Saved for later',
-        color: '#E5C992',
-      },
-      {
-        label: 'Shares',
-        value: effectiveTotals.shares,
-        sublabel: 'Shared with others',
-        color: '#E1306C',
-      },
-      {
-        label: 'DMs / Messages',
-        value: effectiveTotals.dms,
-        sublabel: 'Direct conversations started',
-        color: '#f59e0b',
-      },
-      {
-        label: activeGoals.secondaryGoalLabel,
-        value: effectiveSecondaryCount,
-        sublabel: `${effectiveTotals.clicks.toLocaleString()} link clicks`,
-        color: '#a855f7',
-      },
-      {
-        label: activeGoals.primaryGoalLabel,
-        value: effectivePrimaryCount,
-        sublabel: `${effectiveTotals.conversions + effectiveTotals.quietConversions} ${activeGoals.wonLabel}`,
-        color: '#34d399',
-      },
-    ]
-  }, [
-    data?.funnelStages,
-    selectedChannel,
-    effectiveTotals,
-    effectiveSecondaryCount,
-    effectivePrimaryCount,
-    activeGoals,
-  ])
+  }, [effectiveChannelRows, activeGoals.preset])
 
   const activeChannelCfg =
     selectedChannel === 'all' ? null : getInsightsChannelConfig(selectedChannel)
@@ -828,46 +751,24 @@ export default function MarketingInsightsView({
             </div>
           </div>
 
-          {/* FUNNEL + DONUT */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ConversionFunnelCard
-              title="Conversion Funnel"
-              subtitle={`${activeChannelLabel} (${activeDurationLabel})`}
-              stages={effectiveFunnelStages}
-            />
-            <ValueAttributionDonut
-              selectedChannel={selectedChannel}
-              valueAttribution={data?.valueAttributionDonut || []}
-              resolutions={data?.resolutionDonut || []}
-              filteredSignals={effectiveFilteredSignals}
-              orgGoals={activeGoals}
-            />
-          </div>
-
-          {/* TREND CHART */}
-          <MomentumAndRetentionChart
-            trendSeries={data?.trendSeries || []}
-            activeChannelLabel={activeChannelLabel}
-          />
-
-          {/* CHANNEL PANELS */}
-          <ChannelSignalPanels
-            selectedChannel={selectedChannel}
-            channels={effectiveChannelRows}
-            orgGoals={activeGoals}
-            ytData={ytData}
-            ttData={ttData}
-            igData={igData}
-            fbData={fbData}
-          />
-
-          {/* SCORECARD TABLE */}
+          {/* CHANNEL SCORECARD TABLE (PRIMARY VIEW) */}
           <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">
-            <div className="p-5 border-b border-slate-800">
-              <h4 className="text-sm font-bold text-white">Channel Scorecard</h4>
-              <p className="text-xs text-slate-400">
-                Click any row to filter by that channel.
-              </p>
+            <div className="p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-white">Channel Scorecard</h4>
+                <p className="text-xs text-slate-400">
+                  Click any row to inspect that channel’s posts, videos, and details.
+                </p>
+              </div>
+              {selectedChannel !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedChannel('all')}
+                  className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                >
+                  Show All Channels
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto">
@@ -885,7 +786,8 @@ export default function MarketingInsightsView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">
-                  {effectiveFilteredRows.map((row) => {
+                  {effectiveChannelRows.map((row) => {
+                    const isSelected = selectedChannel === row.channel
                     const secondaryCount =
                       activeGoals.preset === 'saas_agency'
                         ? (row.signupLeads || 0) + row.signals.emailSignups
@@ -896,11 +798,19 @@ export default function MarketingInsightsView({
                       <tr
                         key={row.channel}
                         onClick={() =>
-                          setSelectedChannel(selectedChannel === row.channel ? 'all' : row.channel)
+                          setSelectedChannel(isSelected ? 'all' : row.channel)
                         }
-                        className="hover:bg-slate-800/40 transition-colors cursor-pointer"
+                        className={`transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#C9A66B]/10 hover:bg-[#C9A66B]/15'
+                            : 'hover:bg-slate-800/40'
+                        }`}
                       >
-                        <td className="py-3.5 px-4 font-bold text-white">
+                        <td
+                          className={`py-3.5 px-4 font-bold text-white border-l-2 ${
+                            isSelected ? 'border-[#C9A66B]' : 'border-transparent'
+                          }`}
+                        >
                           <div className="flex items-center gap-2.5">
                             {LOGO_CHANNELS.has(row.channel) ? (
                               <MarketingChannelLogo channel={row.channel} className="w-4 h-4" />
@@ -911,6 +821,11 @@ export default function MarketingInsightsView({
                               />
                             )}
                             <span>{row.shortLabel}</span>
+                            {isSelected && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#C9A66B]/20 text-[#E5C992] text-[9px] font-bold uppercase tracking-wide">
+                                Viewing
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-right">{row.reach.toLocaleString()}</td>
@@ -934,8 +849,78 @@ export default function MarketingInsightsView({
                     )
                   })}
                 </tbody>
+                {effectiveChannelRows.length > 0 && (
+                  <tfoot className="bg-slate-950/80 border-t border-slate-700 text-white font-bold">
+                    <tr>
+                      <td className="py-3 px-4 uppercase tracking-wider text-[11px] text-slate-300">
+                        Total
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        {scorecardTotals.reach.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-sky-300">
+                        {scorecardTotals.clicks.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-[#E5C992]">
+                        {scorecardTotals.highIntent.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right">{scorecardTotals.avgRetention}%</td>
+                      <td className="py-3 px-4 text-right text-purple-300">
+                        {scorecardTotals.secondary.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-emerald-400">
+                        {scorecardTotals.primary.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-4 text-right text-slate-300">
+                        {scorecardTotals.posts}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
+          </div>
+
+          {/* SINGLE-CHANNEL DRILL-DOWN (ONLY WHEN A CHANNEL ROW OR FILTER IS SELECTED) */}
+          {selectedChannel !== 'all' && (
+            <ChannelSignalPanels
+              selectedChannel={selectedChannel}
+              channels={effectiveChannelRows}
+              orgGoals={activeGoals}
+              ytData={ytData}
+              ttData={ttData}
+              igData={igData}
+              fbData={fbData}
+            />
+          )}
+
+          {/* OPTIONAL COLLAPSIBLE DAILY TREND CHART */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowTrendChart((v) => !v)}
+              className="w-full rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800 px-5 py-3.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5">
+                <TrendingUp className="w-4 h-4 text-[#C9A66B]" />
+                <span className="text-xs font-bold text-slate-200">
+                  {showTrendChart
+                    ? 'Hide Daily Trend'
+                    : 'Show Daily Reach & Retention Trend'}
+                </span>
+              </div>
+              {showTrendChart ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+            {showTrendChart && (
+              <MomentumAndRetentionChart
+                trendSeries={data?.trendSeries || []}
+                activeChannelLabel={activeChannelLabel}
+              />
+            )}
           </div>
 
           {/* COMPACT COLLAPSIBLE TEST TIMELINE */}

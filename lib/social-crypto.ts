@@ -53,6 +53,7 @@ export interface OAuthStatePayload {
   email: string
   returnTo: string
   codeVerifier?: string
+  clientId?: string
   flow?: string
   exp: number
 }

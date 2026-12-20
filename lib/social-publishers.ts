@@ -55,6 +55,19 @@ function buildFullCopy(post: PublishPostInput): string {
   return parts.filter(Boolean).join('\n\n')
 }
 
+export function buildTikTokCaption(post: PublishPostInput, maxLen = 2200): string {
+  const title = (post.title || '').trim()
+  const caption = (post.caption || '').trim()
+  const hashtags = (post.hashtags || '').trim()
+  const cta = shouldIncludeCtaInCaption(post) ? (post.cta_url || '').trim() : ''
+  const includeTitle =
+    Boolean(title) && (!caption || !caption.toLowerCase().includes(title.toLowerCase()))
+  return [includeTitle ? title : '', caption, hashtags, cta]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, maxLen)
+}
+
 export async function refreshYouTubeAccessToken(
   conn: SocialConnectionRow,
   db: any
@@ -112,6 +125,54 @@ export async function refreshTikTokAccessToken(
   }
 
   const refreshToken = decryptToken(conn.refresh_token_enc)
+  const isTikTokBusiness = conn.metadata?.auth_method === 'tiktok_business'
+
+  if (isTikTokBusiness) {
+    const appId = process.env.TIKTOK_BUSINESS_APP_ID?.trim()
+    const appSecret = process.env.TIKTOK_BUSINESS_APP_SECRET?.trim()
+    if (!refreshToken || !appId || !appSecret) return current
+
+    const res = await fetch('https://business-api.tiktok.com/open_api/v1.3/tt_user/oauth2/token/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: appId,
+        client_secret: appSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      }),
+    })
+    const raw = await res.json().catch(() => ({}))
+    const tokenData = raw?.data || raw
+    if (
+      !res.ok ||
+      (raw?.code !== undefined && Number(raw.code) !== 0) ||
+      !tokenData?.access_token
+    ) {
+      return current
+    }
+
+    const nextExpires = tokenData.expires_in
+      ? new Date(Date.now() + Number(tokenData.expires_in) * 1000).toISOString()
+      : null
+
+    await db
+      .from('marketing_social_connections')
+      .update({
+        access_token_enc: encryptToken(String(tokenData.access_token)),
+        refresh_token_enc: tokenData.refresh_token
+          ? encryptToken(String(tokenData.refresh_token))
+          : conn.refresh_token_enc,
+        token_expires_at: nextExpires,
+        status: 'connected',
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', conn.id)
+
+    return String(tokenData.access_token)
+  }
+
   const clientKey = process.env.TIKTOK_CLIENT_KEY?.trim()
   const clientSecret = process.env.TIKTOK_CLIENT_SECRET?.trim()
   if (!refreshToken || !clientKey || !clientSecret) return current
@@ -2117,6 +2178,124 @@ async function resolveTikTokPublishedUrl(
   return profileUrl
 }
 
+async function publishToTikTokBusiness(
+  conn: SocialConnectionRow,
+  post: PublishPostInput,
+  token: string,
+  effectiveTtFormat: 'video' | 'photo',
+  firstVideo: MarketingMediaFile | undefined,
+  images: MarketingMediaFile[]
+): Promise<ChannelDeliveryStatus> {
+  const now = new Date().toISOString()
+  const businessId = String(
+    conn.metadata?.business_id || conn.metadata?.tiktok_open_id || conn.account_id
+  )
+  const ttOpts = post.platform_options?.tiktok
+  const cleanHandle = conn.account_handle
+    ? conn.account_handle.startsWith('@')
+      ? conn.account_handle
+      : '@' + conn.account_handle
+    : undefined
+  const profileUrl = cleanHandle ? 'https://www.tiktok.com/' + cleanHandle : undefined
+
+  if (effectiveTtFormat === 'photo') {
+    const res = await fetch('https://business-api.tiktok.com/open_api/v1.3/business/photo/publish/', {
+      method: 'POST',
+      headers: {
+        'Access-Token': token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        business_id: businessId,
+        photo_images: images.slice(0, 35).map((i) => i.url),
+        photo_cover_index: 0,
+        post_info: {
+          title: post.title.trim().slice(0, 90),
+          caption: buildFullCopy(post).slice(0, 4000),
+          privacy_level: 'PUBLIC_TO_EVERYONE',
+          disable_comment: ttOpts?.allow_comments === false,
+        },
+      }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || (data?.code !== undefined && Number(data.code) !== 0)) {
+      return {
+        state: 'failed',
+        note: data?.message || `TikTok Business Photo publish failed (HTTP ${res.status}).`,
+        updated_at: now,
+      }
+    }
+    return {
+      state: 'live',
+      url: profileUrl,
+      note:
+        'Published Photo Carousel directly to TikTok Business (' +
+        conn.account_name +
+        ') with title, caption & hashtags',
+      updated_at: now,
+    }
+  }
+
+  if (!firstVideo) {
+    return {
+      state: 'failed',
+      note: 'TikTok requires an uploaded vertical video (MP4/MOV).',
+      updated_at: now,
+    }
+  }
+
+  const postInfo: Record<string, any> = {
+    caption: buildTikTokCaption(post, 2200),
+    privacy_level: 'PUBLIC_TO_EVERYONE',
+    disable_comment: ttOpts?.allow_comments === false,
+    disable_duet: ttOpts?.allow_duet === false,
+    disable_stitch: ttOpts?.allow_stitch === false,
+  }
+  if (
+    typeof ttOpts?.cover_timestamp_sec === 'number' &&
+    !Number.isNaN(ttOpts.cover_timestamp_sec) &&
+    ttOpts.cover_timestamp_sec >= 0
+  ) {
+    postInfo.video_cover_timestamp_ms = Math.round(ttOpts.cover_timestamp_sec * 1000)
+  }
+
+  const res = await fetch('https://business-api.tiktok.com/open_api/v1.3/business/video/publish/', {
+    method: 'POST',
+    headers: {
+      'Access-Token': token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      business_id: businessId,
+      video_url: firstVideo.url,
+      post_info: postInfo,
+    }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || (data?.code !== undefined && Number(data.code) !== 0)) {
+    return {
+      state: 'failed',
+      note: data?.message || `TikTok Business video publish failed (HTTP ${res.status}).`,
+      updated_at: now,
+    }
+  }
+
+  const postUrl =
+    data?.data?.item_id && cleanHandle
+      ? 'https://www.tiktok.com/' + cleanHandle + '/video/' + String(data.data.item_id)
+      : profileUrl
+
+  return {
+    state: 'live',
+    url: postUrl,
+    note:
+      'Published directly to TikTok Business (' +
+      conn.account_name +
+      ') with title, caption & hashtags',
+    updated_at: now,
+  }
+}
+
 async function publishToTikTok(
   conn: SocialConnectionRow,
   post: PublishPostInput,
@@ -2148,6 +2327,10 @@ async function publishToTikTok(
   const token = await refreshTikTokAccessToken(conn, db)
   if (!token) {
     return { state: 'failed', note: 'TikTok OAuth token missing or expired.', updated_at: now }
+  }
+
+  if (conn.metadata?.auth_method === 'tiktok_business') {
+    return publishToTikTokBusiness(conn, post, token, effectiveTtFormat, firstVideo, images)
   }
 
   const useDirectPost = process.env.TIKTOK_DIRECT_POST_APPROVED === 'true'
@@ -2224,7 +2407,7 @@ async function publishToTikTok(
 
   const buildTikTokPostInfo = (privacyLevel: string) => {
     const info: Record<string, any> = {
-      title: `${post.title} ${post.hashtags || ''}`.trim().slice(0, 2200),
+      title: buildTikTokCaption(post, 2200),
       privacy_level: privacyLevel,
     }
     if (
@@ -2532,12 +2715,25 @@ export async function dispatchToConnectedSocialChannels(
     .eq('organization_slug', organizationSlug)
     .eq('status', 'connected')
     .in('channel', socialChannels)
+    .order('updated_at', { ascending: false })
 
   const now = new Date().toISOString()
   const connByChannel = new Map<string, SocialConnectionRow>()
   if (!error && Array.isArray(connections)) {
     for (const c of connections) {
-      if (!connByChannel.has(c.channel)) connByChannel.set(c.channel, c)
+      if (c.channel === 'tiktok' && c.metadata?.auth_method === 'tiktok_mcp') {
+        continue
+      }
+      const existing = connByChannel.get(c.channel)
+      if (!existing) {
+        connByChannel.set(c.channel, c)
+      } else if (
+        c.channel === 'tiktok' &&
+        c.metadata?.auth_method === 'tiktok_business' &&
+        existing.metadata?.auth_method !== 'tiktok_business'
+      ) {
+        connByChannel.set(c.channel, c)
+      }
     }
   }
 

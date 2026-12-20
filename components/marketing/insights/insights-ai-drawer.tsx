@@ -36,11 +36,31 @@ export function InsightsAiDrawer({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [asking, setAsking] = useState(false)
+  const [tiktokMcpConnected, setTiktokMcpConnected] = useState(false)
+  const [tiktokMcpAccountName, setTiktokMcpAccountName] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, asking])
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    fetch(`/api/marketing/ai/settings?org=${encodeURIComponent(organizationSlug)}`, {
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!active || !json) return
+        setTiktokMcpConnected(Boolean(json.tiktokMcpConnected))
+        setTiktokMcpAccountName(json.tiktokMcpAccountName || null)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [open, organizationSlug])
 
   if (!open) return null
 
@@ -77,6 +97,13 @@ export function InsightsAiDrawer({
         return
       }
       setMessages((prev) => [...prev, { role: 'assistant', content: json.reply }])
+      if (Array.isArray(json.tiktokResearchToolsUsed) && json.tiktokResearchToolsUsed.length > 0) {
+        toast.success(
+          `Live TikTok research used (${json.tiktokResearchToolsUsed.length} tool${
+            json.tiktokResearchToolsUsed.length === 1 ? '' : 's'
+          })`
+        )
+      }
     } catch {
       toast.error('Network error reaching AI Analyst.')
     } finally {
@@ -118,6 +145,41 @@ export function InsightsAiDrawer({
           </div>
         </div>
 
+        {/* TikTok Research MCP Bar */}
+        <div className="px-4 py-2 border-b border-slate-800/80 bg-slate-950/60 flex items-center justify-between gap-2">
+          {tiktokMcpConnected ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-300 shrink-0">
+                TikTok Research MCP Live
+              </span>
+              <span className="text-[10px] text-slate-400 truncate">
+                {tiktokMcpAccountName || 'Connected'}
+              </span>
+            </div>
+          ) : (
+            <>
+              <span className="text-[10.5px] text-slate-400 truncate">
+                Add live TikTok trends &amp; keyword research
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const ret =
+                    typeof window !== 'undefined'
+                      ? `${window.location.pathname}?marketing_tab=insights`
+                      : '/user/dashboard?marketing_tab=insights'
+                  window.location.href = `/api/marketing/oauth/tiktok-mcp/connect?org=${encodeURIComponent(
+                    organizationSlug
+                  )}&returnTo=${encodeURIComponent(ret)}`
+                }}
+                className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/35 text-[10px] font-bold text-purple-200 shrink-0 cursor-pointer"
+              >
+                Connect TikTok Research (MCP)
+              </button>
+            </>
+          )}
+        </div>
+
         {/* Messages */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {messages.length === 0 ? (
@@ -129,7 +191,13 @@ export function InsightsAiDrawer({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Quick Questions
                 </p>
-                {STARTER_PROMPTS.map((prompt) => (
+                {(tiktokMcpConnected
+                  ? [
+                      'Research trending TikTok keywords & comment insights for our next videos',
+                      ...STARTER_PROMPTS,
+                    ]
+                  : STARTER_PROMPTS
+                ).map((prompt) => (
                   <button
                     key={prompt}
                     type="button"

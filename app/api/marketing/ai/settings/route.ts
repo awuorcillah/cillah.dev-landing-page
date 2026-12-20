@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { resolveMarketingAuth, getServiceRoleClient } from '@/lib/marketing-auth'
 import { encryptToken } from '@/lib/social-crypto'
+import { getActiveTikTokMcpConnection } from '@/lib/tiktok-mcp'
 
 const ALLOWED_TEXT_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'] as const
 const ALLOWED_IMAGE_MODELS = ['gpt-image-1', 'dall-e-3'] as const
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
     }
 
     const canManageAiSettings = Boolean(context.permissions.canManageRoles || context.isPlatformAdmin)
+    const mcpConn = await getActiveTikTokMcpConnection(db, orgSlug).catch(() => null)
 
     return NextResponse.json({
       configured: Boolean(data?.openai_key_last4),
@@ -51,6 +53,9 @@ export async function GET(request: NextRequest) {
       updatedBy: data?.updated_by || null,
       updatedAt: data?.updated_at || null,
       canManageAiSettings,
+      tiktokMcpConnected: Boolean(mcpConn),
+      tiktokMcpAccountName: mcpConn?.account_name || null,
+      tiktokMcpToolCount: Number(mcpConn?.metadata?.mcp_tool_count || 0),
     })
   } catch (err: any) {
     console.error('[Marketing AI Settings GET Error]:', err)

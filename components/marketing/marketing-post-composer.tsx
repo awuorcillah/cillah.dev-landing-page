@@ -88,6 +88,23 @@ async function parseJsonSafe(res: Response): Promise<Record<string, any>> {
   }
 }
 
+function buildTikTokClipboardText(post: MarketingPostRecord): string {
+  const title = (post.title || '').trim()
+  const caption = (post.caption || '').trim()
+  const hashtags = (post.hashtags || '').trim()
+  const omitCta = post.platform_options?.omit_cta_from_caption
+  const includeCta =
+    Boolean(post.cta_url?.trim()) &&
+    (typeof omitCta === 'boolean' ? !omitCta : !post.first_comment?.trim())
+  const cta = includeCta ? (post.cta_url || '').trim() : ''
+  const includeTitle =
+    Boolean(title) && (!caption || !caption.toLowerCase().includes(title.toLowerCase()))
+  return [includeTitle ? title : '', caption, hashtags, cta]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, 2200)
+}
+
 export default function MarketingPostComposer({
   organizationSlug,
   permissions,
@@ -114,6 +131,7 @@ export default function MarketingPostComposer({
     statusText: string
   } | null>(null)
   const [isDragging, setIsDragging] = useState(false)
+  const [copiedTikTokPostId, setCopiedTikTokPostId] = useState<string | null>(null)
 
   // Selected Channels (controlled from Channel ▾ dropdown in MarketingHub, with empty default)
   const [localChannels, setLocalChannels] = useState<MarketingChannelId[]>([])
@@ -2590,8 +2608,40 @@ export default function MarketingPostComposer({
                     </div>
 
                     {/* Per-Channel Delivery Results (Live Links + Exact Failure Reasons) */}
-                    {post.channel_statuses && Object.keys(post.channel_statuses).length > 0 && (
+                    {(post.channels.includes('tiktok') ||
+                      (post.channel_statuses && Object.keys(post.channel_statuses).length > 0)) && (
                       <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                        {post.channels.includes('tiktok') &&
+                          post.channel_statuses?.tiktok?.state !== 'live' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(buildTikTokClipboardText(post))
+                                  setCopiedTikTokPostId(post.id)
+                                  setTimeout(() => {
+                                    setCopiedTikTokPostId((prev) => (prev === post.id ? null : prev))
+                                  }, 2500)
+                                  toast.success(
+                                    'TikTok title, caption & hashtags copied! Paste in the TikTok app.'
+                                  )
+                                } catch {
+                                  toast.error('Could not copy to clipboard.')
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer transition-colors"
+                            >
+                              {copiedTikTokPostId === post.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-300" /> Copied for TikTok
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" /> Copy TikTok Caption &amp; Hashtags
+                                </>
+                              )}
+                            </button>
+                          )}
                         {post.first_comment && post.channels.includes('tiktok') && (
                           <button
                             type="button"

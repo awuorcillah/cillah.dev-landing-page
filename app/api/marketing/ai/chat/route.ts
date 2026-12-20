@@ -3,6 +3,11 @@ import { z } from 'zod'
 import { resolveMarketingAuth, getServiceRoleClient } from '@/lib/marketing-auth'
 import { decryptToken } from '@/lib/social-crypto'
 import { getChannelConfig } from '@/lib/marketing-config'
+import {
+  getActiveTikTokMcpConnection,
+  refreshTikTokMcpAccessToken,
+  runOpenAiChatWithTikTokMcp,
+} from '@/lib/tiktok-mcp'
 
 export const maxDuration = 60
 
@@ -220,36 +225,80 @@ export async function POST(request: NextRequest) {
       String(settingsRow?.brand_system_prompt || '')
     )
 
-    // 5. Call OpenAI Chat Completions with the organization's key
-    const openAiRes = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openAiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: settingsRow?.model_name || 'gpt-4o-mini',
-        temperature: 0.75,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: systemPrompt }, ...orderedHistory],
-      }),
-    })
+    // 5. Call OpenAI Chat Completions (with live TikTok Social MCP research tools when connected)
+    const modelName = settingsRow?.model_name || 'gpt-4o-mini'
+    const allMessages = [{ role: 'system', content: systemPrompt }, ...orderedHistory]
+    let rawText = ''
+    let tiktokResearchToolsUsed: string[] = []
+    let handledByMcp = false
 
-    const openAiJson = await openAiRes.json().catch(() => ({}))
-    if (!openAiRes.ok) {
-      const apiMsg = String(openAiJson?.error?.message || '')
-      let friendly = apiMsg || `OpenAI request failed (HTTP ${openAiRes.status}).`
-      if (openAiRes.status === 401) {
-        friendly =
-          'Your organization’s OpenAI API key was rejected (Invalid API key). Please update it in AI Studio Settings.'
-      } else if (openAiRes.status === 429) {
-        friendly =
-          'OpenAI quota or billing limit reached for this organization’s key. Check billing/credits in platform.openai.com.'
+    const mcpConn = await getActiveTikTokMcpConnection(db, orgSlug).catch(() => null)
+    const mcpToken = mcpConn ? await refreshTikTokMcpAccessToken(mcpConn, db).catch(() => null) : null
+
+    if (mcpToken) {
+      try {
+        const mcpResult = await runOpenAiChatWithTikTokMcp({
+          openAiKey,
+          model: modelName,
+          temperature: 0.75,
+          messages: allMessages,
+          accessToken: mcpToken,
+          finalJsonMode: true,
+        })
+        if (mcpResult.openAiError) {
+          const errStatus = mcpResult.openAiError.status
+          let friendly = mcpResult.openAiError.message
+          if (errStatus === 401) {
+            friendly =
+              'Your organization’s OpenAI API key was rejected (Invalid API key). Please update it in AI Studio Settings.'
+          } else if (errStatus === 429) {
+            friendly =
+              'OpenAI quota or billing limit reached for this organization’s key. Check billing/credits in platform.openai.com.'
+          }
+          return NextResponse.json(
+            { error: friendly },
+            { status: errStatus >= 400 && errStatus < 500 ? errStatus : 502 }
+          )
+        }
+        rawText = mcpResult.content
+        tiktokResearchToolsUsed = mcpResult.toolsUsed
+        handledByMcp = true
+      } catch (mcpErr) {
+        console.warn('[AI Studio TikTok MCP Fallback]:', mcpErr)
       }
-      return NextResponse.json({ error: friendly }, { status: openAiRes.status >= 400 && openAiRes.status < 500 ? openAiRes.status : 502 })
     }
 
-    const rawText = String(openAiJson?.choices?.[0]?.message?.content || '').trim()
+    if (!handledByMcp) {
+      const openAiRes = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: modelName,
+          temperature: 0.75,
+          response_format: { type: 'json_object' },
+          messages: allMessages,
+        }),
+      })
+
+      const openAiJson = await openAiRes.json().catch(() => ({}))
+      if (!openAiRes.ok) {
+        const apiMsg = String(openAiJson?.error?.message || '')
+        let friendly = apiMsg || `OpenAI request failed (HTTP ${openAiRes.status}).`
+        if (openAiRes.status === 401) {
+          friendly =
+            'Your organization’s OpenAI API key was rejected (Invalid API key). Please update it in AI Studio Settings.'
+        } else if (openAiRes.status === 429) {
+          friendly =
+            'OpenAI quota or billing limit reached for this organization’s key. Check billing/credits in platform.openai.com.'
+        }
+        return NextResponse.json({ error: friendly }, { status: openAiRes.status >= 400 && openAiRes.status < 500 ? openAiRes.status : 502 })
+      }
+
+      rawText = String(openAiJson?.choices?.[0]?.message?.content || '').trim()
+    }
     let replyText = rawText || 'Here is an updated idea for your post.'
     let draftPayload: Record<string, any> | null = null
 
@@ -295,6 +344,7 @@ export async function POST(request: NextRequest) {
       conversation: { ...conversation, updated_at: assistantNow },
       userMessage,
       assistantMessage,
+      tiktokResearchToolsUsed,
     })
   } catch (err: any) {
     console.error('[Marketing AI Chat Error]:', err)

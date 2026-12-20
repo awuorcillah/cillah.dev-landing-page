@@ -66,6 +66,20 @@ export async function GET(request: NextRequest) {
       requiredEnv: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_SECRET'],
       portalUrl: 'https://developers.tiktok.com/apps/',
     },
+    'tiktok-business': {
+      configured: Boolean(
+        process.env.TIKTOK_BUSINESS_APP_ID && process.env.TIKTOK_BUSINESS_APP_SECRET
+      ),
+      callbackUrl: `${origin}/api/marketing/oauth/tiktok-business/callback`,
+      requiredEnv: ['TIKTOK_BUSINESS_APP_ID', 'TIKTOK_BUSINESS_APP_SECRET'],
+      portalUrl: 'https://business-api.tiktok.com/portal/apps',
+    },
+    'tiktok-mcp': {
+      configured: true,
+      callbackUrl: `${origin}/api/marketing/oauth/tiktok-mcp/callback`,
+      requiredEnv: [],
+      portalUrl: 'https://business-api.tiktok.com/portal/docs/tiktok-social-mcp-server/v1.3',
+    },
     gmail: {
       configured: Boolean(
         (process.env.GMAIL_CLIENT_ID ||

@@ -29,15 +29,14 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
   }
 
   const db = getServiceRoleClient() || supabase
-  const { data: conn, error: connError } = await db
+  const { data: conns, error: connError } = await db
     .from('marketing_social_connections')
     .select('*')
     .eq('organization_slug', orgSlug)
     .eq('channel', 'tiktok')
     .eq('status', 'connected')
     .order('updated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+    .limit(10)
 
   if (connError) {
     if (isMissingTableError(connError)) {
@@ -45,6 +44,14 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
     }
     return NextResponse.json({ error: connError.message }, { status: 500 })
   }
+
+  const eligibleConns = Array.isArray(conns)
+    ? conns.filter((c: any) => c?.metadata?.auth_method !== 'tiktok_mcp')
+    : []
+  const conn =
+    eligibleConns.find((c: any) => c?.metadata?.auth_method === 'tiktok_business') ||
+    eligibleConns[0] ||
+    null
 
   if (!conn) {
     return NextResponse.json({
@@ -66,50 +73,178 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
     )
   }
 
-  const [userRes, videosRes] = await Promise.all([
-    fetch(
-      'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url,follower_count,following_count,likes_count,video_count',
-      {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        cache: 'no-store',
-      }
-    ),
-    fetch(
-      'https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,cover_image_url,share_url,view_count,like_count,comment_count,share_count',
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ max_count: 20 }),
-        cache: 'no-store',
-      }
-    ),
-  ])
+  const isTikTokBusiness = conn.metadata?.auth_method === 'tiktok_business'
+  let profile: {
+    openId: string
+    displayName: string
+    username: string | null
+    avatarUrl: string | null
+    followerCount: number
+    followingCount: number
+    lifetimeLikes: number
+    videoCount: number
+  }
+  let userErr: string | null = null
+  let videoErr: string | null = null
+  let videos: TikTokVideoSummary[] = []
+  let anyRequestOk = false
 
-  const [userJson, videosJson] = await Promise.all([
-    userRes.json().catch(() => ({})),
-    videosRes.json().catch(() => ({})),
-  ])
+  if (isTikTokBusiness) {
+    const businessId = String(
+      conn.metadata?.business_id || conn.metadata?.tiktok_open_id || conn.account_id
+    )
+    const profileFields = JSON.stringify([
+      'username',
+      'display_name',
+      'profile_image',
+      'followers_count',
+      'following_count',
+      'likes_count',
+      'video_count',
+    ])
+    const videoFields = JSON.stringify([
+      'item_id',
+      'caption',
+      'create_time',
+      'thumbnail_url',
+      'share_url',
+      'video_views',
+      'likes',
+      'comments',
+      'shares',
+    ])
+    const [userRes, videosRes] = await Promise.all([
+      fetch(
+        `https://business-api.tiktok.com/open_api/v1.3/business/get/?business_id=${encodeURIComponent(businessId)}&fields=${encodeURIComponent(profileFields)}`,
+        {
+          headers: { 'Access-Token': accessToken },
+          cache: 'no-store',
+        }
+      ),
+      fetch(
+        `https://business-api.tiktok.com/open_api/v1.3/business/video/list/?business_id=${encodeURIComponent(businessId)}&fields=${encodeURIComponent(videoFields)}&max_count=20`,
+        {
+          headers: { 'Access-Token': accessToken },
+          cache: 'no-store',
+        }
+      ),
+    ])
+    const [userJson, videosJson] = await Promise.all([
+      userRes.json().catch(() => ({})),
+      videosRes.json().catch(() => ({})),
+    ])
+    anyRequestOk = userRes.ok || videosRes.ok
 
-  const user = userJson?.data?.user || {}
-  const profile = {
-    openId: user.open_id || conn.account_id,
-    displayName: user.display_name || conn.account_name,
-    username: user.username ? `@${user.username}` : conn.account_handle || null,
-    avatarUrl: user.avatar_url || conn.account_avatar_url || null,
-    followerCount: Number(user.follower_count || 0),
-    followingCount: Number(user.following_count || 0),
-    lifetimeLikes: Number(user.likes_count || 0),
-    videoCount: Number(user.video_count || 0),
+    const biz = userJson?.data || {}
+    profile = {
+      openId: businessId,
+      displayName: biz.display_name || conn.account_name,
+      username: biz.username ? `@${String(biz.username).replace(/^@/, '')}` : conn.account_handle || null,
+      avatarUrl: biz.profile_image || conn.account_avatar_url || null,
+      followerCount: Number(biz.followers_count || 0),
+      followingCount: Number(biz.following_count || 0),
+      lifetimeLikes: Number(biz.likes_count || 0),
+      videoCount: Number(biz.video_count || 0),
+    }
+
+    userErr = userJson?.code !== undefined && Number(userJson.code) !== 0 ? String(userJson.message || 'TikTok Business profile fetch failed.') : null
+    videoErr = videosJson?.code !== undefined && Number(videosJson.code) !== 0 ? String(videosJson.message || 'TikTok Business video list fetch failed.') : null
+
+    const rawVideos: any[] = Array.isArray(videosJson?.data?.videos)
+      ? videosJson.data.videos
+      : Array.isArray(videosJson?.data?.list)
+      ? videosJson.data.list
+      : []
+    videos = rawVideos.map((v) => {
+      const views = Number(v.video_views ?? v.view_count ?? 0)
+      const likes = Number(v.likes ?? v.like_count ?? 0)
+      const comments = Number(v.comments ?? v.comment_count ?? 0)
+      const shares = Number(v.shares ?? v.share_count ?? 0)
+      const rawTime = v.create_time
+      const ts = rawTime
+        ? new Date(typeof rawTime === 'number' && rawTime < 1e12 ? rawTime * 1000 : Number(rawTime) || rawTime).toISOString()
+        : new Date().toISOString()
+      return {
+        id: String(v.item_id || v.id || ''),
+        title: String(v.caption || v.title || 'TikTok Video'),
+        createTime: ts,
+        coverImageUrl: v.thumbnail_url || v.cover_image_url || null,
+        shareUrl: v.share_url || null,
+        views,
+        likes,
+        comments,
+        shares,
+        engagements: likes + comments + shares,
+      }
+    })
+  } else {
+    const [userRes, videosRes] = await Promise.all([
+      fetch(
+        'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url,follower_count,following_count,likes_count,video_count',
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          cache: 'no-store',
+        }
+      ),
+      fetch(
+        'https://open.tiktokapis.com/v2/video/list/?fields=id,title,create_time,cover_image_url,share_url,view_count,like_count,comment_count,share_count',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ max_count: 20 }),
+          cache: 'no-store',
+        }
+      ),
+    ])
+
+    const [userJson, videosJson] = await Promise.all([
+      userRes.json().catch(() => ({})),
+      videosRes.json().catch(() => ({})),
+    ])
+    anyRequestOk = userRes.ok || videosRes.ok
+
+    const user = userJson?.data?.user || {}
+    profile = {
+      openId: user.open_id || conn.account_id,
+      displayName: user.display_name || conn.account_name,
+      username: user.username ? `@${user.username}` : conn.account_handle || null,
+      avatarUrl: user.avatar_url || conn.account_avatar_url || null,
+      followerCount: Number(user.follower_count || 0),
+      followingCount: Number(user.following_count || 0),
+      lifetimeLikes: Number(user.likes_count || 0),
+      videoCount: Number(user.video_count || 0),
+    }
+
+    userErr = userJson?.error && userJson.error.code !== 'ok' ? userJson.error.message : null
+    videoErr =
+      videosJson?.error && videosJson.error.code !== 'ok' ? videosJson.error.message : null
+
+    const rawVideos: any[] = Array.isArray(videosJson?.data?.videos) ? videosJson.data.videos : []
+    videos = rawVideos.map((v) => {
+      const views = Number(v.view_count || 0)
+      const likes = Number(v.like_count || 0)
+      const comments = Number(v.comment_count || 0)
+      const shares = Number(v.share_count || 0)
+      const ts = v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : new Date().toISOString()
+      return {
+        id: String(v.id || ''),
+        title: String(v.title || 'TikTok Video'),
+        createTime: ts,
+        coverImageUrl: v.cover_image_url || null,
+        shareUrl: v.share_url || null,
+        views,
+        likes,
+        comments,
+        shares,
+        engagements: likes + comments + shares,
+      }
+    })
   }
 
-  const userErr = userJson?.error && userJson.error.code !== 'ok' ? userJson.error.message : null
-  const videoErr =
-    videosJson?.error && videosJson.error.code !== 'ok' ? videosJson.error.message : null
-
-  if (!userRes.ok && !videosRes.ok) {
+  if (!anyRequestOk) {
     return NextResponse.json({
       connected: true,
       profile,
@@ -120,27 +255,6 @@ async function fetchLiveTikTokInsights(orgSlug: string, persistToMetrics: boolea
         'TikTok Display API scopes (user.info.stats, video.list) are not authorized yet. Add Display API in TikTok Developer Portal and reconnect TikTok.',
     })
   }
-
-  const rawVideos: any[] = Array.isArray(videosJson?.data?.videos) ? videosJson.data.videos : []
-  const videos: TikTokVideoSummary[] = rawVideos.map((v) => {
-    const views = Number(v.view_count || 0)
-    const likes = Number(v.like_count || 0)
-    const comments = Number(v.comment_count || 0)
-    const shares = Number(v.share_count || 0)
-    const ts = v.create_time ? new Date(Number(v.create_time) * 1000).toISOString() : new Date().toISOString()
-    return {
-      id: String(v.id || ''),
-      title: String(v.title || 'TikTok Video'),
-      createTime: ts,
-      coverImageUrl: v.cover_image_url || null,
-      shareUrl: v.share_url || null,
-      views,
-      likes,
-      comments,
-      shares,
-      engagements: likes + comments + shares,
-    }
-  })
 
   const totals = videos.reduce(
     (acc, v) => {

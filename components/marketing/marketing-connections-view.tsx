@@ -56,6 +56,8 @@ export interface ProviderReadinessMap {
   linkedin?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   youtube?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   tiktok?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  'tiktok-business'?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
+  'tiktok-mcp'?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   gmail?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   outlook?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
   whatsapp?: { configured: boolean; callbackUrl: string; requiredEnv: string[]; portalUrl: string }
@@ -198,8 +200,10 @@ export default function MarketingConnectionsView({
     const cfg = providerConfig[providerId]
     const metaFallbackReady =
       providerId === 'instagram' && !cfg?.configured && Boolean(providerConfig.meta?.configured)
+    const tiktokBusinessReady =
+      providerId === 'tiktok' && Boolean(providerConfig['tiktok-business']?.configured)
 
-    if (!cfg?.configured && !metaFallbackReady) {
+    if (!cfg?.configured && !metaFallbackReady && !tiktokBusinessReady) {
       if (showPlatformDeveloperSetup) {
         setExpandedGuide(providerId)
         toast.info(
@@ -211,8 +215,14 @@ export default function MarketingConnectionsView({
       return
     }
 
-    const targetProvider = metaFallbackReady ? 'meta' : providerId
-    if (metaFallbackReady) {
+    const targetProvider = tiktokBusinessReady
+      ? 'tiktok-business'
+      : metaFallbackReady
+      ? 'meta'
+      : providerId
+    if (tiktokBusinessReady) {
+      toast.info('Opening TikTok for Business login for direct posting with captions & hashtags...')
+    } else if (metaFallbackReady) {
       toast.info('Opening Facebook Login to connect your Instagram Business account...')
     }
     const connectUrl = `/api/marketing/oauth/${targetProvider}/connect?org=${encodeURIComponent(
@@ -334,7 +344,9 @@ export default function MarketingConnectionsView({
               : provider.id === 'meta'
               ? connections.filter((c) => c.channel === 'facebook')
               : connections.filter((c) => c.provider === provider.id)
-          const isConfigured = Boolean(cfg?.configured)
+          const isConfigured =
+            Boolean(cfg?.configured) ||
+            (provider.id === 'tiktok' && Boolean(providerConfig['tiktok-business']?.configured))
           const metaFallbackReady =
             provider.id === 'instagram' && !isConfigured && Boolean(providerConfig.meta?.configured)
           const isReady = isConfigured || (metaFallbackReady && !showPlatformDeveloperSetup)
@@ -401,6 +413,23 @@ export default function MarketingConnectionsView({
                               <span className="ml-1.5 text-[10px] font-semibold uppercase text-[#C9A66B]">
                                 ({conn.channel})
                               </span>
+                              {conn.channel === 'tiktok' && (
+                                <span
+                                  className={`ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold uppercase border ${
+                                    conn.metadata?.auth_method === 'tiktok_business'
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                      : conn.metadata?.auth_method === 'tiktok_mcp'
+                                      ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                                      : 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                  }`}
+                                >
+                                  {conn.metadata?.auth_method === 'tiktok_business'
+                                    ? 'Direct Post'
+                                    : conn.metadata?.auth_method === 'tiktok_mcp'
+                                    ? 'Research MCP'
+                                    : 'Inbox Drafts'}
+                                </span>
+                              )}
                             </p>
                             <p className="text-[11px] text-slate-400 truncate">
                               {conn.account_handle || conn.account_id}
@@ -487,6 +516,52 @@ export default function MarketingConnectionsView({
                         >
                           Open {provider.portalLabel} <ExternalLink className="w-3 h-3" />
                         </a>
+
+                        {provider.id === 'tiktok' && providerConfig['tiktok-business'] && (
+                          <div className="mt-3 pt-3 border-t border-slate-800 space-y-2">
+                            <p className="text-emerald-300 font-bold">
+                              TikTok for Business (Direct Post with Captions &amp; Hashtags)
+                            </p>
+                            <div>
+                              <p className="text-slate-400 font-semibold mb-1">
+                                Redirect URI (TikTok for Business):
+                              </p>
+                              <div className="flex items-center gap-2">
+                                <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-cyan-300 truncate">
+                                  {providerConfig['tiktok-business'].callbackUrl}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    copyCallback(providerConfig['tiktok-business']!.callbackUrl)
+                                  }
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                >
+                                  {copiedUrl === providerConfig['tiktok-business'].callbackUrl ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Copy</span>
+                                </button>
+                              </div>
+                            </div>
+                            <div>
+                              <p className="text-slate-400 font-semibold">Vercel Env Keys:</p>
+                              <p className="text-[#E5C992] font-mono mt-0.5">
+                                {providerConfig['tiktok-business'].requiredEnv.join('  •  ')}
+                              </p>
+                            </div>
+                            <a
+                              href={providerConfig['tiktok-business'].portalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-cyan-400 hover:underline font-semibold pt-0.5"
+                            >
+                              Open TikTok for Business Portal <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -494,7 +569,27 @@ export default function MarketingConnectionsView({
               </div>
 
               {/* Action Button */}
-              <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2">
+              <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-end gap-2">
+                {provider.id === 'tiktok' && (
+                  <button
+                    type="button"
+                    disabled={!permissions.canPublishDirectly}
+                    onClick={() => {
+                      const connectUrl = `/api/marketing/oauth/tiktok-mcp/connect?org=${encodeURIComponent(
+                        organizationSlug
+                      )}&returnTo=${encodeURIComponent(pathname || '/user/dashboard')}`
+                      window.location.href = connectUrl
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-500/35 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>
+                      {providerConns.some((c) => c.metadata?.auth_method === 'tiktok_mcp')
+                        ? 'Reconnect Research MCP'
+                        : 'Connect TikTok Research (MCP)'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!permissions.canPublishDirectly || (!isReady && !showPlatformDeveloperSetup)}

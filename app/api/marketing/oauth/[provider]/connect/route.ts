@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { resolveMarketingAuth } from '@/lib/marketing-auth'
 import { generatePkcePair, signOAuthState } from '@/lib/social-crypto'
+import {
+  TIKTOK_MCP_AUTHORIZE_URL,
+  TIKTOK_MCP_RESOURCE,
+  TIKTOK_MCP_SCOPES,
+  registerTikTokMcpClient,
+} from '@/lib/tiktok-mcp'
 
 type SupportedProvider =
   | 'meta'
@@ -8,6 +14,8 @@ type SupportedProvider =
   | 'linkedin'
   | 'youtube'
   | 'tiktok'
+  | 'tiktok-business'
+  | 'tiktok-mcp'
   | 'gmail'
   | 'outlook'
   | 'whatsapp'
@@ -40,7 +48,7 @@ export async function GET(
   const org = request.nextUrl.searchParams.get('org') || 'cillah-dev'
   const returnTo = request.nextUrl.searchParams.get('returnTo') || '/user/dashboard'
 
-  if (!['meta', 'instagram', 'linkedin', 'youtube', 'tiktok', 'gmail', 'outlook', 'whatsapp'].includes(provider)) {
+  if (!['meta', 'instagram', 'linkedin', 'youtube', 'tiktok', 'tiktok-business', 'tiktok-mcp', 'gmail', 'outlook', 'whatsapp'].includes(provider)) {
     return redirectWithError(origin, returnTo, `Unsupported social provider: ${rawProvider}`)
   }
 
@@ -261,6 +269,86 @@ export async function GET(
     authUrl.searchParams.set('state', state)
     authUrl.searchParams.set('code_challenge', codeChallenge)
     authUrl.searchParams.set('code_challenge_method', 'S256')
+
+    return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'tiktok-business') {
+    const appId = process.env.TIKTOK_BUSINESS_APP_ID?.trim()
+    const appSecret = process.env.TIKTOK_BUSINESS_APP_SECRET?.trim()
+    if (!appId || !appSecret) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        'Add TIKTOK_BUSINESS_APP_ID and TIKTOK_BUSINESS_APP_SECRET in your Vercel Environment Variables once your TikTok for Business app is approved.'
+      )
+    }
+
+    const state = signOAuthState({
+      provider: 'tiktok-business',
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+    })
+
+    const customAuthUrl = process.env.TIKTOK_BUSINESS_AUTH_URL?.trim()
+    const authUrl = customAuthUrl
+      ? new URL(customAuthUrl)
+      : new URL('https://www.tiktok.com/v2/auth/authorize/')
+    if (customAuthUrl) {
+      authUrl.searchParams.set('state', state)
+      if (!authUrl.searchParams.has('redirect_uri')) {
+        authUrl.searchParams.set('redirect_uri', callbackUrl)
+      }
+    } else {
+      const scopes = (
+        process.env.TIKTOK_BUSINESS_SCOPES ||
+        'user.info.basic,user.info.username,user.info.stats,user.info.profile,video.list,video.publish,comment.list,comment.list.manage'
+      ).trim()
+      authUrl.searchParams.set('client_key', appId)
+      authUrl.searchParams.set('response_type', 'code')
+      authUrl.searchParams.set('scope', scopes)
+      authUrl.searchParams.set('redirect_uri', callbackUrl)
+      authUrl.searchParams.set('state', state)
+    }
+
+    return NextResponse.redirect(authUrl.toString())
+  }
+
+  if (provider === 'tiktok-mcp') {
+    let clientId: string
+    try {
+      const registered = await registerTikTokMcpClient(callbackUrl)
+      clientId = registered.clientId
+    } catch (err: any) {
+      return redirectWithError(
+        origin,
+        returnTo,
+        err?.message || 'Could not register TikTok Social MCP client.'
+      )
+    }
+
+    const { codeVerifier, codeChallenge } = generatePkcePair()
+    const state = signOAuthState({
+      provider: 'tiktok-mcp',
+      org,
+      userId: context.userId,
+      email: context.email,
+      returnTo,
+      codeVerifier,
+      clientId,
+    })
+
+    const authUrl = new URL(TIKTOK_MCP_AUTHORIZE_URL)
+    authUrl.searchParams.set('client_id', clientId)
+    authUrl.searchParams.set('response_type', 'code')
+    authUrl.searchParams.set('redirect_uri', callbackUrl)
+    authUrl.searchParams.set('scope', TIKTOK_MCP_SCOPES)
+    authUrl.searchParams.set('state', state)
+    authUrl.searchParams.set('code_challenge', codeChallenge)
+    authUrl.searchParams.set('code_challenge_method', 'S256')
+    authUrl.searchParams.set('resource', TIKTOK_MCP_RESOURCE)
 
     return NextResponse.redirect(authUrl.toString())
   }

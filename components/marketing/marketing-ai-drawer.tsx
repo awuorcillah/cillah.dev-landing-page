@@ -55,6 +55,9 @@ interface AiSettingsState {
   imageModel: 'gpt-image-1' | 'dall-e-3'
   brandSystemPrompt: string
   canManageAiSettings: boolean
+  tiktokMcpConnected?: boolean
+  tiktokMcpAccountName?: string | null
+  tiktokMcpToolCount?: number
 }
 
 interface MarketingAiDrawerProps {
@@ -278,6 +281,9 @@ export default function MarketingAiDrawer({
         json.userMessage,
         json.assistantMessage,
       ])
+      if (Array.isArray(json.tiktokResearchToolsUsed) && json.tiktokResearchToolsUsed.length > 0) {
+        toast.success(`Live TikTok research used (${json.tiktokResearchToolsUsed.length} tool${json.tiktokResearchToolsUsed.length === 1 ? '' : 's'})`)
+      }
     } catch {
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsg.id))
       if (!overrideText) setPromptInput(text)
@@ -665,6 +671,43 @@ export default function MarketingAiDrawer({
       {/* Sub-view 3: Main Chat + Approve & Apply Draft Cards */}
       {subView === 'chat' && (
         <>
+          {!loadingSettings && settings && (
+            <div className="px-3.5 py-2 border-b border-white/[0.06] bg-[#0B0D14]/60 flex items-center justify-between gap-2 shrink-0">
+              {settings.tiktokMcpConnected ? (
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-bold text-emerald-300 shrink-0">
+                    TikTok Research MCP Live
+                  </span>
+                  <span className="text-[10px] text-slate-400 truncate">
+                    {settings.tiktokMcpAccountName || 'Connected'}
+                    {settings.tiktokMcpToolCount ? ` • ${settings.tiktokMcpToolCount} tools` : ''}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <span className="text-[10.5px] text-slate-400 truncate">
+                    Add live TikTok trends, keywords &amp; comments research
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ret =
+                        typeof window !== 'undefined'
+                          ? `${window.location.pathname}?marketing_tab=post`
+                          : '/user/dashboard?marketing_tab=post'
+                      window.location.href = `/api/marketing/oauth/tiktok-mcp/connect?org=${encodeURIComponent(
+                        organizationSlug
+                      )}&returnTo=${encodeURIComponent(ret)}`
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/35 text-[10px] font-bold text-purple-200 shrink-0 cursor-pointer"
+                  >
+                    Connect TikTok Research (MCP)
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {!loadingSettings && settings && !settings.configured && (
             <div className="m-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-start justify-between gap-2.5 shrink-0">
               <div className="text-[11px] text-amber-200 leading-relaxed">
@@ -702,7 +745,14 @@ export default function MarketingAiDrawer({
                   <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
                     Quick Starters
                   </p>
-                  {STARTER_PROMPTS.map((starter) => (
+                  {(settings?.tiktokMcpConnected
+                    ? [
+                        'Research trending TikTok search keywords & hashtags for my niche and draft a post',
+                        'Check comments & performance on my recent TikTok videos and suggest our next video',
+                        ...STARTER_PROMPTS,
+                      ]
+                    : STARTER_PROMPTS
+                  ).map((starter) => (
                     <button
                       key={starter}
                       type="button"
