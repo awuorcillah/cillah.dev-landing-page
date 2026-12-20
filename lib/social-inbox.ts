@@ -1005,20 +1005,54 @@ export async function syncOrganizationInbox(
         const ownEmails = new Set<string>(
           [myEmail, ...sendAsAliases.map((a) => a.email)].filter(Boolean)
         )
-        const listRes = await fetch(
-          'https://gmail.googleapis.com/gmail/v1/users/me/threads?maxResults=15&q=-in:spam%20-in:trash',
-          { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
-        )
-        const listJson = await listRes.json().catch(() => ({}))
-        if (!listRes.ok) {
-          summary.note = listJson?.error?.message || 'Could not list Gmail threads.'
-        } else {
-          const threadIds: string[] = Array.isArray(listJson.threads)
-            ? listJson.threads.map((t: any) => String(t.id)).filter(Boolean)
-            : []
+        const customLabelMap = new Map<string, string>()
+        try {
+          const labelsRes = await fetch(
+            'https://gmail.googleapis.com/gmail/v1/users/me/labels',
+            { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+          )
+          if (labelsRes.ok) {
+            const labelsJson = await labelsRes.json().catch(() => ({}))
+            const labelList: any[] = Array.isArray(labelsJson?.labels) ? labelsJson.labels : []
+            for (const l of labelList) {
+              if (l?.type === 'user' && l?.id && l?.name) {
+                customLabelMap.set(String(l.id), String(l.name))
+              }
+            }
+          }
+        } catch {
+          // Graceful fallback: continue syncing without custom label names
+        }
 
-          for (let i = 0; i < threadIds.length; i += 5) {
-            const batch = threadIds.slice(i, i + 5)
+        const [inboxListRes, otherListRes] = await Promise.all([
+          fetch(
+            'https://gmail.googleapis.com/gmail/v1/users/me/threads?maxResults=30&q=in:inbox',
+            { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+          ),
+          fetch(
+            'https://gmail.googleapis.com/gmail/v1/users/me/threads?maxResults=15&includeSpamTrash=true&q=in:sent%20OR%20in:drafts%20OR%20is:starred%20OR%20in:spam%20OR%20in:trash',
+            { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+          ),
+        ])
+        const inboxListJson = await inboxListRes.json().catch(() => ({}))
+        const otherListJson = await otherListRes.json().catch(() => ({}))
+        if (!inboxListRes.ok && !otherListRes.ok) {
+          summary.note =
+            inboxListJson?.error?.message ||
+            otherListJson?.error?.message ||
+            'Could not list Gmail threads.'
+        } else {
+          const threadIdSet = new Set<string>()
+          for (const t of Array.isArray(inboxListJson?.threads) ? inboxListJson.threads : []) {
+            if (t?.id) threadIdSet.add(String(t.id))
+          }
+          for (const t of Array.isArray(otherListJson?.threads) ? otherListJson.threads : []) {
+            if (t?.id) threadIdSet.add(String(t.id))
+          }
+          const threadIds = Array.from(threadIdSet).slice(0, 45)
+
+          for (let i = 0; i < threadIds.length; i += 8) {
+            const batch = threadIds.slice(i, i + 8)
             const details = await Promise.all(
               batch.map(async (tid) => {
                 const r = await fetch(
@@ -1091,6 +1125,32 @@ export async function syncOrganizationInbox(
               }
 
               if (parsedMsgs.length > 0) {
+                const labelSet = new Set<string>()
+                for (const m of tData.messages) {
+                  if (Array.isArray(m?.labelIds)) {
+                    for (const lid of m.labelIds) {
+                      if (lid) labelSet.add(String(lid))
+                    }
+                  }
+                }
+                const customLabels = Array.from(labelSet)
+                  .map((lid) => customLabelMap.get(lid))
+                  .filter((name): name is string => Boolean(name))
+                const emailCategory = labelSet.has('CATEGORY_PROMOTIONS')
+                  ? 'promotions'
+                  : labelSet.has('CATEGORY_SOCIAL')
+                  ? 'social'
+                  : labelSet.has('CATEGORY_UPDATES')
+                  ? 'updates'
+                  : 'primary'
+                const purchaseCheckText = `${subject} ${
+                  parsedMsgs[parsedMsgs.length - 1]?.body?.slice(0, 300) || ''
+                }`
+                const isPurchase =
+                  /\b(order|receipt|invoice|payment|purchase|billing|subscription|paid|charged)\b/i.test(
+                    purchaseCheckText
+                  )
+
                 const receivedByEmail = resolveReceivedByEmailFromMessages(
                   tData.messages,
                   sendAsAliases,
@@ -1115,6 +1175,18 @@ export async function syncOrganizationInbox(
                       reply_to_email: contactEmail || null,
                       received_by_email: receivedByEmail || myEmail || null,
                       account_name: gmailConn.account_handle || gmailConn.account_name,
+                      gmail_labels: Array.from(labelSet),
+                      gmail_custom_labels: customLabels,
+                      email_in_inbox: labelSet.has('INBOX'),
+                      email_category: emailCategory,
+                      email_is_starred: labelSet.has('STARRED'),
+                      email_is_important: labelSet.has('IMPORTANT'),
+                      email_is_sent: labelSet.has('SENT'),
+                      email_is_draft: labelSet.has('DRAFT'),
+                      email_is_spam: labelSet.has('SPAM'),
+                      email_is_trash: labelSet.has('TRASH'),
+                      email_is_unread: labelSet.has('UNREAD'),
+                      email_is_purchase: isPurchase,
                     },
                   },
                   parsedMsgs
@@ -1154,7 +1226,7 @@ export async function syncOrganizationInbox(
           .trim()
           .toLowerCase()
         const msgRes = await fetch(
-          'https://graph.microsoft.com/v1.0/me/messages?$top=30&$orderby=receivedDateTime%20desc&$select=id,conversationId,subject,from,toRecipients,bodyPreview,body,receivedDateTime,sentDateTime,isDraft,internetMessageId',
+          'https://graph.microsoft.com/v1.0/me/messages?$top=30&$orderby=receivedDateTime%20desc&$select=id,conversationId,subject,from,toRecipients,bodyPreview,body,receivedDateTime,sentDateTime,isDraft,internetMessageId,flag,importance,isRead',
           { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
         )
         const msgJson = await msgRes.json().catch(() => ({}))
@@ -1235,6 +1307,19 @@ export async function syncOrganizationInbox(
                     subject,
                     reply_to_email: contactEmail || null,
                     account_name: outlookConn.account_handle || outlookConn.account_name,
+                    email_in_inbox: true,
+                    email_category: 'primary',
+                    email_is_starred: convMsgs.some(
+                      (m: any) => m?.flag?.flagStatus === 'flagged'
+                    ),
+                    email_is_important: convMsgs.some(
+                      (m: any) => String(m?.importance || '').toLowerCase() === 'high'
+                    ),
+                    email_is_sent: parsedMsgs.some((p) => p.direction === 'outbound'),
+                    email_is_draft: false,
+                    email_is_spam: false,
+                    email_is_trash: false,
+                    email_is_unread: convMsgs.some((m: any) => m?.isRead === false),
                   },
                 },
                 parsedMsgs

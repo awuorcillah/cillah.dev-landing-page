@@ -38,6 +38,16 @@ import {
   Download,
   Pin,
   PinOff,
+  Star,
+  Tag,
+  Users,
+  Info,
+  ShoppingBag,
+  ShieldAlert,
+  FileEdit,
+  Mail,
+  Menu,
+  Bookmark,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import type {
@@ -254,6 +264,148 @@ function isThreadPinned(t: InboxThreadRecord): boolean {
   return Boolean((t.metadata as any)?.pinned)
 }
 
+type EmailFolderKey =
+  | 'all_inboxes'
+  | 'primary'
+  | 'promotions'
+  | 'social'
+  | 'updates'
+  | 'starred'
+  | 'important'
+  | 'purchases'
+  | 'sent'
+  | 'drafts'
+  | 'all_mail'
+  | 'spam'
+  | 'trash'
+  | `label:${string}`
+
+type EmailCategory = 'primary' | 'promotions' | 'social' | 'updates'
+
+interface EmailMetaNormalized {
+  inInbox: boolean
+  category: EmailCategory
+  isStarred: boolean
+  isImportant: boolean
+  isSent: boolean
+  isDraft: boolean
+  isSpam: boolean
+  isTrash: boolean
+  isUnread: boolean
+  isPurchase: boolean
+  customLabels: string[]
+}
+
+function getEmailMeta(t: InboxThreadRecord): EmailMetaNormalized {
+  const m = (t.metadata || {}) as Record<string, any>
+  const hasSyncedMeta =
+    Array.isArray(m.gmail_labels) || typeof m.email_in_inbox === 'boolean'
+  const rawCat = String(m.email_category || 'primary').toLowerCase()
+  const category: EmailCategory =
+    rawCat === 'promotions' || rawCat === 'social' || rawCat === 'updates'
+      ? rawCat
+      : 'primary'
+  const textForPurchase = `${t.post_reference_title || ''} ${(
+    t.last_message_preview || ''
+  ).slice(0, 280)}`
+  const inferredPurchase =
+    typeof m.email_is_purchase === 'boolean'
+      ? m.email_is_purchase
+      : /\b(order|receipt|invoice|payment|purchase|billing|subscription|paid|charged)\b/i.test(
+          textForPurchase
+        )
+
+  return {
+    inInbox: hasSyncedMeta ? Boolean(m.email_in_inbox) : true,
+    category,
+    isStarred: Boolean(m.email_is_starred),
+    isImportant: Boolean(m.email_is_important),
+    isSent: Boolean(m.email_is_sent),
+    isDraft: Boolean(m.email_is_draft),
+    isSpam: Boolean(m.email_is_spam),
+    isTrash: Boolean(m.email_is_trash),
+    isUnread:
+      Number(t.unread_count || 0) > 0 ||
+      (typeof m.email_is_unread === 'boolean' && m.email_is_unread),
+    isPurchase: inferredPurchase,
+    customLabels: Array.isArray(m.gmail_custom_labels)
+      ? m.gmail_custom_labels.map((x: any) => String(x)).filter(Boolean)
+      : [],
+  }
+}
+
+function matchesEmailFolder(t: InboxThreadRecord, folder: EmailFolderKey): boolean {
+  const em = getEmailMeta(t)
+  if (folder.startsWith('label:')) {
+    const target = folder.slice('label:'.length)
+    return em.customLabels.includes(target)
+  }
+  switch (folder) {
+    case 'all_inboxes':
+      return em.inInbox && !em.isSpam && !em.isTrash
+    case 'primary':
+      return em.inInbox && em.category === 'primary' && !em.isSpam && !em.isTrash
+    case 'promotions':
+      return em.inInbox && em.category === 'promotions' && !em.isSpam && !em.isTrash
+    case 'social':
+      return em.inInbox && em.category === 'social' && !em.isSpam && !em.isTrash
+    case 'updates':
+      return em.inInbox && em.category === 'updates' && !em.isSpam && !em.isTrash
+    case 'starred':
+      return em.isStarred && !em.isTrash
+    case 'important':
+      return em.isImportant && !em.isSpam && !em.isTrash
+    case 'purchases':
+      return em.isPurchase && !em.isSpam && !em.isTrash
+    case 'sent':
+      return em.isSent && !em.isTrash
+    case 'drafts':
+      return em.isDraft && !em.isTrash
+    case 'all_mail':
+      return !em.isSpam && !em.isTrash
+    case 'spam':
+      return em.isSpam
+    case 'trash':
+      return em.isTrash
+    default:
+      return true
+  }
+}
+
+function getEmailFolderLabel(folder: EmailFolderKey): string {
+  if (folder.startsWith('label:')) return folder.slice('label:'.length)
+  switch (folder) {
+    case 'all_inboxes':
+      return 'All inboxes'
+    case 'primary':
+      return 'Primary'
+    case 'promotions':
+      return 'Promotions'
+    case 'social':
+      return 'Social'
+    case 'updates':
+      return 'Updates'
+    case 'starred':
+      return 'Starred'
+    case 'important':
+      return 'Important'
+    case 'purchases':
+      return 'Purchases'
+    case 'sent':
+      return 'Sent'
+    case 'drafts':
+      return 'Drafts'
+    case 'all_mail':
+      return 'All mail'
+    case 'spam':
+      return 'Spam'
+    case 'trash':
+      return 'Bin'
+    default:
+      return 'Primary'
+  }
+}
+
 function sortThreadsWithPinnedFirst(list: InboxThreadRecord[]): InboxThreadRecord[] {
   return [...list].sort((a, b) => {
     const aPinned = isThreadPinned(a)
@@ -390,6 +542,9 @@ export default function MarketingInboxView({
   const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null)
+  const [emailFolderByCol, setEmailFolderByCol] = useState<Record<string, EmailFolderKey>>({})
+  const [emailMenuOpenCol, setEmailMenuOpenCol] = useState<string | null>(null)
+  const [togglingStarId, setTogglingStarId] = useState<string | null>(null)
 
   // Emoji reactions, quote replies, and non-WhatsApp emoji picker state
   const [replyingToMsg, setReplyingToMsg] = useState<InboxMessageRecord | null>(null)
@@ -915,6 +1070,70 @@ export default function MarketingInboxView({
       toast.error('Network error moderating comment.')
     } finally {
       setModeratingKey(null)
+    }
+  }
+
+  const handleToggleStar = async (
+    thread: InboxThreadRecord,
+    e?: React.MouseEvent | React.KeyboardEvent
+  ) => {
+    e?.stopPropagation()
+    if (togglingStarId === thread.id) return
+    const nextStarred = !getEmailMeta(thread).isStarred
+    const prevMeta = (thread.metadata || {}) as Record<string, any>
+    const existingLabels = Array.isArray(prevMeta.gmail_labels)
+      ? prevMeta.gmail_labels.map((l: any) => String(l))
+      : []
+    const labelSet = new Set<string>(existingLabels)
+    if (nextStarred) labelSet.add('STARRED')
+    else labelSet.delete('STARRED')
+    const optimisticMeta = {
+      ...prevMeta,
+      email_is_starred: nextStarred,
+      gmail_labels: Array.from(labelSet),
+    }
+
+    setTogglingStarId(thread.id)
+    setThreads((prev) =>
+      prev.map((t) => (t.id === thread.id ? { ...t, metadata: optimisticMeta } : t))
+    )
+    setActiveThread((prev) =>
+      prev && prev.id === thread.id ? { ...prev, metadata: optimisticMeta } : prev
+    )
+
+    try {
+      const res = await fetch(`/api/marketing/inbox/${encodeURIComponent(thread.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organization_slug: organizationSlug,
+          starred: nextStarred,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.thread) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === thread.id ? { ...t, metadata: prevMeta } : t))
+        )
+        setActiveThread((prev) =>
+          prev && prev.id === thread.id ? { ...prev, metadata: prevMeta } : prev
+        )
+        toast.error(json.error || 'Could not update star.')
+        return
+      }
+      setThreads((prev) => prev.map((t) => (t.id === thread.id ? json.thread : t)))
+      setActiveThread((prev) => (prev && prev.id === thread.id ? json.thread : prev))
+      toast.success(nextStarred ? 'Email starred' : 'Star removed')
+    } catch {
+      setThreads((prev) =>
+        prev.map((t) => (t.id === thread.id ? { ...t, metadata: prevMeta } : t))
+      )
+      setActiveThread((prev) =>
+        prev && prev.id === thread.id ? { ...prev, metadata: prevMeta } : prev
+      )
+      toast.error('Network error updating star.')
+    } finally {
+      setTogglingStarId(null)
     }
   }
 
@@ -1520,7 +1739,8 @@ export default function MarketingInboxView({
               const allChannelAccountIds = new Set(
                 allChannelAccounts.map((a) => String(a.account_id))
               )
-              const colThreads = sortThreadsWithPinnedFirst(
+              const isEmailCol = ch === 'gmail' || ch === 'outlook'
+              const allColThreads = sortThreadsWithPinnedFirst(
                 timeFilteredThreads.filter((t) => {
                   if (t.channel !== ch) return false
                   if (col.accountId) {
@@ -1539,6 +1759,70 @@ export default function MarketingInboxView({
                   return true
                 })
               )
+              const activeEmailFolder: EmailFolderKey = emailFolderByCol[col.key] || 'primary'
+              const isEmailMenuOpen = emailMenuOpenCol === col.key
+              const colThreads = isEmailCol
+                ? allColThreads.filter((t) => matchesEmailFolder(t, activeEmailFolder))
+                : allColThreads
+
+              const emailFolderStats = isEmailCol
+                ? (() => {
+                    const counts: Record<string, number> = {
+                      all_inboxes: 0,
+                      primary: 0,
+                      promotions: 0,
+                      social: 0,
+                      updates: 0,
+                      starred: 0,
+                      important: 0,
+                      purchases: 0,
+                      sent: 0,
+                      drafts: 0,
+                      all_mail: 0,
+                      spam: 0,
+                      trash: 0,
+                    }
+                    const unreadCounts: Record<string, number> = {
+                      all_inboxes: 0,
+                      primary: 0,
+                      promotions: 0,
+                      social: 0,
+                      updates: 0,
+                    }
+                    const customLabelCounts = new Map<string, number>()
+
+                    for (const t of allColThreads) {
+                      const em = getEmailMeta(t)
+                      if (!em.isSpam && !em.isTrash) {
+                        counts.all_mail += 1
+                        if (em.inInbox) {
+                          counts.all_inboxes += 1
+                          counts[em.category] += 1
+                          if (em.isUnread) {
+                            unreadCounts.all_inboxes += 1
+                            unreadCounts[em.category] += 1
+                          }
+                        }
+                        if (em.isImportant) counts.important += 1
+                        if (em.isPurchase) counts.purchases += 1
+                      }
+                      if (em.isStarred && !em.isTrash) counts.starred += 1
+                      if (em.isSent && !em.isTrash) counts.sent += 1
+                      if (em.isDraft && !em.isTrash) counts.drafts += 1
+                      if (em.isSpam) counts.spam += 1
+                      if (em.isTrash) counts.trash += 1
+                      for (const lbl of em.customLabels) {
+                        customLabelCounts.set(lbl, (customLabelCounts.get(lbl) || 0) + 1)
+                      }
+                    }
+
+                    const customLabels = Array.from(customLabelCounts.entries()).sort((a, b) =>
+                      a[0].localeCompare(b[0])
+                    )
+                    return { counts, unreadCounts, customLabels }
+                  })()
+                : null
+
               const colAccounts = col.accountId
                 ? allChannelAccounts.filter((a) => String(a.account_id) === col.accountId)
                 : allChannelAccounts
@@ -1551,6 +1835,11 @@ export default function MarketingInboxView({
                 (sum, t) => sum + Number(t.unread_count || 0),
                 0
               )
+
+              const setEmailFolder = (next: EmailFolderKey) => {
+                setEmailFolderByCol((prev) => ({ ...prev, [col.key]: next }))
+                setEmailMenuOpenCol(null)
+              }
 
               return (
                 <section
@@ -1587,6 +1876,211 @@ export default function MarketingInboxView({
                     </div>
                   </div>
 
+                  {/* Gmail-style folder bar & slide-down drawer menu for Gmail / Outlook */}
+                  {isEmailCol && emailFolderStats && (
+                    <div className="border-b border-white/[0.08] bg-[#0B0F1A]">
+                      <div className="px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEmailMenuOpenCol(isEmailMenuOpen ? null : col.key)
+                          }
+                          aria-expanded={isEmailMenuOpen}
+                          title="Open email folders and labels"
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 transition-colors cursor-pointer ${
+                            isEmailMenuOpen
+                              ? 'bg-slate-200/20 border-slate-300/40 text-white'
+                              : 'bg-white/[0.06] border-white/10 text-slate-100 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          <Menu className="w-3 h-3 shrink-0" />
+                          <span>{getEmailFolderLabel(activeEmailFolder)}</span>
+                          <ChevronDown
+                            className={`w-3 h-3 shrink-0 transition-transform ${
+                              isEmailMenuOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {(
+                          [
+                            { key: 'primary', label: 'Primary', count: emailFolderStats.counts.primary, unread: emailFolderStats.unreadCounts.primary },
+                            { key: 'important', label: 'Important', count: emailFolderStats.counts.important, unread: 0 },
+                            { key: 'starred', label: 'Starred', count: emailFolderStats.counts.starred, unread: 0 },
+                            { key: 'updates', label: 'Updates', count: emailFolderStats.counts.updates, unread: emailFolderStats.unreadCounts.updates },
+                            { key: 'promotions', label: 'Promotions', count: emailFolderStats.counts.promotions, unread: emailFolderStats.unreadCounts.promotions },
+                            { key: 'sent', label: 'Sent', count: emailFolderStats.counts.sent, unread: 0 },
+                            { key: 'all_mail', label: 'All mail', count: emailFolderStats.counts.all_mail, unread: 0 },
+                          ] as Array<{ key: EmailFolderKey; label: string; count: number; unread: number }>
+                        ).map((pill) => {
+                          const active = activeEmailFolder === pill.key
+                          return (
+                            <button
+                              key={pill.key}
+                              type="button"
+                              onClick={() => setEmailFolder(pill.key)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#C9A66B]/20 border-[#C9A66B]/60 text-[#E5C687]'
+                                  : 'bg-[#090B12] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/20'
+                              }`}
+                            >
+                              <span>{pill.label}</span>
+                              {pill.unread > 0 ? (
+                                <span
+                                  className={`px-1.5 rounded-full text-[9px] font-black ${
+                                    pill.key === 'updates'
+                                      ? 'bg-amber-400/90 text-[#090B12]'
+                                      : 'bg-slate-200/85 text-[#090B12]'
+                                  }`}
+                                >
+                                  {pill.unread}
+                                </span>
+                              ) : pill.count > 0 ? (
+                                <span className="text-[9px] opacity-70">{pill.count}</span>
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      {isEmailMenuOpen && (
+                        <div className="px-2 pb-2.5 pt-1 border-t border-white/[0.06] bg-[#121620] max-h-[300px] overflow-y-auto space-y-0.5 [scrollbar-width:thin]">
+                          {(
+                            [
+                              { key: 'all_inboxes', label: 'All inboxes', Icon: Inbox, count: emailFolderStats.counts.all_inboxes, unread: 0, pillTone: 'slate' },
+                              { key: 'primary', label: 'Primary', Icon: Inbox, count: emailFolderStats.counts.primary, unread: emailFolderStats.unreadCounts.primary, pillTone: 'slate' },
+                              { key: 'promotions', label: 'Promotions', Icon: Tag, count: emailFolderStats.counts.promotions, unread: emailFolderStats.unreadCounts.promotions, pillTone: 'emerald' },
+                              { key: 'social', label: 'Social', Icon: Users, count: emailFolderStats.counts.social, unread: emailFolderStats.unreadCounts.social, pillTone: 'sky' },
+                              { key: 'updates', label: 'Updates', Icon: Info, count: emailFolderStats.counts.updates, unread: emailFolderStats.unreadCounts.updates, pillTone: 'amber' },
+                            ] as const
+                          ).map(({ key, label, Icon, count, unread, pillTone }) => {
+                            const active = activeEmailFolder === key
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => setEmailFolder(key)}
+                                className={`w-full px-3 py-1.5 rounded-full flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-slate-300/20 text-white'
+                                    : 'text-slate-300 hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <Icon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                                  <span className="truncate">{label}</span>
+                                </span>
+                                {unread > 0 ? (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                      pillTone === 'amber'
+                                        ? 'bg-amber-300/90 text-[#090B12]'
+                                        : pillTone === 'emerald'
+                                        ? 'bg-emerald-300/90 text-[#090B12]'
+                                        : pillTone === 'sky'
+                                        ? 'bg-sky-300/90 text-[#090B12]'
+                                        : 'bg-slate-200/85 text-[#090B12]'
+                                    }`}
+                                  >
+                                    {unread} new
+                                  </span>
+                                ) : count > 0 ? (
+                                  <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                    {count}
+                                  </span>
+                                ) : null}
+                              </button>
+                            )
+                          })}
+
+                          <div className="pt-2 pb-1 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            All labels
+                          </div>
+
+                          {(
+                            [
+                              { key: 'starred', label: 'Starred', Icon: Star, count: emailFolderStats.counts.starred },
+                              { key: 'important', label: 'Important', Icon: Bookmark, count: emailFolderStats.counts.important },
+                              { key: 'purchases', label: 'Purchases', Icon: ShoppingBag, count: emailFolderStats.counts.purchases },
+                              { key: 'sent', label: 'Sent', Icon: Send, count: emailFolderStats.counts.sent },
+                              { key: 'drafts', label: 'Drafts', Icon: FileEdit, count: emailFolderStats.counts.drafts },
+                              { key: 'all_mail', label: 'All mail', Icon: Mail, count: emailFolderStats.counts.all_mail },
+                              { key: 'spam', label: 'Spam', Icon: ShieldAlert, count: emailFolderStats.counts.spam },
+                              { key: 'trash', label: 'Bin', Icon: Trash2, count: emailFolderStats.counts.trash },
+                            ] as const
+                          ).map(({ key, label, Icon, count }) => {
+                            const active = activeEmailFolder === key
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => setEmailFolder(key)}
+                                className={`w-full px-3 py-1.5 rounded-full flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-slate-300/20 text-white'
+                                    : 'text-slate-300 hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <Icon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      key === 'starred'
+                                        ? 'text-amber-400'
+                                        : key === 'important'
+                                        ? 'text-amber-300'
+                                        : key === 'spam'
+                                        ? 'text-rose-400'
+                                        : 'text-slate-400'
+                                    }`}
+                                  />
+                                  <span className="truncate">{label}</span>
+                                </span>
+                                {count > 0 && (
+                                  <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                    {count}
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+
+                          {emailFolderStats.customLabels.length > 0 && (
+                            <>
+                              <div className="pt-2 pb-1 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                Labels
+                              </div>
+                              {emailFolderStats.customLabels.map(([lblName, lblCount]) => {
+                                const key: EmailFolderKey = `label:${lblName}`
+                                const active = activeEmailFolder === key
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    onClick={() => setEmailFolder(key)}
+                                    className={`w-full px-3 py-1.5 rounded-full flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-blue-500/20 text-blue-100'
+                                        : 'text-slate-300 hover:bg-white/[0.06]'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2.5 min-w-0">
+                                      <Tag className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+                                      <span className="truncate">{lblName}</span>
+                                    </span>
+                                    <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                      {lblCount}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Column Threads Stream */}
                   <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 bg-[#090B12]/35">
                     {colThreads.length === 0 ? (
@@ -1595,20 +2089,24 @@ export default function MarketingInboxView({
                           <Inbox className="w-4 h-4 text-slate-500" />
                         </div>
                         <p className="text-xs font-bold text-slate-300">
-                          {timeRange === 'today'
-                            ? `No ${col.label} today`
-                            : `No ${col.label} yet`}
+                          {isEmailCol
+                            ? `No emails in ${getEmailFolderLabel(activeEmailFolder)}`
+                            : timeRange === 'today'
+                              ? `No ${col.label} today`
+                              : `No ${col.label} yet`}
                         </p>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
-                          {ch === 'whatsapp'
-                            ? 'WhatsApp chats & phone/WhatsApp Web replies (Coexistence) appear here live once your number is linked via WhatsApp Embedded Signup.'
-                            : ch === 'tiktok'
-                              ? 'TikTok is connected for video publishing & insights — TikTok restricts third-party DM and comment inbox APIs to select enterprise partners.'
-                              : ch === 'linkedin'
-                                ? 'LinkedIn is connected for post publishing only — LinkedIn restricts DM API access to Enterprise Partners.'
-                                : colAccounts.length === 0
-                                  ? `Connect ${col.label} via + Connect above.`
-                                  : `New ${col.label} appear here automatically.`}
+                          {isEmailCol && colAccounts.length > 0
+                            ? 'Click Refresh / Sync above to pull the latest folders and labels, or choose All mail.'
+                            : ch === 'whatsapp'
+                              ? 'WhatsApp chats & phone/WhatsApp Web replies (Coexistence) appear here live once your number is linked via WhatsApp Embedded Signup.'
+                              : ch === 'tiktok'
+                                ? 'TikTok is connected for video publishing & insights — TikTok restricts third-party DM and comment inbox APIs to select enterprise partners.'
+                                : ch === 'linkedin'
+                                  ? 'LinkedIn is connected for post publishing only — LinkedIn restricts DM API access to Enterprise Partners.'
+                                  : colAccounts.length === 0
+                                    ? `Connect ${col.label} via + Connect above.`
+                                    : `New ${col.label} appear here automatically.`}
                         </p>
                       </div>
                     ) : (
@@ -1617,6 +2115,10 @@ export default function MarketingInboxView({
                       const pinned = isThreadPinned(thread)
                       const unread = Number(thread.unread_count || 0) > 0
                       const pageLabel = String((thread.metadata as any)?.account_name || '')
+                      const emailMeta =
+                        thread.channel === 'gmail' || thread.channel === 'outlook'
+                          ? getEmailMeta(thread)
+                          : null
                       return (
                         <div
                           key={thread.id}
@@ -1665,6 +2167,24 @@ export default function MarketingInboxView({
                                 <span className="text-[10px] text-slate-400 whitespace-nowrap">
                                   {formatChatDateTime(thread.last_message_at)}
                                 </span>
+                                {emailMeta && (
+                                  <button
+                                    type="button"
+                                    disabled={togglingStarId === thread.id}
+                                    onClick={(e) => handleToggleStar(thread, e)}
+                                    title={emailMeta.isStarred ? 'Unstar email' : 'Star email'}
+                                    aria-label={emailMeta.isStarred ? 'Unstar email' : 'Star email'}
+                                    className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-50 ${
+                                      emailMeta.isStarred
+                                        ? 'text-amber-400 bg-amber-500/15 hover:bg-amber-500/25'
+                                        : 'text-slate-500 hover:text-amber-300 hover:bg-white/[0.06]'
+                                    }`}
+                                  >
+                                    <Star
+                                      className={`w-3 h-3 ${emailMeta.isStarred ? 'fill-current' : ''}`}
+                                    />
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={togglingPinId === thread.id}
@@ -1704,6 +2224,27 @@ export default function MarketingInboxView({
                               )}
 
                               <HandlerTagBadge thread={thread} compact={true} />
+
+                              {emailMeta?.isImportant && (
+                                <span
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[9px] font-bold"
+                                  title="Marked Important"
+                                >
+                                  <Bookmark className="w-2.5 h-2.5 fill-current" />
+                                  <span>Important</span>
+                                </span>
+                              )}
+
+                              {emailMeta?.customLabels.map((lbl) => (
+                                <span
+                                  key={lbl}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-400/35 text-blue-300 text-[9px] font-bold max-w-[110px] truncate"
+                                  title={`Label: ${lbl}`}
+                                >
+                                  <Tag className="w-2.5 h-2.5 shrink-0" />
+                                  <span className="truncate">{lbl}</span>
+                                </span>
+                              ))}
 
                               {unread && (
                                 <span className="px-1.5 py-0.2 rounded-full bg-[#C9A66B] text-[#090B12] text-[9px] font-black">

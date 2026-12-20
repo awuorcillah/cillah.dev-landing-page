@@ -127,7 +127,11 @@ export async function GET(request: NextRequest) {
       handlerCounts.all += 1
       handlerCounts[hInfo.mode] += 1
     }
-    if (t.status === 'open') {
+    if (
+      t.status === 'open' &&
+      t.metadata?.email_is_spam !== true &&
+      t.metadata?.email_is_trash !== true
+    ) {
       unreadTotal += Number(t.unread_count || 0)
     }
   }

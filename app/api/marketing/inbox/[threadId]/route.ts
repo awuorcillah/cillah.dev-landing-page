@@ -66,6 +66,7 @@ export async function PATCH(
   const nextStatus = body.status
   const nextHandlerMode = body.handler_mode as 'ai' | 'request_human' | 'human' | undefined
   const nextPinned = typeof body.pinned === 'boolean' ? body.pinned : undefined
+  const nextStarred = typeof body.starred === 'boolean' ? body.starred : undefined
 
   if (nextStatus && !['open', 'resolved', 'archived'].includes(nextStatus)) {
     return NextResponse.json({ error: 'Invalid status value' }, { status: 400 })
@@ -73,9 +74,9 @@ export async function PATCH(
   if (nextHandlerMode && !['ai', 'request_human', 'human'].includes(nextHandlerMode)) {
     return NextResponse.json({ error: 'Invalid handler_mode value' }, { status: 400 })
   }
-  if (!nextStatus && !nextHandlerMode && nextPinned === undefined) {
+  if (!nextStatus && !nextHandlerMode && nextPinned === undefined && nextStarred === undefined) {
     return NextResponse.json(
-      { error: 'Provide status, handler_mode, or pinned to update' },
+      { error: 'Provide status, handler_mode, pinned, or starred to update' },
       { status: 400 }
     )
   }
@@ -144,6 +145,18 @@ export async function PATCH(
     mergedMeta.pinned = nextPinned
     mergedMeta.pinned_at = nextPinned ? nowIso : null
     mergedMeta.pinned_by = nextPinned ? context.email : null
+  }
+
+  if (nextStarred !== undefined) {
+    metaChanged = true
+    mergedMeta.email_is_starred = nextStarred
+    const existingLabels = Array.isArray(mergedMeta.gmail_labels)
+      ? mergedMeta.gmail_labels.map((l: any) => String(l))
+      : []
+    const labelSet = new Set<string>(existingLabels)
+    if (nextStarred) labelSet.add('STARRED')
+    else labelSet.delete('STARRED')
+    mergedMeta.gmail_labels = Array.from(labelSet)
   }
 
   if (metaChanged) {
