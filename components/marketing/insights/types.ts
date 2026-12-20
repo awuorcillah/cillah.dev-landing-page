@@ -40,6 +40,14 @@ export interface ChannelSignalSummary {
   highIntentTotal: number
 }
 
+export interface PublishedPostSummary {
+  id: string
+  title: string
+  date: string
+  url?: string | null
+  thumbnailUrl?: string | null
+}
+
 export interface ChannelInsightRow {
   channel: InsightsChannelId
   label: string
@@ -58,6 +66,7 @@ export interface ChannelInsightRow {
   conversions: number
   spendKes: number
   signals: ChannelSignalSummary
+  publishedItems?: PublishedPostSummary[]
 }
 
 export interface ValueAttributionSlice {

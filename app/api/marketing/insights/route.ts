@@ -261,6 +261,14 @@ function finalizeSignals(acc: ChannelSignalAccumulator): ChannelSignalSummary {
   }
 }
 
+export interface PublishedPostSummary {
+  id: string
+  title: string
+  date: string
+  url?: string | null
+  thumbnailUrl?: string | null
+}
+
 interface ChannelInsightRow {
   channel: InsightsChannelId
   label: string
@@ -279,6 +287,7 @@ interface ChannelInsightRow {
   conversions: number
   spendKes: number
   signals: ChannelSignalSummary
+  publishedItems: PublishedPostSummary[]
 }
 
 function getRangeCutoff(range: string): Date | null {
@@ -398,7 +407,7 @@ export async function GET(request: NextRequest) {
     (() => {
       let q = db
         .from('marketing_posts')
-        .select('id, title, channels, status, published_at, scheduled_at, created_at')
+        .select('id, title, channels, status, published_at, scheduled_at, created_at, media_files, channel_statuses, website_slug')
         .eq('organization_slug', orgSlug)
         .order('created_at', { ascending: false })
       if (cutoffIso) q = q.gte('created_at', cutoffIso)
@@ -481,6 +490,7 @@ export async function GET(request: NextRequest) {
       signupLeads: 0,
       conversions: 0,
       spendKes: 0,
+      publishedItems: [] as PublishedPostSummary[],
       acc: createEmptyAccumulator(),
     })
   }
@@ -490,7 +500,29 @@ export async function GET(request: NextRequest) {
     for (const chId of postChannels) {
       const row = channelMap.get(chId as InsightsChannelId)
       if (!row) continue
-      if (post.status === 'published') row.postsPublished += 1
+      if (post.status === 'published') {
+        row.postsPublished += 1
+        if (row.publishedItems.length < 20) {
+          const mediaArr = Array.isArray((post as any).media_files) ? (post as any).media_files : []
+          const firstImage = mediaArr.find((m: any) => m?.kind === 'image' && m?.url)
+          const slug = (post as any).website_slug
+          const chStatusUrl = (post as any).channel_statuses?.[chId]?.url
+          const resolvedUrl =
+            chStatusUrl ||
+            (chId === 'website_articles' && slug
+              ? `/articles/${slug}`
+              : chId === 'website_use_cases' && slug
+              ? `/use-cases/${slug}`
+              : null)
+          row.publishedItems.push({
+            id: String(post.id),
+            title: String(post.title || 'Untitled Post'),
+            date: String(post.published_at || post.created_at || ''),
+            url: resolvedUrl,
+            thumbnailUrl: firstImage ? String(firstImage.url) : null,
+          })
+        }
+      }
       if (post.status === 'scheduled') row.postsScheduled += 1
     }
   }
@@ -637,6 +669,7 @@ export async function GET(request: NextRequest) {
       conversions: r.conversions,
       spendKes: r.spendKes,
       signals,
+      publishedItems: r.publishedItems,
     }
   })
 

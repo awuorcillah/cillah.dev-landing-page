@@ -43,7 +43,7 @@ function formatWatchMinutes(minutes: number): string {
   return `${m.toLocaleString()} min`
 }
 
-interface ContentItemRow {
+export interface ContentItemRow {
   id: string
   title: string
   date: string
@@ -88,16 +88,20 @@ function formatContentTimestamp(iso?: string): string {
   return `${datePart} · ${timePart}`
 }
 
-function RecentContentList({
+export function RecentContentList({
   items,
   primaryGoalLabel,
   secondaryGoalLabel,
+  defaultExpanded = false,
+  hideToggleHeader = false,
 }: {
   items: ContentItemRow[]
   primaryGoalLabel: string
   secondaryGoalLabel: string
+  defaultExpanded?: boolean
+  hideToggleHeader?: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(Boolean(defaultExpanded || hideToggleHeader))
   const [sortBy, setSortBy] = useState<ContentSortKey>('newest')
 
   const sortedItems = useMemo(() => {
@@ -134,30 +138,32 @@ function RecentContentList({
     (sortBy === 'secondary_goal' && items.every((i) => (i.signups || 0) === 0))
 
   return (
-    <div className="pt-3 border-t border-slate-800/70 space-y-2.5">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="flex items-center justify-between w-full rounded-xl bg-slate-950/70 hover:bg-slate-950 border border-slate-800 px-3.5 py-2.5 transition-colors cursor-pointer text-left"
-      >
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white">
-            Content ({items.length})
-          </span>
-          {!expanded && (
-            <span className="text-[11px] text-slate-400 truncate">
-              Click to view posts vertically &amp; filter by metric
+    <div className={hideToggleHeader ? 'space-y-2.5' : 'pt-3 border-t border-slate-800/70 space-y-2.5'}>
+      {!hideToggleHeader && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex items-center justify-between w-full rounded-xl bg-slate-950/70 hover:bg-slate-950 border border-slate-800 px-3.5 py-2.5 transition-colors cursor-pointer text-left"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-white">
+              Content ({items.length})
             </span>
+            {!expanded && (
+              <span className="text-[11px] text-slate-400 truncate">
+                Click to view posts vertically &amp; filter by metric
+              </span>
+            )}
+          </div>
+          {expanded ? (
+            <ChevronUp className="w-4 h-4 text-[#E5C992] shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
           )}
-        </div>
-        {expanded ? (
-          <ChevronUp className="w-4 h-4 text-[#E5C992] shrink-0" />
-        ) : (
-          <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-        )}
-      </button>
+        </button>
+      )}
 
-      {expanded && (
+      {(hideToggleHeader || expanded) && (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-400">
@@ -223,57 +229,72 @@ function RecentContentList({
                     <span className="text-slate-400">
                       {formatContentTimestamp(item.date)}
                     </span>
-                    <span
-                      className={`font-semibold ${
-                        sortBy === 'views'
-                          ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
-                          : 'text-white'
-                      }`}
-                    >
-                      {item.views.toLocaleString()} views
-                    </span>
-                    {((typeof item.shares === 'number' && item.shares > 0) ||
-                      sortBy === 'shares') && (
-                      <span
-                        className={`font-semibold ${
-                          sortBy === 'shares'
-                            ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 rounded-md'
-                            : 'text-sky-300'
-                        }`}
-                      >
-                        {(item.shares || 0).toLocaleString()} shares
+                    {item.views === 0 &&
+                    !item.shares &&
+                    !item.saves &&
+                    !item.likes &&
+                    !item.comments &&
+                    !item.bookedConsultations &&
+                    !item.signups &&
+                    sortBy === 'newest' ? (
+                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                        Published
                       </span>
+                    ) : (
+                      <>
+                        <span
+                          className={`font-semibold ${
+                            sortBy === 'views'
+                              ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
+                              : 'text-white'
+                          }`}
+                        >
+                          {item.views.toLocaleString()} views
+                        </span>
+                        {((typeof item.shares === 'number' && item.shares > 0) ||
+                          sortBy === 'shares') && (
+                          <span
+                            className={`font-semibold ${
+                              sortBy === 'shares'
+                                ? 'text-sky-200 bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 rounded-md'
+                                : 'text-sky-300'
+                            }`}
+                          >
+                            {(item.shares || 0).toLocaleString()} shares
+                          </span>
+                        )}
+                        {((typeof item.saves === 'number' && item.saves > 0) ||
+                          sortBy === 'saves') && (
+                          <span
+                            className={`font-semibold ${
+                              sortBy === 'saves'
+                                ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
+                                : 'text-[#E5C992]'
+                            }`}
+                          >
+                            {(item.saves || 0).toLocaleString()} saves
+                          </span>
+                        )}
+                        {((typeof item.bookedConsultations === 'number' &&
+                          item.bookedConsultations > 0) ||
+                          sortBy === 'primary_goal') && (
+                          <span className="text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md font-semibold">
+                            {(item.bookedConsultations || 0).toLocaleString()}{' '}
+                            {primaryGoalLabel}
+                          </span>
+                        )}
+                        {((typeof item.signups === 'number' && item.signups > 0) ||
+                          sortBy === 'secondary_goal') && (
+                          <span className="text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded-md font-semibold">
+                            {(item.signups || 0).toLocaleString()} {secondaryGoalLabel}
+                          </span>
+                        )}
+                        <span>
+                          {(item.likes || 0).toLocaleString()} likes ·{' '}
+                          {(item.comments || 0).toLocaleString()} cmts
+                        </span>
+                      </>
                     )}
-                    {((typeof item.saves === 'number' && item.saves > 0) ||
-                      sortBy === 'saves') && (
-                      <span
-                        className={`font-semibold ${
-                          sortBy === 'saves'
-                            ? 'text-[#E5C992] bg-[#C9A66B]/15 border border-[#C9A66B]/30 px-1.5 py-0.5 rounded-md'
-                            : 'text-[#E5C992]'
-                        }`}
-                      >
-                        {(item.saves || 0).toLocaleString()} saves
-                      </span>
-                    )}
-                    {((typeof item.bookedConsultations === 'number' &&
-                      item.bookedConsultations > 0) ||
-                      sortBy === 'primary_goal') && (
-                      <span className="text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md font-semibold">
-                        {(item.bookedConsultations || 0).toLocaleString()}{' '}
-                        {primaryGoalLabel}
-                      </span>
-                    )}
-                    {((typeof item.signups === 'number' && item.signups > 0) ||
-                      sortBy === 'secondary_goal') && (
-                      <span className="text-purple-300 bg-purple-500/15 border border-purple-500/30 px-1.5 py-0.5 rounded-md font-semibold">
-                        {(item.signups || 0).toLocaleString()} {secondaryGoalLabel}
-                      </span>
-                    )}
-                    <span>
-                      {(item.likes || 0).toLocaleString()} likes ·{' '}
-                      {(item.comments || 0).toLocaleString()} cmts
-                    </span>
                   </div>
                 </div>
               </div>
@@ -963,6 +984,243 @@ export function ChannelSignalPanels({
             text={CHANNEL_PLAYBOOK_META.outreach.noiseIgnored}
           />
         </div>
+      )}
+    </div>
+  )
+}
+
+const DROPDOWN_LOGO_CHANNELS = new Set([
+  'instagram',
+  'facebook',
+  'tiktok',
+  'linkedin',
+  'youtube',
+  'whatsapp_status',
+])
+
+export function ChannelRowDropdownContent({
+  row,
+  orgGoals,
+  ytData,
+  ttData,
+  igData,
+  fbData,
+}: {
+  row: ChannelInsightRow
+  orgGoals?: OrgInsightsGoals
+  ytData: YouTubeAnalyticsResponse | null
+  ttData: TikTokInsightsResponse | null
+  igData: InstagramInsightsResponse | null
+  fbData: FacebookInsightsResponse | null
+}) {
+  const primaryLabel = orgGoals?.primaryGoalLabel || 'Booked Consultations'
+  const secondaryLabel = orgGoals?.secondaryGoalLabel || 'Signups'
+
+  const fallbackItems: ContentItemRow[] = (row.publishedItems || []).map((p) => ({
+    id: p.id,
+    title: p.title,
+    date: p.date,
+    thumbnailUrl: p.thumbnailUrl,
+    url: p.url,
+    views: 0,
+  }))
+
+  let items: ContentItemRow[] = fallbackItems
+  let accountHandle: string | null = null
+  let apiError: string | null = null
+  const highlights: { label: string; value: string }[] = []
+
+  if (row.channel === 'youtube') {
+    const liveVideos = ytData?.analytics?.recentVideos || []
+    if (liveVideos.length > 0) {
+      items = liveVideos.map((v) => ({
+        id: v.id,
+        title: v.title,
+        date: v.publishedAt,
+        thumbnailUrl: v.thumbnailUrl,
+        url: v.permalink,
+        views: v.views,
+        likes: v.likes,
+        comments: v.comments,
+      }))
+    }
+    accountHandle = ytData?.channel?.handle || ytData?.channel?.title || null
+    apiError = ytData?.error || null
+    if (ytData?.channel?.subscriberCount !== undefined) {
+      highlights.push({
+        label: 'Subscribers',
+        value: (ytData.channel.subscriberCount || 0).toLocaleString(),
+      })
+    }
+    if (ytData?.analytics?.estimatedMinutesWatched || row.signals.watchTimeMinutes) {
+      highlights.push({
+        label: 'Watch Time',
+        value: formatWatchMinutes(
+          ytData?.analytics?.estimatedMinutesWatched || row.signals.watchTimeMinutes
+        ),
+      })
+    }
+    if (ytData?.analytics?.averageViewDurationSec) {
+      highlights.push({
+        label: 'Avg View',
+        value: formatDurationSec(ytData.analytics.averageViewDurationSec),
+      })
+    }
+  } else if (row.channel === 'instagram') {
+    const liveMedia = igData?.analytics?.recentMedia || []
+    if (liveMedia.length > 0) {
+      items = liveMedia.map((m) => ({
+        id: m.id,
+        title: m.caption,
+        date: m.timestamp,
+        thumbnailUrl: m.thumbnailUrl,
+        url: m.permalink,
+        views: m.views || m.reach,
+        shares: m.shares,
+        saves: m.saves,
+        likes: m.likes,
+        comments: m.comments,
+      }))
+    }
+    accountHandle = igData?.profile?.username || igData?.profile?.displayName || null
+    apiError = igData?.error || null
+    const followers = igData?.profile?.followerCount || row.signals.followerCountSnapshot || 0
+    if (followers > 0) highlights.push({ label: 'Followers', value: followers.toLocaleString() })
+    const profileVisits = Math.max(row.signals.profileVisits, igData?.analytics?.profileViews || 0)
+    if (profileVisits > 0) {
+      highlights.push({ label: 'Profile Visits', value: profileVisits.toLocaleString() })
+    }
+    if (igData?.analytics?.views) {
+      highlights.push({ label: 'Views', value: igData.analytics.views.toLocaleString() })
+    }
+  } else if (row.channel === 'tiktok') {
+    const liveVideos = ttData?.analytics?.recentVideos || []
+    if (liveVideos.length > 0) {
+      items = liveVideos.map((v) => ({
+        id: v.id,
+        title: v.title,
+        date: v.createTime,
+        thumbnailUrl: v.coverImageUrl,
+        url: v.shareUrl,
+        views: v.views,
+        shares: v.shares,
+        likes: v.likes,
+        comments: v.comments,
+      }))
+    }
+    accountHandle = ttData?.profile?.displayName || ttData?.profile?.username || null
+    apiError = ttData?.error || null
+    const followers = ttData?.profile?.followerCount || row.signals.followerCountSnapshot || 0
+    highlights.push({ label: 'Followers', value: followers.toLocaleString() })
+    if (ttData?.analytics?.likes || ttData?.analytics?.comments) {
+      highlights.push({
+        label: 'Likes / Comments',
+        value: `${(ttData?.analytics?.likes || 0).toLocaleString()} / ${(
+          ttData?.analytics?.comments || 0
+        ).toLocaleString()}`,
+      })
+    }
+  } else if (row.channel === 'facebook') {
+    const livePosts = fbData?.analytics?.recentPosts || []
+    if (livePosts.length > 0) {
+      items = livePosts.map((p) => ({
+        id: p.id,
+        title: p.message,
+        date: p.createdTime,
+        thumbnailUrl: p.thumbnailUrl,
+        url: p.permalinkUrl,
+        views: p.views,
+        shares: p.shares,
+        likes: p.likes,
+        comments: p.comments,
+      }))
+    }
+    accountHandle = fbData?.profile?.name || null
+    apiError = fbData?.error || null
+    if (fbData?.profile?.followersCount) {
+      highlights.push({
+        label: 'Followers',
+        value: fbData.profile.followersCount.toLocaleString(),
+      })
+    }
+    if (fbData?.analytics?.engagements) {
+      highlights.push({
+        label: 'Engagements',
+        value: fbData.analytics.engagements.toLocaleString(),
+      })
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Platform Header Strip */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {DROPDOWN_LOGO_CHANNELS.has(row.channel) ? (
+            <MarketingChannelLogo channel={row.channel} className="w-6 h-6 shrink-0" />
+          ) : (
+            <span
+              className="w-3 h-3 rounded-full shrink-0"
+              style={{ backgroundColor: row.accentHex }}
+            />
+          )}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs font-extrabold text-white">{row.shortLabel} Content</span>
+              {accountHandle && (
+                <span className="text-[11px] text-slate-400 truncate">· {accountHandle}</span>
+              )}
+              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-300">
+                {items.length} {items.length === 1 ? 'item' : 'items'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {highlights.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {highlights.map((h) => (
+              <span
+                key={h.label}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[10.5px] text-slate-400"
+              >
+                <span>{h.label}:</span>
+                <strong className="text-white">{h.value}</strong>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {apiError && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 flex items-start gap-2 text-[11px] text-amber-200">
+          <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+          <span>{apiError}</span>
+        </div>
+      )}
+
+      {row.channel === 'tiktok' && (
+        <BenchmarkGauge
+          label="Bio-Link Milestone (1,000 Followers)"
+          value={ttData?.profile?.followerCount || row.signals.followerCountSnapshot || 0}
+          target={1000}
+          unit=""
+          sublabel="Unlocks link in bio"
+        />
+      )}
+
+      {items.length > 0 ? (
+        <RecentContentList
+          items={items}
+          primaryGoalLabel={primaryLabel}
+          secondaryGoalLabel={secondaryLabel}
+          defaultExpanded
+          hideToggleHeader
+        />
+      ) : (
+        <p className="text-xs text-slate-400 py-2">
+          No individual posts recorded for {row.shortLabel} in this period yet.
+        </p>
       )}
     </div>
   )

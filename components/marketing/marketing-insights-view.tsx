@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from 'react'
 import {
   RefreshCw,
   Loader2,
@@ -12,6 +12,8 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  HelpCircle,
   TrendingUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -37,7 +39,7 @@ import type {
   YouTubeAnalyticsResponse,
 } from './insights/types'
 import { MomentumAndRetentionChart } from './insights/value-charts'
-import { ChannelSignalPanels } from './insights/channel-signal-panels'
+import { ChannelRowDropdownContent } from './insights/channel-signal-panels'
 import { ExperimentGanttStrip } from './insights/experiment-gantt-strip'
 import { InsightsAiDrawer } from './insights/insights-ai-drawer'
 import { OrgGoalsModal } from './insights/org-goals-modal'
@@ -80,7 +82,14 @@ export default function MarketingInsightsView({
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false)
   const [goalsModalOpen, setGoalsModalOpen] = useState(false)
   const [showTrendChart, setShowTrendChart] = useState(false)
+  const [expandedChannels, setExpandedChannels] = useState<Record<string, boolean>>({})
   const [customGoals, setCustomGoals] = useState<OrgInsightsGoals | null>(null)
+
+  useEffect(() => {
+    if (selectedChannel !== 'all') {
+      setExpandedChannels((prev) => ({ ...prev, [selectedChannel]: true }))
+    }
+  }, [selectedChannel])
 
   useEffect(() => {
     try {
@@ -479,7 +488,9 @@ export default function MarketingInsightsView({
         return {
           reach: acc.reach + row.reach,
           clicks: acc.clicks + row.clicks,
-          highIntent: acc.highIntent + row.signals.highIntentTotal,
+          saves: acc.saves + row.signals.saves,
+          shares: acc.shares + row.signals.shares,
+          dms: acc.dms + row.signals.storyRepliesDms,
           retentionSum:
             acc.retentionSum + (row.signals.avgRetentionPct > 0 ? row.signals.avgRetentionPct : 0),
           retentionCount: acc.retentionCount + (row.signals.avgRetentionPct > 0 ? 1 : 0),
@@ -491,7 +502,9 @@ export default function MarketingInsightsView({
       {
         reach: 0,
         clicks: 0,
-        highIntent: 0,
+        saves: 0,
+        shares: 0,
+        dms: 0,
         retentionSum: 0,
         retentionCount: 0,
         secondary: 0,
@@ -751,13 +764,13 @@ export default function MarketingInsightsView({
             </div>
           </div>
 
-          {/* CHANNEL SCORECARD TABLE (PRIMARY VIEW) */}
+          {/* CHANNEL SCORECARD TABLE (PRIMARY VIEW WITH INLINE DROPDOWNS) */}
           <div className="rounded-2xl bg-slate-900/80 border border-slate-800 overflow-hidden shadow-xl">
             <div className="p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-bold text-white">Channel Scorecard</h4>
                 <p className="text-xs text-slate-400">
-                  Click any row to inspect that channel’s posts, videos, and details.
+                  Click the arrow or any row to expand that platform’s individual posts and performance right underneath.
                 </p>
               </div>
               {selectedChannel !== 'all' && (
@@ -776,18 +789,32 @@ export default function MarketingInsightsView({
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase tracking-wider">
                   <tr>
                     <th className="py-3.5 px-4">Channel</th>
-                    <th className="py-3.5 px-4 text-right">Reach</th>
-                    <th className="py-3.5 px-4 text-right">Clicks</th>
-                    <th className="py-3.5 px-4 text-right">Saves / Shares / DMs</th>
-                    <th className="py-3.5 px-4 text-right">Retention</th>
-                    <th className="py-3.5 px-4 text-right">{activeGoals.secondaryGoalLabel}</th>
-                    <th className="py-3.5 px-4 text-right">{activeGoals.primaryGoalLabel}</th>
-                    <th className="py-3.5 px-4 text-right">Posts</th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="People who saw or watched your content on this platform"
+                    >
+                      <span>Reach</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th
+                      className="py-3.5 px-3 text-right whitespace-nowrap cursor-help"
+                      title="People who clicked a tracked link from this platform to visit your website"
+                    >
+                      <span>Clicks</span>
+                      <HelpCircle className="w-3 h-3 inline ml-1 text-slate-500" />
+                    </th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Saves</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Shares</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">DMs</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">Retention</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{activeGoals.secondaryGoalLabel}</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap">{activeGoals.primaryGoalLabel}</th>
+                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Posts</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-200">
                   {effectiveChannelRows.map((row) => {
-                    const isSelected = selectedChannel === row.channel
+                    const isExpanded = Boolean(expandedChannels[row.channel])
                     const secondaryCount =
                       activeGoals.preset === 'saas_agency'
                         ? (row.signupLeads || 0) + row.signals.emailSignups
@@ -795,57 +822,81 @@ export default function MarketingInsightsView({
                     const primaryCount =
                       row.signals.bookedCalls + row.conversions + row.signals.quietConversions
                     return (
-                      <tr
-                        key={row.channel}
-                        onClick={() =>
-                          setSelectedChannel(isSelected ? 'all' : row.channel)
-                        }
-                        className={`transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#C9A66B]/10 hover:bg-[#C9A66B]/15'
-                            : 'hover:bg-slate-800/40'
-                        }`}
-                      >
-                        <td
-                          className={`py-3.5 px-4 font-bold text-white border-l-2 ${
-                            isSelected ? 'border-[#C9A66B]' : 'border-transparent'
+                      <Fragment key={row.channel}>
+                        <tr
+                          onClick={() =>
+                            setExpandedChannels((prev) => ({
+                              ...prev,
+                              [row.channel]: !prev[row.channel],
+                            }))
+                          }
+                          className={`transition-colors cursor-pointer ${
+                            isExpanded
+                              ? 'bg-[#C9A66B]/10 hover:bg-[#C9A66B]/15'
+                              : 'hover:bg-slate-800/40'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5">
-                            {LOGO_CHANNELS.has(row.channel) ? (
-                              <MarketingChannelLogo channel={row.channel} className="w-4 h-4" />
-                            ) : (
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: row.accentHex }}
+                          <td
+                            className={`py-3.5 px-4 font-bold text-white border-l-2 whitespace-nowrap ${
+                              isExpanded ? 'border-[#C9A66B]' : 'border-transparent'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              {isExpanded ? (
+                                <ChevronDown className="w-4 h-4 text-[#E5C992] shrink-0" />
+                              ) : (
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                              )}
+                              {LOGO_CHANNELS.has(row.channel) ? (
+                                <MarketingChannelLogo channel={row.channel} className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: row.accentHex }}
+                                />
+                              )}
+                              <span>{row.shortLabel}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-right">{row.reach.toLocaleString()}</td>
+                          <td className="py-3.5 px-3 text-right font-semibold text-sky-300">
+                            {row.clicks.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-bold text-[#E5C992]">
+                            {row.signals.saves.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-bold text-pink-300">
+                            {row.signals.shares.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-bold text-amber-300">
+                            {row.signals.storyRepliesDms.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right">{row.signals.avgRetentionPct}%</td>
+                          <td className="py-3.5 px-3 text-right font-semibold text-purple-300">
+                            {secondaryCount.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-black text-emerald-400">
+                            {primaryCount.toLocaleString()}
+                          </td>
+                          <td className="py-3.5 px-4 text-right text-slate-400">
+                            {row.postsPublished}
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-slate-950/60">
+                            <td colSpan={10} className="p-4 border-t border-slate-800/80">
+                              <ChannelRowDropdownContent
+                                row={row}
+                                orgGoals={activeGoals}
+                                ytData={ytData}
+                                ttData={ttData}
+                                igData={igData}
+                                fbData={fbData}
                               />
-                            )}
-                            <span>{row.shortLabel}</span>
-                            {isSelected && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#C9A66B]/20 text-[#E5C992] text-[9px] font-bold uppercase tracking-wide">
-                                Viewing
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">{row.reach.toLocaleString()}</td>
-                        <td className="py-3.5 px-4 text-right font-semibold text-sky-300">
-                          {row.clicks.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-[#E5C992]">
-                          {row.signals.highIntentTotal.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right">{row.signals.avgRetentionPct}%</td>
-                        <td className="py-3.5 px-4 text-right font-semibold text-purple-300">
-                          {secondaryCount.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-black text-emerald-400">
-                          {primaryCount.toLocaleString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right text-slate-400">
-                          {row.postsPublished}
-                        </td>
-                      </tr>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     )
                   })}
                 </tbody>
@@ -855,20 +906,26 @@ export default function MarketingInsightsView({
                       <td className="py-3 px-4 uppercase tracking-wider text-[11px] text-slate-300">
                         Total
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-3 text-right">
                         {scorecardTotals.reach.toLocaleString()}
                       </td>
-                      <td className="py-3 px-4 text-right text-sky-300">
+                      <td className="py-3 px-3 text-right text-sky-300">
                         {scorecardTotals.clicks.toLocaleString()}
                       </td>
-                      <td className="py-3 px-4 text-right text-[#E5C992]">
-                        {scorecardTotals.highIntent.toLocaleString()}
+                      <td className="py-3 px-3 text-right text-[#E5C992]">
+                        {scorecardTotals.saves.toLocaleString()}
                       </td>
-                      <td className="py-3 px-4 text-right">{scorecardTotals.avgRetention}%</td>
-                      <td className="py-3 px-4 text-right text-purple-300">
+                      <td className="py-3 px-3 text-right text-pink-300">
+                        {scorecardTotals.shares.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-3 text-right text-amber-300">
+                        {scorecardTotals.dms.toLocaleString()}
+                      </td>
+                      <td className="py-3 px-3 text-right">{scorecardTotals.avgRetention}%</td>
+                      <td className="py-3 px-3 text-right text-purple-300">
                         {scorecardTotals.secondary.toLocaleString()}
                       </td>
-                      <td className="py-3 px-4 text-right text-emerald-400">
+                      <td className="py-3 px-3 text-right text-emerald-400">
                         {scorecardTotals.primary.toLocaleString()}
                       </td>
                       <td className="py-3 px-4 text-right text-slate-300">
@@ -880,19 +937,6 @@ export default function MarketingInsightsView({
               </table>
             </div>
           </div>
-
-          {/* SINGLE-CHANNEL DRILL-DOWN (ONLY WHEN A CHANNEL ROW OR FILTER IS SELECTED) */}
-          {selectedChannel !== 'all' && (
-            <ChannelSignalPanels
-              selectedChannel={selectedChannel}
-              channels={effectiveChannelRows}
-              orgGoals={activeGoals}
-              ytData={ytData}
-              ttData={ttData}
-              igData={igData}
-              fbData={fbData}
-            />
-          )}
 
           {/* OPTIONAL COLLAPSIBLE DAILY TREND CHART */}
           <div className="space-y-3">
