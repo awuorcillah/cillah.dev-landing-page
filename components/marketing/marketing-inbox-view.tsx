@@ -5,8 +5,6 @@ import { toast } from 'sonner'
 import {
   Search,
   Send,
-  CheckCircle2,
-  RotateCcw,
   ExternalLink,
   AlertTriangle,
   Loader2,
@@ -285,6 +283,144 @@ function formatDayDivider(iso: string): string {
 
 function isThreadPinned(t: InboxThreadRecord): boolean {
   return Boolean((t.metadata as any)?.pinned)
+}
+
+type ChatLabelColor =
+  | 'emerald'
+  | 'red'
+  | 'blue'
+  | 'orange'
+  | 'amber'
+  | 'purple'
+  | 'pink'
+  | 'teal'
+
+interface ChatLabelItem {
+  id: string
+  name: string
+  color: ChatLabelColor
+  isPreset?: boolean
+}
+
+const CHAT_LABEL_COLOR_ORDER: ChatLabelColor[] = [
+  'emerald',
+  'red',
+  'blue',
+  'orange',
+  'amber',
+  'purple',
+  'pink',
+  'teal',
+]
+
+const CHAT_LABEL_STYLES: Record<
+  ChatLabelColor,
+  { name: string; dot: string; swatch: string; pill: string; cardBorder: string }
+> = {
+  emerald: {
+    name: 'Green',
+    dot: 'bg-emerald-400',
+    swatch: 'bg-emerald-500',
+    pill: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50',
+    cardBorder: 'border-l-[3px] border-l-emerald-400',
+  },
+  red: {
+    name: 'Red',
+    dot: 'bg-red-500',
+    swatch: 'bg-red-500',
+    pill: 'bg-red-500/20 text-red-200 border-red-400/55',
+    cardBorder: 'border-l-[3px] border-l-red-500',
+  },
+  blue: {
+    name: 'Blue',
+    dot: 'bg-blue-400',
+    swatch: 'bg-blue-500',
+    pill: 'bg-blue-500/20 text-blue-200 border-blue-400/50',
+    cardBorder: 'border-l-[3px] border-l-blue-400',
+  },
+  orange: {
+    name: 'Orange',
+    dot: 'bg-orange-500',
+    swatch: 'bg-orange-500',
+    pill: 'bg-orange-500/20 text-orange-200 border-orange-400/55',
+    cardBorder: 'border-l-[3px] border-l-orange-500',
+  },
+  amber: {
+    name: 'Gold',
+    dot: 'bg-amber-400',
+    swatch: 'bg-amber-400',
+    pill: 'bg-amber-500/20 text-amber-200 border-amber-400/50',
+    cardBorder: 'border-l-[3px] border-l-amber-400',
+  },
+  purple: {
+    name: 'Purple',
+    dot: 'bg-purple-400',
+    swatch: 'bg-purple-500',
+    pill: 'bg-purple-500/20 text-purple-200 border-purple-400/50',
+    cardBorder: 'border-l-[3px] border-l-purple-400',
+  },
+  pink: {
+    name: 'Pink',
+    dot: 'bg-pink-400',
+    swatch: 'bg-pink-500',
+    pill: 'bg-pink-500/20 text-pink-200 border-pink-400/50',
+    cardBorder: 'border-l-[3px] border-l-pink-400',
+  },
+  teal: {
+    name: 'Teal',
+    dot: 'bg-teal-400',
+    swatch: 'bg-teal-500',
+    pill: 'bg-teal-500/20 text-teal-200 border-teal-400/50',
+    cardBorder: 'border-l-[3px] border-l-teal-400',
+  },
+}
+
+const PRESET_CHAT_LABELS: ChatLabelItem[] = [
+  { id: 'resolved', name: 'Resolved', color: 'emerald', isPreset: true },
+  { id: 'request_human', name: 'Request Human', color: 'red', isPreset: true },
+  { id: 'nurture', name: 'Nurture', color: 'blue', isPreset: true },
+  { id: 'hot_lead', name: 'Hot Lead', color: 'orange', isPreset: true },
+]
+
+const PRESET_CHAT_LABEL_IDS = new Set(PRESET_CHAT_LABELS.map((l) => l.id))
+
+function normalizeChatLabelColor(raw: unknown): ChatLabelColor {
+  const str = String(raw || '').toLowerCase().trim() as ChatLabelColor
+  return CHAT_LABEL_COLOR_ORDER.includes(str) ? str : 'blue'
+}
+
+function getThreadChatLabels(t: InboxThreadRecord): ChatLabelItem[] {
+  const metaLabels = (t.metadata as any)?.chat_labels
+  const result: ChatLabelItem[] = []
+  const seen = new Set<string>()
+
+  if (Array.isArray(metaLabels)) {
+    for (const raw of metaLabels) {
+      if (!raw || typeof raw !== 'object') continue
+      const name = String((raw as any).name || '').trim()
+      const id = String((raw as any).id || '').trim()
+      if (!name || !id || seen.has(id)) continue
+      seen.add(id)
+      result.push({
+        id,
+        name,
+        color: normalizeChatLabelColor((raw as any).color),
+        isPreset: PRESET_CHAT_LABEL_IDS.has(id),
+      })
+    }
+  }
+
+  if (t.status === 'resolved' && !seen.has('resolved')) {
+    seen.add('resolved')
+    result.unshift(PRESET_CHAT_LABELS[0])
+  }
+
+  if (getThreadHandlerInfo(t).mode === 'request_human' && !seen.has('request_human')) {
+    seen.add('request_human')
+    result.push(PRESET_CHAT_LABELS[1])
+  }
+
+  return result
 }
 
 type EmailFolderKey =
@@ -579,6 +715,12 @@ export default function MarketingInboxView({
   const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null)
+  const [customChatLabels, setCustomChatLabels] = useState<ChatLabelItem[]>([])
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false)
+  const [savingLabelsThreadId, setSavingLabelsThreadId] = useState<string | null>(null)
+  const [newLabelName, setNewLabelName] = useState('')
+  const [newLabelColor, setNewLabelColor] = useState<ChatLabelColor>('purple')
+  const labelMenuRef = useRef<HTMLDivElement>(null)
   const [emailFolderByCol, setEmailFolderByCol] = useState<Record<string, EmailFolderKey>>({})
   const [emailMenuOpenCol, setEmailMenuOpenCol] = useState<string | null>(null)
   const [togglingStarId, setTogglingStarId] = useState<string | null>(null)
@@ -616,12 +758,71 @@ export default function MarketingInboxView({
   }, [activeThread])
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const raw = window.localStorage.getItem(`marketing_chat_custom_labels:${organizationSlug}`)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          const valid = parsed
+            .filter((item) => item && typeof item === 'object' && item.id && item.name)
+            .filter((item) => !PRESET_CHAT_LABEL_IDS.has(String(item.id)))
+            .map((item) => ({
+              id: String(item.id),
+              name: String(item.name).trim().slice(0, 40),
+              color: normalizeChatLabelColor(item.color),
+            }))
+          setCustomChatLabels(valid)
+        }
+      } else {
+        setCustomChatLabels([])
+      }
+    } catch {
+      setCustomChatLabels([])
+    }
+  }, [organizationSlug])
+
+  useEffect(() => {
+    if (threads.length === 0 || typeof window === 'undefined') return
+    setCustomChatLabels((prev) => {
+      const map = new Map<string, ChatLabelItem>(prev.map((l) => [l.id, l]))
+      let changed = false
+      for (const t of threads) {
+        const rawList = (t.metadata as any)?.chat_labels
+        if (!Array.isArray(rawList)) continue
+        for (const raw of rawList) {
+          if (!raw || typeof raw !== 'object') continue
+          const id = String((raw as any).id || '').trim()
+          const name = String((raw as any).name || '').trim().slice(0, 40)
+          if (!id || !name || PRESET_CHAT_LABEL_IDS.has(id)) continue
+          if (!map.has(id)) {
+            map.set(id, { id, name, color: normalizeChatLabelColor((raw as any).color) })
+            changed = true
+          }
+        }
+      }
+      if (!changed) return prev
+      const next = Array.from(map.values())
+      try {
+        window.localStorage.setItem(
+          `marketing_chat_custom_labels:${organizationSlug}`,
+          JSON.stringify(next)
+        )
+      } catch {}
+      return next
+    })
+  }, [threads, organizationSlug])
+
+  useEffect(() => {
     function handleOutside(e: MouseEvent) {
       if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
         setFilterDropdownOpen(false)
       }
       if (timeMenuRef.current && !timeMenuRef.current.contains(e.target as Node)) {
         setTimeDropdownOpen(false)
+      }
+      if (labelMenuRef.current && !labelMenuRef.current.contains(e.target as Node)) {
+        setLabelMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', handleOutside)
@@ -728,6 +929,7 @@ export default function MarketingInboxView({
     setFullReactionPickerMsgId(null)
     setNonWaEmojiOpen(false)
     setWaSubOverlayOpen(false)
+    setLabelMenuOpen(false)
     if (typeof window !== 'undefined') {
       try {
         window.sessionStorage.removeItem(`marketing_active_thread:${organizationSlug}`)
@@ -755,6 +957,7 @@ export default function MarketingInboxView({
       setReactionPickerMsgId(null)
       setFullReactionPickerMsgId(null)
       setNonWaEmojiOpen(false)
+      setLabelMenuOpen(false)
       scrollBehaviorRef.current = 'auto'
 
       const cachedMsgs = messagesCacheRef.current.get(thread.id)
@@ -920,6 +1123,10 @@ export default function MarketingInboxView({
         setNonWaEmojiOpen(false)
         return
       }
+      if (labelMenuOpen) {
+        setLabelMenuOpen(false)
+        return
+      }
       if (waSubOverlayOpen) {
         return
       }
@@ -940,6 +1147,7 @@ export default function MarketingInboxView({
     fullReactionPickerMsgId,
     reactionPickerMsgId,
     nonWaEmojiOpen,
+    labelMenuOpen,
     waSubOverlayOpen,
   ])
 
@@ -1522,37 +1730,158 @@ export default function MarketingInboxView({
     }
   }
 
-  const handleToggleResolve = async () => {
-    if (!activeThread) return
-    const nextStatus = activeThread.status === 'resolved' ? 'open' : 'resolved'
-    try {
-      const res = await fetch(
-        `/api/marketing/inbox/${encodeURIComponent(activeThread.id)}`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            organization_slug: organizationSlug,
-            status: nextStatus,
-          }),
-        }
-      )
-      const json = await res.json()
-      if (!res.ok) {
-        toast.error(json.error || 'Could not update conversation status.')
-        return
-      }
-      setActiveThread(json.thread)
-      toast.success(
-        nextStatus === 'resolved' ? 'Conversation marked resolved.' : 'Conversation reopened.'
-      )
-      fetchThreads(true)
-    } catch {
-      toast.error('Failed to update conversation status.')
+  const availableChatLabels: ChatLabelItem[] = [...PRESET_CHAT_LABELS, ...customChatLabels]
+
+  const persistCustomLabels = (next: ChatLabelItem[]) => {
+    setCustomChatLabels(next)
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          `marketing_chat_custom_labels:${organizationSlug}`,
+          JSON.stringify(next)
+        )
+      } catch {}
     }
   }
 
+  const handleSaveThreadLabels = async (
+    thread: InboxThreadRecord,
+    nextLabels: ChatLabelItem[]
+  ) => {
+    if (savingLabelsThreadId === thread.id) return
+    const payloadLabels = nextLabels.map(({ id, name, color }) => ({ id, name, color }))
+    const prevThread = thread
+    const prevMeta = (thread.metadata || {}) as Record<string, any>
+    const hasResolved = nextLabels.some((l) => l.id === 'resolved')
+    const hasRequestHuman = nextLabels.some((l) => l.id === 'request_human')
+    const optimisticStatus: InboxThreadRecord['status'] = hasResolved
+      ? 'resolved'
+      : thread.status === 'resolved'
+        ? 'open'
+        : thread.status
+    const prevMode = String(prevMeta.handler_mode || 'ai')
+    const optimisticHandlerMode = hasRequestHuman
+      ? 'request_human'
+      : prevMode === 'request_human'
+        ? 'human'
+        : prevMode
+    const optimisticThread: InboxThreadRecord = {
+      ...thread,
+      status: optimisticStatus,
+      metadata: {
+        ...prevMeta,
+        chat_labels: payloadLabels,
+        handler_mode: optimisticHandlerMode,
+        ...(hasRequestHuman
+          ? {
+              assigned_to_name: null,
+              human_requested_reason:
+                prevMeta.human_requested_reason || 'Labeled as Request Human.',
+            }
+          : prevMode === 'request_human'
+            ? { human_requested_reason: null }
+            : {}),
+      },
+    }
+
+    setSavingLabelsThreadId(thread.id)
+    setThreads((prev) => prev.map((t) => (t.id === thread.id ? optimisticThread : t)))
+    setActiveThread((prev) => (prev && prev.id === thread.id ? optimisticThread : prev))
+
+    try {
+      const res = await fetch(`/api/marketing/inbox/${encodeURIComponent(thread.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          organization_slug: organizationSlug,
+          chat_labels: payloadLabels,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json.thread) {
+        setThreads((prev) => prev.map((t) => (t.id === thread.id ? prevThread : t)))
+        setActiveThread((prev) => (prev && prev.id === thread.id ? prevThread : prev))
+        toast.error(json.error || 'Could not update chat labels.')
+        return
+      }
+      setThreads((prev) => prev.map((t) => (t.id === thread.id ? json.thread : t)))
+      setActiveThread((prev) => (prev && prev.id === thread.id ? json.thread : prev))
+    } catch {
+      setThreads((prev) => prev.map((t) => (t.id === thread.id ? prevThread : t)))
+      setActiveThread((prev) => (prev && prev.id === thread.id ? prevThread : prev))
+      toast.error('Network error updating chat labels.')
+    } finally {
+      setSavingLabelsThreadId(null)
+    }
+  }
+
+  const handleToggleChatLabel = async (label: ChatLabelItem) => {
+    if (!activeThread) return
+    const current = getThreadChatLabels(activeThread)
+    const exists = current.some((l) => l.id === label.id)
+    const next = exists ? current.filter((l) => l.id !== label.id) : [...current, label]
+    await handleSaveThreadLabels(activeThread, next)
+    toast.success(
+      exists ? `Removed "${label.name}" label` : `Added "${label.name}" label`
+    )
+  }
+
+  const handleCreateAndApplyCustomLabel = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!activeThread) return
+    const trimmed = newLabelName.trim().slice(0, 40)
+    if (!trimmed) return
+
+    const existing = availableChatLabels.find(
+      (l) => l.name.toLowerCase() === trimmed.toLowerCase()
+    )
+    if (existing) {
+      setNewLabelName('')
+      const current = getThreadChatLabels(activeThread)
+      if (!current.some((l) => l.id === existing.id)) {
+        await handleSaveThreadLabels(activeThread, [...current, existing])
+        toast.success(`Added "${existing.name}" label`)
+      } else {
+        toast.info(`"${existing.name}" is already applied.`)
+      }
+      return
+    }
+
+    const slug = trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24)
+    const created: ChatLabelItem = {
+      id: `custom_${slug || 'label'}_${Date.now().toString(36)}`,
+      name: trimmed,
+      color: newLabelColor,
+    }
+    persistCustomLabels([...customChatLabels, created])
+    setNewLabelName('')
+    const current = getThreadChatLabels(activeThread)
+    await handleSaveThreadLabels(activeThread, [...current, created])
+    toast.success(`Created & added "${created.name}" label`)
+  }
+
+  const handleDeleteCustomLabel = async (labelId: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    const nextCustom = customChatLabels.filter((l) => l.id !== labelId)
+    persistCustomLabels(nextCustom)
+    if (activeThread) {
+      const current = getThreadChatLabels(activeThread)
+      if (current.some((l) => l.id === labelId)) {
+        await handleSaveThreadLabels(
+          activeThread,
+          current.filter((l) => l.id !== labelId)
+        )
+      }
+    }
+    toast.success('Custom label deleted')
+  }
+
   const activeHandler = activeThread ? getThreadHandlerInfo(activeThread) : null
+  const activeThreadLabels = activeThread ? getThreadChatLabels(activeThread) : []
 
   return (
     <div className="space-y-4 w-full min-w-0">
@@ -2424,6 +2753,11 @@ export default function MarketingInboxView({
                         thread.channel === 'gmail' || thread.channel === 'outlook'
                           ? getEmailMeta(thread)
                           : null
+                      const cardChatLabels = getThreadChatLabels(thread)
+                      const primaryLabelBorder =
+                        cardChatLabels.length > 0
+                          ? CHAT_LABEL_STYLES[cardChatLabels[0].color].cardBorder
+                          : ''
                       return (
                         <div
                           key={thread.id}
@@ -2436,7 +2770,7 @@ export default function MarketingInboxView({
                               openThread(thread)
                             }
                           }}
-                          className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${isSelected
+                          className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${primaryLabelBorder} ${isSelected
                               ? `${meta.headerBg} ${meta.headerBorder}`
                               : pinned
                                 ? `bg-[#C9A66B]/[0.06] border-[#C9A66B]/45 ${meta.cardHover} hover:bg-[#C9A66B]/[0.1]`
@@ -2529,6 +2863,20 @@ export default function MarketingInboxView({
                               )}
 
                               <HandlerTagBadge thread={thread} compact={true} />
+
+                              {cardChatLabels.map((lbl) => {
+                                const sty = CHAT_LABEL_STYLES[lbl.color]
+                                return (
+                                  <span
+                                    key={lbl.id}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[9px] font-bold max-w-[125px] truncate ${sty.pill}`}
+                                    title={`Label: ${lbl.name}`}
+                                  >
+                                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sty.dot}`} />
+                                    <span className="truncate">{lbl.name}</span>
+                                  </span>
+                                )
+                              })}
 
                               {emailMeta?.isImportant && (
                                 <span
@@ -2724,25 +3072,174 @@ export default function MarketingInboxView({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleToggleResolve}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${activeThread.status === 'resolved'
-                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
-                      : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                <div className="relative" ref={labelMenuRef}>
+                  <button
+                    type="button"
+                    disabled={savingLabelsThreadId === activeThread.id}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setLabelMenuOpen((o) => !o)
+                    }}
+                    aria-expanded={labelMenuOpen}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                      labelMenuOpen || activeThreadLabels.length > 0
+                        ? 'bg-[#C9A66B]/15 border-[#C9A66B]/55 text-[#E5C687] hover:bg-[#C9A66B]/25'
+                        : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10 text-slate-200 hover:text-white'
                     }`}
-                >
-                  {activeThread.status === 'resolved' ? (
-                    <>
-                      <RotateCcw className="w-3.5 h-3.5" /> Reopen
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Resolve
-                    </>
+                  >
+                    <Tag className="w-3.5 h-3.5 text-[#E5C687] shrink-0" />
+                    <span>Label</span>
+                    {activeThreadLabels.length > 0 && (
+                      <span className="px-1.5 rounded-full bg-[#C9A66B] text-[#090B12] text-[10px] font-black">
+                        {activeThreadLabels.length}
+                      </span>
+                    )}
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                        labelMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {labelMenuOpen && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute right-0 sm:left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between px-1.5 pb-1 border-b border-white/[0.07]">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                          Chat Labels
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {activeThreadLabels.length} selected
+                        </span>
+                      </div>
+
+                      <div className="max-h-52 overflow-y-auto space-y-1 [scrollbar-width:thin]">
+                        {availableChatLabels.map((lbl) => {
+                          const sty = CHAT_LABEL_STYLES[lbl.color]
+                          const checked = activeThreadLabels.some((a) => a.id === lbl.id)
+                          return (
+                            <div
+                              key={lbl.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => handleToggleChatLabel(lbl)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  handleToggleChatLabel(lbl)
+                                }
+                              }}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                                checked ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${sty.dot}`}
+                                />
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-bold truncate ${sty.pill}`}
+                                >
+                                  {lbl.name}
+                                </span>
+                              </span>
+                              <span className="flex items-center gap-1 shrink-0">
+                                {checked && <Check className="w-3.5 h-3.5 text-[#E5C687]" />}
+                                {!lbl.isPreset && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDeleteCustomLabel(lbl.id, e)}
+                                    title={`Delete "${lbl.name}"`}
+                                    aria-label={`Delete "${lbl.name}"`}
+                                    className="p-0.5 rounded text-slate-500 hover:text-red-300 hover:bg-red-500/15 transition-colors cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            </div>
+                          )
+                        })}
+                      </div>
+
+                      <form
+                        onSubmit={handleCreateAndApplyCustomLabel}
+                        className="pt-2 border-t border-white/[0.08] space-y-2"
+                      >
+                        <p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Add Label
+                        </p>
+                        <input
+                          type="text"
+                          value={newLabelName}
+                          onChange={(e) => setNewLabelName(e.target.value)}
+                          placeholder="New label name..."
+                          maxLength={40}
+                          className="w-full h-8 px-2.5 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#C9A66B]"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {CHAT_LABEL_COLOR_ORDER.map((color) => {
+                              const sty = CHAT_LABEL_STYLES[color]
+                              const picked = newLabelColor === color
+                              return (
+                                <button
+                                  key={color}
+                                  type="button"
+                                  onClick={() => setNewLabelColor(color)}
+                                  title={sty.name}
+                                  aria-label={`Choose ${sty.name} color`}
+                                  className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${sty.swatch} ${
+                                    picked
+                                      ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0E131F] scale-110'
+                                      : 'opacity-75 hover:opacity-100'
+                                  }`}
+                                />
+                              )
+                            })}
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={!newLabelName.trim()}
+                            className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-[#C9A66B] hover:bg-[#D9B97E] text-[#090B12] text-[11px] font-black transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
                   )}
-                </button>
+                </div>
               </div>
+
+              {activeThreadLabels.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {activeThreadLabels.map((lbl) => {
+                    const sty = CHAT_LABEL_STYLES[lbl.color]
+                    return (
+                      <span
+                        key={lbl.id}
+                        className={`inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded-full border text-[10px] font-bold ${sty.pill}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sty.dot}`} />
+                        <span>{lbl.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleChatLabel(lbl)}
+                          aria-label={`Remove ${lbl.name} label`}
+                          title={`Remove ${lbl.name}`}
+                          className="p-0.5 rounded-full hover:bg-black/25 transition-colors cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
             {activeHandler.mode === 'request_human' && (

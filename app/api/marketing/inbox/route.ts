@@ -159,11 +159,14 @@ export async function GET(request: NextRequest) {
       if (assignedLower !== agentFilter && lastLower !== agentFilter) return false
     }
     if (searchQuery) {
+      const chatLabelNames = Array.isArray(t.metadata?.chat_labels)
+        ? t.metadata.chat_labels.map((l: any) => String(l?.name || '')).join(' ')
+        : ''
       const hay = `${t.contact_name || ''} ${t.contact_handle || ''} ${
         t.last_message_preview || ''
       } ${t.post_reference_title || ''} ${hInfo.assignedToName || ''} ${
         hInfo.assignedToEmail || ''
-      }`.toLowerCase()
+      } ${chatLabelNames}`.toLowerCase()
       if (!hay.includes(searchQuery)) return false
     }
     return true

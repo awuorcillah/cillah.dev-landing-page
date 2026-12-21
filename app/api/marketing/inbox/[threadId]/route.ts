@@ -56,6 +56,17 @@ export async function GET(
   })
 }
 
+const ALLOWED_LABEL_COLORS = new Set([
+  'emerald',
+  'red',
+  'blue',
+  'orange',
+  'amber',
+  'purple',
+  'pink',
+  'teal',
+])
+
 export async function PATCH(
   request: NextRequest,
   routeContext: { params: Promise<{ threadId: string }> }
@@ -67,6 +78,27 @@ export async function PATCH(
   const nextHandlerMode = body.handler_mode as 'ai' | 'request_human' | 'human' | undefined
   const nextPinned = typeof body.pinned === 'boolean' ? body.pinned : undefined
   const nextStarred = typeof body.starred === 'boolean' ? body.starred : undefined
+  let nextChatLabels: Array<{ id: string; name: string; color: string }> | undefined = undefined
+  if (Array.isArray(body.chat_labels)) {
+    const seen = new Set<string>()
+    nextChatLabels = []
+    for (const raw of body.chat_labels) {
+      if (!raw || typeof raw !== 'object') continue
+      const name = String((raw as any).name || '').trim().slice(0, 40)
+      if (!name) continue
+      const rawId = String((raw as any).id || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '_')
+        .slice(0, 64)
+      const id = rawId || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 64)
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const rawColor = String((raw as any).color || 'blue').toLowerCase().trim()
+      const color = ALLOWED_LABEL_COLORS.has(rawColor) ? rawColor : 'blue'
+      nextChatLabels.push({ id, name, color })
+    }
+  }
 
   if (nextStatus && !['open', 'resolved', 'archived'].includes(nextStatus)) {
     return NextResponse.json({ error: 'Invalid status value' }, { status: 400 })
@@ -74,9 +106,15 @@ export async function PATCH(
   if (nextHandlerMode && !['ai', 'request_human', 'human'].includes(nextHandlerMode)) {
     return NextResponse.json({ error: 'Invalid handler_mode value' }, { status: 400 })
   }
-  if (!nextStatus && !nextHandlerMode && nextPinned === undefined && nextStarred === undefined) {
+  if (
+    !nextStatus &&
+    !nextHandlerMode &&
+    nextPinned === undefined &&
+    nextStarred === undefined &&
+    nextChatLabels === undefined
+  ) {
     return NextResponse.json(
-      { error: 'Provide status, handler_mode, pinned, or starred to update' },
+      { error: 'Provide status, handler_mode, pinned, starred, or chat_labels to update' },
       { status: 400 }
     )
   }
@@ -157,6 +195,39 @@ export async function PATCH(
     if (nextStarred) labelSet.add('STARRED')
     else labelSet.delete('STARRED')
     mergedMeta.gmail_labels = Array.from(labelSet)
+  }
+
+  if (nextChatLabels !== undefined) {
+    metaChanged = true
+    mergedMeta.chat_labels = nextChatLabels
+
+    if (!nextStatus) {
+      const hasResolved = nextChatLabels.some((l) => l.id === 'resolved')
+      if (hasResolved) {
+        updatePayload.status = 'resolved'
+      } else if (existing.status === 'resolved') {
+        updatePayload.status = 'open'
+      }
+    }
+
+    if (!nextHandlerMode) {
+      const hasRequestHuman = nextChatLabels.some((l) => l.id === 'request_human')
+      if (hasRequestHuman) {
+        updatePayload.assigned_to_email = null
+        mergedMeta.handler_mode = 'request_human'
+        mergedMeta.assigned_to_name = null
+        mergedMeta.human_requested_reason =
+          mergedMeta.human_requested_reason || 'Labeled as Request Human.'
+      } else if (String((existing.metadata as any)?.handler_mode || '') === 'request_human') {
+        const actorName = context.fullName || context.email.split('@')[0]
+        updatePayload.assigned_to_email = context.email
+        mergedMeta.handler_mode = 'human'
+        mergedMeta.assigned_to_name = actorName
+        mergedMeta.last_handled_by_email = context.email
+        mergedMeta.last_handled_by_name = actorName
+        mergedMeta.human_requested_reason = null
+      }
+    }
   }
 
   if (metaChanged) {
