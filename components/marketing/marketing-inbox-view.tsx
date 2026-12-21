@@ -560,6 +560,25 @@ export default function MarketingInboxView({
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const didInitialAutoSyncRef = useRef(false)
   const didRestoreThreadRef = useRef(false)
+  const activeThreadIdRef = useRef<string | null>(null)
+  const pushedThreadHistoryRef = useRef(false)
+  const boardScrollRef = useRef<HTMLDivElement>(null)
+  const savedBoardScrollLeftRef = useRef<number | null>(null)
+  const messagesCacheRef = useRef<Map<string, InboxMessageRecord[]>>(new Map())
+  const scrollBehaviorRef = useRef<'auto' | 'smooth'>('auto')
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThread?.id || null
+  }, [activeThread])
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !activeThread) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [activeThread])
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -654,65 +673,17 @@ export default function MarketingInboxView({
       runBackgroundSync()
     }
     const pollTimer = setInterval(() => {
+      if (activeThreadIdRef.current) return
       fetchThreads(true)
     }, 12000)
     return () => clearInterval(pollTimer)
   }, [fetchThreads, runBackgroundSync])
 
-  const openThread = useCallback(
-    async (thread: InboxThreadRecord, pushHistory = true) => {
-      setActiveThread(thread)
-      setReplyingToMsg(null)
-      setReactionPickerMsgId(null)
-      setFullReactionPickerMsgId(null)
-      setNonWaEmojiOpen(false)
-      if (typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.setItem(
-            `marketing_active_thread:${organizationSlug}`,
-            thread.id
-          )
-        } catch {}
-        if (pushHistory) {
-          const url = new URL(window.location.href)
-          url.searchParams.set('marketing_tab', 'inbox')
-          url.searchParams.set('thread', thread.id)
-          const mergedState = {
-            ...(window.history.state && typeof window.history.state === 'object'
-              ? window.history.state
-              : {}),
-            marketing_tab: 'inbox',
-            thread: thread.id,
-          }
-          window.history.replaceState(mergedState, '', `${url.pathname}${url.search}`)
-        }
-      }
-      setLoadingMessages(true)
-      try {
-        const res = await fetch(
-          `/api/marketing/inbox/${encodeURIComponent(thread.id)}?org=${encodeURIComponent(
-            organizationSlug
-          )}`,
-          { cache: 'no-store' }
-        )
-        const json = await res.json()
-        if (res.ok) {
-          setMessages(json.messages || [])
-          if (json.thread) setActiveThread(json.thread)
-          setThreads((prev) =>
-            prev.map((t) => (t.id === thread.id ? { ...t, unread_count: 0 } : t))
-          )
-        }
-      } catch {
-        toast.error('Could not load conversation messages.')
-      } finally {
-        setLoadingMessages(false)
-      }
-    },
-    [organizationSlug]
-  )
-
-  const closeActiveThread = useCallback(() => {
+  const clearDrawerUiAndRestoreScroll = useCallback(() => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    activeThreadIdRef.current = null
     setActiveThread(null)
     setReplyingToMsg(null)
     setReactionPickerMsgId(null)
@@ -723,19 +694,150 @@ export default function MarketingInboxView({
       try {
         window.sessionStorage.removeItem(`marketing_active_thread:${organizationSlug}`)
       } catch {}
-      const url = new URL(window.location.href)
-      url.searchParams.set('marketing_tab', 'inbox')
-      url.searchParams.delete('thread')
-      const mergedState = {
-        ...(window.history.state && typeof window.history.state === 'object'
-          ? window.history.state
-          : {}),
-        marketing_tab: 'inbox',
+      const targetScrollLeft = savedBoardScrollLeftRef.current
+      savedBoardScrollLeftRef.current = null
+      if (targetScrollLeft !== null) {
+        window.requestAnimationFrame(() => {
+          if (boardScrollRef.current) {
+            boardScrollRef.current.scrollLeft = targetScrollLeft
+          }
+        })
       }
-      delete (mergedState as Record<string, any>).thread
-      window.history.replaceState(mergedState, '', `${url.pathname}${url.search}`)
     }
   }, [organizationSlug])
+
+  const openThread = useCallback(
+    async (thread: InboxThreadRecord, pushHistory = true) => {
+      if (!activeThreadIdRef.current) {
+        savedBoardScrollLeftRef.current = boardScrollRef.current?.scrollLeft ?? null
+      }
+      activeThreadIdRef.current = thread.id
+      setActiveThread(thread)
+      setReplyingToMsg(null)
+      setReactionPickerMsgId(null)
+      setFullReactionPickerMsgId(null)
+      setNonWaEmojiOpen(false)
+      scrollBehaviorRef.current = 'auto'
+
+      const cachedMsgs = messagesCacheRef.current.get(thread.id)
+      if (cachedMsgs) {
+        setMessages(cachedMsgs)
+        setLoadingMessages(false)
+      } else {
+        setMessages([])
+        setLoadingMessages(true)
+      }
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(
+            `marketing_active_thread:${organizationSlug}`,
+            thread.id
+          )
+        } catch {}
+        if (pushHistory) {
+          const currentUrl = new URL(window.location.href)
+          const existingState =
+            window.history.state && typeof window.history.state === 'object'
+              ? window.history.state
+              : {}
+          if (!pushedThreadHistoryRef.current && !currentUrl.searchParams.get('thread')) {
+            if (currentUrl.searchParams.get('marketing_tab') !== 'inbox') {
+              const baseUrl = new URL(currentUrl.toString())
+              baseUrl.searchParams.set('marketing_tab', 'inbox')
+              baseUrl.searchParams.delete('thread')
+              const baseState: Record<string, any> = {
+                ...existingState,
+                marketing_tab: 'inbox',
+              }
+              delete baseState.thread
+              delete baseState.inbox_drawer
+              window.history.replaceState(baseState, '', `${baseUrl.pathname}${baseUrl.search}`)
+            }
+            const nextUrl = new URL(window.location.href)
+            nextUrl.searchParams.set('marketing_tab', 'inbox')
+            nextUrl.searchParams.set('thread', thread.id)
+            window.history.pushState(
+              {
+                ...existingState,
+                marketing_tab: 'inbox',
+                thread: thread.id,
+                inbox_drawer: true,
+              },
+              '',
+              `${nextUrl.pathname}${nextUrl.search}`
+            )
+            pushedThreadHistoryRef.current = true
+          } else {
+            currentUrl.searchParams.set('marketing_tab', 'inbox')
+            currentUrl.searchParams.set('thread', thread.id)
+            window.history.replaceState(
+              {
+                ...existingState,
+                marketing_tab: 'inbox',
+                thread: thread.id,
+              },
+              '',
+              `${currentUrl.pathname}${currentUrl.search}`
+            )
+          }
+        }
+      }
+
+      try {
+        const res = await fetch(
+          `/api/marketing/inbox/${encodeURIComponent(thread.id)}?org=${encodeURIComponent(
+            organizationSlug
+          )}`,
+          { cache: 'no-store' }
+        )
+        const json = await res.json()
+        if (res.ok) {
+          const fetchedMsgs: InboxMessageRecord[] = json.messages || []
+          messagesCacheRef.current.set(thread.id, fetchedMsgs)
+          if (activeThreadIdRef.current === thread.id) {
+            setMessages(fetchedMsgs)
+            if (json.thread) setActiveThread(json.thread)
+          }
+          setThreads((prev) =>
+            prev.map((t) => (t.id === thread.id ? { ...t, unread_count: 0 } : t))
+          )
+        }
+      } catch {
+        if (activeThreadIdRef.current === thread.id) {
+          toast.error('Could not load conversation messages.')
+        }
+      } finally {
+        if (activeThreadIdRef.current === thread.id) {
+          setLoadingMessages(false)
+        }
+      }
+    },
+    [organizationSlug]
+  )
+
+  const closeActiveThread = useCallback(() => {
+    clearDrawerUiAndRestoreScroll()
+    if (typeof window !== 'undefined') {
+      if (pushedThreadHistoryRef.current) {
+        pushedThreadHistoryRef.current = false
+        window.history.back()
+      } else {
+        const url = new URL(window.location.href)
+        url.searchParams.set('marketing_tab', 'inbox')
+        url.searchParams.delete('thread')
+        const mergedState: Record<string, any> = {
+          ...(window.history.state && typeof window.history.state === 'object'
+            ? window.history.state
+            : {}),
+          marketing_tab: 'inbox',
+        }
+        delete mergedState.thread
+        delete mergedState.inbox_drawer
+        window.history.replaceState(mergedState, '', `${url.pathname}${url.search}`)
+      }
+    }
+  }, [clearDrawerUiAndRestoreScroll])
 
   // Restore active thread from ?thread=... after refresh/remount so user stays in the exact chat
   useEffect(() => {
@@ -760,7 +862,10 @@ export default function MarketingInboxView({
     const handlePopState = () => {
       const params = new URLSearchParams(window.location.search)
       if (!params.get('thread')) {
-        setActiveThread(null)
+        pushedThreadHistoryRef.current = false
+        if (activeThreadIdRef.current !== null) {
+          clearDrawerUiAndRestoreScroll()
+        }
       }
     }
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -793,6 +898,7 @@ export default function MarketingInboxView({
   }, [
     activeThread,
     closeActiveThread,
+    clearDrawerUiAndRestoreScroll,
     fullReactionPickerMsgId,
     reactionPickerMsgId,
     nonWaEmojiOpen,
@@ -801,7 +907,7 @@ export default function MarketingInboxView({
 
   useEffect(() => {
     if (messages.length > 0) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      messagesEndRef.current?.scrollIntoView({ behavior: scrollBehaviorRef.current })
     }
   }, [messages])
 
@@ -876,14 +982,59 @@ export default function MarketingInboxView({
     attachment?: InboxReplyAttachment | null
     replyTo?: InboxMessageRecord | null
   }) => {
-    if (!activeThread || sendingReply) return
+    const targetThread = activeThread
+    if (!targetThread || sendingReply) return
     const trimmed = payload.text.trim()
     if (!trimmed && !payload.attachment) return
+
+    const nowIso = new Date().toISOString()
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    const optimisticBody = trimmed || (payload.attachment ? '[Attachment]' : '')
+    const optimisticMsg: InboxMessageRecord = {
+      id: tempId,
+      thread_id: targetThread.id,
+      organization_slug: organizationSlug,
+      channel: targetThread.channel,
+      external_message_id: tempId,
+      direction: 'outbound',
+      sender_name: 'You',
+      sender_id: null,
+      body: optimisticBody,
+      media_url: null,
+      sent_at: nowIso,
+      sent_by_email: null,
+      delivery_status: 'sent',
+      error_message: null,
+      created_at: nowIso,
+    }
+
+    scrollBehaviorRef.current = 'smooth'
+    const baseCached = messagesCacheRef.current.get(targetThread.id) || messages
+    const optimisticList = [...baseCached, optimisticMsg]
+    messagesCacheRef.current.set(targetThread.id, optimisticList)
+    if (activeThreadIdRef.current === targetThread.id) {
+      setMessages(optimisticList)
+      setReplyText('')
+      setReplyingToMsg(null)
+      setNonWaEmojiOpen(false)
+    }
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === targetThread.id
+          ? {
+              ...t,
+              last_message_preview: optimisticBody.slice(0, 280),
+              last_message_at: nowIso,
+              unread_count: 0,
+            }
+          : t
+      )
+    )
 
     setSendingReply(true)
     try {
       const res = await fetch(
-        `/api/marketing/inbox/${encodeURIComponent(activeThread.id)}/reply`,
+        `/api/marketing/inbox/${encodeURIComponent(targetThread.id)}/reply`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -906,26 +1057,39 @@ export default function MarketingInboxView({
       )
       const json = await res.json()
       if (!res.ok) {
+        const rolledBack = (messagesCacheRef.current.get(targetThread.id) || []).filter(
+          (m) => m.id !== tempId
+        )
+        messagesCacheRef.current.set(targetThread.id, rolledBack)
+        if (activeThreadIdRef.current === targetThread.id) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId))
+          setReplyText((cur) => (cur ? cur : trimmed))
+        }
         toast.error(json.error || 'Failed to send reply.')
         return
       }
 
       const updatedThread: InboxThreadRecord = json.thread || {
-        ...activeThread,
-        last_message_preview: json.message?.body || trimmed,
-        last_message_at: json.message?.sent_at || new Date().toISOString(),
+        ...targetThread,
+        last_message_preview: json.message?.body || optimisticBody,
+        last_message_at: json.message?.sent_at || nowIso,
       }
 
-      if (json.message) {
-        setMessages((prev) => [...prev, json.message])
+      const currentCached = messagesCacheRef.current.get(targetThread.id) || []
+      const reconciled = json.message
+        ? currentCached.some((m) => m.id === tempId)
+          ? currentCached.map((m) => (m.id === tempId ? json.message : m))
+          : [...currentCached, json.message]
+        : currentCached
+      messagesCacheRef.current.set(targetThread.id, reconciled)
+
+      if (activeThreadIdRef.current === targetThread.id) {
+        setMessages(reconciled)
+        setActiveThread(updatedThread)
       }
-      setActiveThread(updatedThread)
       setThreads((prev) =>
-        prev.map((t) => (t.id === activeThread.id ? updatedThread : t))
+        prev.map((t) => (t.id === targetThread.id ? updatedThread : t))
       )
-      setReplyText('')
-      setReplyingToMsg(null)
-      setNonWaEmojiOpen(false)
 
       const hInfo = getThreadHandlerInfo(updatedThread)
       if (json.deliveryStatus === 'sent') {
@@ -937,8 +1101,15 @@ export default function MarketingInboxView({
       } else if (json.warning) {
         toast.warning(`${json.warning} (Chat tagged to ${hInfo.assignedToName || 'you'}).`)
       }
-      fetchThreads(true)
     } catch {
+      const rolledBack = (messagesCacheRef.current.get(targetThread.id) || []).filter(
+        (m) => m.id !== tempId
+      )
+      messagesCacheRef.current.set(targetThread.id, rolledBack)
+      if (activeThreadIdRef.current === targetThread.id) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId))
+        setReplyText((cur) => (cur ? cur : trimmed))
+      }
       toast.error('Network error sending reply.')
     } finally {
       setSendingReply(false)
@@ -1031,7 +1202,14 @@ export default function MarketingInboxView({
       }
       if (action === 'reply') {
         if (json.message) {
-          setMessages((prev) => [...prev, json.message])
+          const nextList = [
+            ...(messagesCacheRef.current.get(activeThread.id) || messages),
+            json.message,
+          ]
+          messagesCacheRef.current.set(activeThread.id, nextList)
+          if (activeThreadIdRef.current === activeThread.id) {
+            setMessages(nextList)
+          }
         }
         if (json.thread) {
           setActiveThread(json.thread)
@@ -1046,13 +1224,25 @@ export default function MarketingInboxView({
         )
       } else if (action === 'edit') {
         if (json.message) {
-          setMessages((prev) => prev.map((m) => (m.id === msg.id ? json.message : m)))
+          const nextList = (messagesCacheRef.current.get(activeThread.id) || messages).map(
+            (m) => (m.id === msg.id ? json.message : m)
+          )
+          messagesCacheRef.current.set(activeThread.id, nextList)
+          if (activeThreadIdRef.current === activeThread.id) {
+            setMessages(nextList)
+          }
         }
         setCommentEditTargetId(null)
         setCommentEditText('')
         toast.success('Comment updated on Facebook!')
       } else if (action === 'delete') {
-        setMessages((prev) => prev.filter((m) => m.id !== msg.id))
+        const nextList = (messagesCacheRef.current.get(activeThread.id) || messages).filter(
+          (m) => m.id !== msg.id
+        )
+        messagesCacheRef.current.set(activeThread.id, nextList)
+        if (activeThreadIdRef.current === activeThread.id) {
+          setMessages(nextList)
+        }
         if (json.thread) {
           setActiveThread(json.thread)
           setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? json.thread : t)))
@@ -1576,7 +1766,10 @@ export default function MarketingInboxView({
           <span>Loading channel columns...</span>
         </div>
       ) : (
-        <div className="flex gap-4 overflow-x-auto pb-4 snap-x snap-mandatory [scrollbar-width:thin]">
+        <div
+          ref={boardScrollRef}
+          className="flex gap-4 overflow-x-auto pb-4 snap-x snap-mandatory [scrollbar-width:thin]"
+        >
           {visibleColumnChannels
             .flatMap(
               (
@@ -2311,7 +2504,7 @@ export default function MarketingInboxView({
       {/* Stays open strictly until user clicks the X / Back button in the header */}
       {activeThread && activeHandler && (
         <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-[80] h-[100dvh] w-full bg-[#090B12] sm:bg-black/75 sm:backdrop-blur-sm flex justify-end overflow-hidden"
           onClick={() => {
             setReactionPickerMsgId(null)
             setFullReactionPickerMsgId(null)
@@ -2325,60 +2518,72 @@ export default function MarketingInboxView({
               if (fullReactionPickerMsgId) setFullReactionPickerMsgId(null)
               if (nonWaEmojiOpen) setNonWaEmojiOpen(false)
             }}
-            className="w-full sm:max-w-2xl h-full bg-[#090B12] border-l border-white/10 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full sm:max-w-2xl h-[100dvh] bg-[#090B12] border-l border-white/10 shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Drawer Header */}
-            <div className="px-4 py-3.5 border-b border-white/[0.08] bg-[#0F1422] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="shrink-0 px-3 sm:px-4 py-2.5 sm:py-3 border-b border-white/[0.08] bg-[#0F1422] flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={closeActiveThread}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white text-xs font-bold shrink-0 cursor-pointer"
+                    aria-label="Back to channel columns"
+                  >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span className="sm:hidden">Chats</span>
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-black text-white truncate max-w-[180px] sm:max-w-[300px]">
+                        {activeThread.contact_name}
+                      </p>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
+                          }`}
+                      >
+                        <MarketingChannelLogo channel={activeThread.channel} className="w-3 h-3 shrink-0" />
+                        <span>
+                          {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).shortLabel}{' '}
+                          {activeThread.thread_type === 'email'
+                            ? 'Email'
+                            : activeThread.thread_type === 'comment'
+                              ? 'Comment'
+                              : 'DM'}
+                        </span>
+                      </span>
+                      <HandlerTagBadge thread={activeThread} />
+                    </div>
+                    {activeThread.post_reference_title && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
+                        <span className="truncate max-w-[200px] sm:max-w-[380px]">
+                          {activeThread.thread_type === 'email' ? 'Subject: ' : 'On: '}
+                          {activeThread.post_reference_title}
+                        </span>
+                        {activeThread.post_reference_url && (
+                          <a
+                            href={activeThread.post_reference_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[#E5C687] hover:underline shrink-0"
+                          >
+                            View <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   onClick={closeActiveThread}
-                  className="p-2 rounded-xl bg-white/[0.05] text-slate-300 hover:text-white cursor-pointer shrink-0"
-                  aria-label="Back to channel columns"
+                  className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-white shrink-0 cursor-pointer"
+                  aria-label="Close chat"
+                  title="Close chat"
                 >
-                  <ArrowLeft className="w-4 h-4 sm:hidden" />
-                  <X className="w-4 h-4 hidden sm:block" />
+                  <X className="w-4 h-4" />
                 </button>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-black text-white truncate">
-                      {activeThread.contact_name}
-                    </p>
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).badge
-                        }`}
-                    >
-                      <MarketingChannelLogo channel={activeThread.channel} className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {(CHANNEL_META[activeThread.channel] || CHANNEL_META.all).label}{' '}
-                        {activeThread.thread_type === 'email'
-                          ? 'Email'
-                          : activeThread.thread_type === 'comment'
-                            ? 'Comment'
-                            : 'DM'}
-                      </span>
-                    </span>
-                    <HandlerTagBadge thread={activeThread} />
-                  </div>
-                  {activeThread.post_reference_title && (
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
-                      <span className="truncate max-w-[260px] sm:max-w-[420px]">
-                        {activeThread.thread_type === 'email' ? 'Subject: ' : 'On: '}
-                        {activeThread.post_reference_title}
-                      </span>
-                      {activeThread.post_reference_url && (
-                        <a
-                          href={activeThread.post_reference_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-0.5 text-[#E5C687] hover:underline shrink-0"
-                        >
-                          View <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
