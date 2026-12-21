@@ -214,7 +214,28 @@ const INBOX_CHANNELS = [
   'linkedin',
 ] as const
 
-type TimeRangeFilter = 'all' | 'today' | '7d'
+type TimeRangeFilter = 'all' | '24h' | '7d' | 'custom'
+
+function getTodayDateInputValue(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatCustomDateLabel(yyyyMmDd: string): string {
+  const parts = yyyyMmDd.split('-').map(Number)
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return yyyyMmDd
+  const [y, m, d] = parts
+  const dt = new Date(y, m - 1, d)
+  if (Number.isNaN(dt.getTime())) return yyyyMmDd
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
 
 function normalizeConnectionChannel(ch: string): string {
   return ch === 'whatsapp_status' ? 'whatsapp' : ch
@@ -424,16 +445,27 @@ function sortThreadsWithPinnedFirst(list: InboxThreadRecord[]): InboxThreadRecor
   })
 }
 
-function matchesTimeRange(iso: string, range: TimeRangeFilter): boolean {
+function matchesTimeRange(
+  iso: string,
+  range: TimeRangeFilter,
+  customDate?: string
+): boolean {
   if (range === 'all') return true
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return false
-  const now = new Date()
-  if (range === 'today') {
+  if (range === '24h') {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000
+    return date.getTime() >= dayAgo
+  }
+  if (range === 'custom') {
+    if (!customDate) return true
+    const parts = customDate.split('-').map(Number)
+    if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return true
+    const [y, m, d] = parts
     return (
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth() &&
-      date.getDate() === now.getDate()
+      date.getFullYear() === y &&
+      date.getMonth() === m - 1 &&
+      date.getDate() === d
     )
   }
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
@@ -528,6 +560,9 @@ export default function MarketingInboxView({
   const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode>('all')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all')
+  const [customDate, setCustomDate] = useState<string>('')
+  const [timeDropdownOpen, setTimeDropdownOpen] = useState(false)
+  const timeMenuRef = useRef<HTMLDivElement>(null)
   const [searchQuery, setSearchQuery] = useState('')
 
   const [activeThread, setActiveThread] = useState<InboxThreadRecord | null>(null)
@@ -584,6 +619,9 @@ export default function MarketingInboxView({
     function handleOutside(e: MouseEvent) {
       if (filterMenuRef.current && !filterMenuRef.current.contains(e.target as Node)) {
         setFilterDropdownOpen(false)
+      }
+      if (timeMenuRef.current && !timeMenuRef.current.contains(e.target as Node)) {
+        setTimeDropdownOpen(false)
       }
     }
     document.addEventListener('mousedown', handleOutside)
@@ -943,10 +981,32 @@ export default function MarketingInboxView({
     return `${totalPicked} Selected`
   })()
 
-  // Apply Time Range filter client-side (Today / 7 Days / All Time)
+  // Apply Time Range filter client-side (24 hrs / 7 Days / All / Custom Date)
   const timeFilteredThreads = threads.filter((t) =>
-    matchesTimeRange(t.last_message_at, timeRange)
+    matchesTimeRange(t.last_message_at, timeRange, customDate)
   )
+
+  const timeSummaryLabel =
+    timeRange === '24h'
+      ? '24 hrs'
+      : timeRange === '7d'
+        ? '7 Days'
+        : timeRange === 'custom'
+          ? customDate
+            ? formatCustomDateLabel(customDate)
+            : 'Custom Date'
+          : 'All Time'
+
+  const timeRangeEmptySuffix =
+    timeRange === '24h'
+      ? 'in the last 24 hrs'
+      : timeRange === '7d'
+        ? 'in the last 7 days'
+        : timeRange === 'custom'
+          ? customDate
+            ? `on ${formatCustomDateLabel(customDate)}`
+            : 'on this date'
+          : 'yet'
 
   // Determine which channel columns to display:
   // - If user selected specific channels or accounts -> show ONLY those selected channels!
@@ -1552,51 +1612,9 @@ export default function MarketingInboxView({
                     )}
                   </div>
 
-                  {/* Select by Channel */}
-                  <div className="space-y-0.5">
-                    <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                      Channels
-                    </p>
-                    {INBOX_CHANNELS.map((ch) => {
-                      const meta = CHANNEL_META[ch]
-                      const checked = selectedChannels.includes(ch)
-                      const count = channelCounts[ch] || 0
-                      return (
-                        <button
-                          key={ch}
-                          type="button"
-                          onClick={() => toggleChannelSelection(ch)}
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${checked
-                              ? 'bg-[#C9A66B]/15 text-white font-semibold'
-                              : 'text-slate-200 hover:bg-white/[0.05]'
-                            }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span
-                              className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] ${checked
-                                  ? 'bg-[#C9A66B] border-[#C9A66B] text-[#090B12] font-black'
-                                  : 'border-slate-600 bg-[#090B12]'
-                                }`}
-                            >
-                              {checked ? '✓' : ''}
-                            </span>
-                            <MarketingChannelLogo channel={ch} className="w-4 h-4 shrink-0" />
-                            <span>{meta.label}</span>
-                            {(ch === 'linkedin' || ch === 'tiktok') && (
-                              <span className="text-[9px] text-slate-500 font-normal">
-                                (Publishing only)
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-[10px] text-slate-400">{count}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-
                   {/* Select by Specific Connected Page / Mailbox */}
-                  {connectedAccounts.length > 0 && (
-                    <div className="space-y-0.5 pt-2 border-t border-white/[0.07]">
+                  {connectedAccounts.length > 0 ? (
+                    <div className="space-y-0.5">
                       <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                         Connected Pages &amp; Mailboxes
                       </p>
@@ -1635,33 +1653,101 @@ export default function MarketingInboxView({
                         )
                       })}
                     </div>
+                  ) : (
+                    <p className="px-2.5 py-3 text-xs text-slate-400 text-center">
+                      No connected pages or mailboxes yet.
+                    </p>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Time Filter: Today / 7 Days / All Time */}
-            <div className="inline-flex items-center bg-[#090B12] border border-white/10 rounded-xl p-1 h-10">
-              <Clock className="w-3.5 h-3.5 text-slate-500 ml-2 mr-1 hidden sm:block" />
-              {(
-                [
-                  { id: 'today', label: 'Today' },
-                  { id: '7d', label: '7 Days' },
-                  { id: 'all', label: 'All' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTimeRange(opt.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${timeRange === opt.id
-                      ? 'bg-[#C9A66B]/20 text-[#E5C687]'
-                      : 'text-slate-400 hover:text-white'
+            {/* Time Filter Dropdown: 24 hrs / 7 Days / All / Custom Date */}
+            <div className="relative" ref={timeMenuRef}>
+              <button
+                type="button"
+                onClick={() => setTimeDropdownOpen((o) => !o)}
+                className={`inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${timeDropdownOpen || timeRange !== 'all'
+                    ? 'bg-[#C9A66B]/15 border-[#C9A66B]/60 text-[#E5C687]'
+                    : 'bg-[#090B12] border-white/10 text-white hover:border-[#C9A66B]/50'
+                  }`}
+              >
+                <Clock className="w-3.5 h-3.5 text-[#C9A66B]" />
+                <span>{timeSummaryLabel}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${timeDropdownOpen ? 'rotate-180 text-[#C9A66B]' : ''
                     }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+                />
+              </button>
+
+              {timeDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] z-50 rounded-2xl bg-[#0E131F] border border-[#C9A66B]/40 shadow-2xl p-2 space-y-1">
+                  <div className="px-2.5 py-1.5 border-b border-white/[0.07]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                      Filter by Time
+                    </span>
+                  </div>
+
+                  {(
+                    [
+                      { id: '24h', label: '24 hrs' },
+                      { id: '7d', label: '7 Days' },
+                      { id: 'all', label: 'All' },
+                      { id: 'custom', label: 'Custom' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = timeRange === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTimeRange(opt.id)
+                          if (opt.id === 'custom') {
+                            if (!customDate) {
+                              setCustomDate(getTodayDateInputValue())
+                            }
+                          } else {
+                            setTimeDropdownOpen(false)
+                          }
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${active
+                            ? 'bg-[#C9A66B]/15 text-[#E5C687] font-semibold'
+                            : 'text-slate-200 hover:bg-white/[0.05]'
+                          }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-[#C9A66B] shrink-0" />}
+                      </button>
+                    )
+                  })}
+
+                  {timeRange === 'custom' && (
+                    <div className="pt-2 mt-1 border-t border-white/[0.08] space-y-2 px-1.5 pb-1">
+                      <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <Calendar className="w-3 h-3 text-[#C9A66B]" />
+                        <span>Pick exact date</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={customDate}
+                        onChange={(e) => {
+                          setCustomDate(e.target.value)
+                          setTimeRange('custom')
+                        }}
+                        className="w-full h-9 px-2.5 rounded-xl bg-[#090B12] border border-white/15 text-xs text-white focus:outline-none focus:border-[#C9A66B] [color-scheme:dark]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setTimeDropdownOpen(false)}
+                        className="w-full h-8 rounded-xl bg-[#C9A66B] hover:bg-[#D9B97E] text-[#090B12] text-xs font-black transition-colors cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Search Input */}
@@ -2311,12 +2397,8 @@ export default function MarketingInboxView({
                           {isEmailCol
                             ? `No emails in ${getEmailFolderLabel(activeEmailFolder)}`
                             : isSocialSplitCol
-                              ? `No ${col.label} ${activeSocialTab === 'dm' ? 'DMs' : 'Comments'} ${
-                                  timeRange === 'today' ? 'today' : 'yet'
-                                }`
-                              : timeRange === 'today'
-                                ? `No ${col.label} today`
-                                : `No ${col.label} yet`}
+                              ? `No ${col.label} ${activeSocialTab === 'dm' ? 'DMs' : 'Comments'} ${timeRangeEmptySuffix}`
+                              : `No ${col.label} ${timeRangeEmptySuffix}`}
                         </p>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
                           {isEmailCol && colAccounts.length > 0
