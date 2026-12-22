@@ -179,12 +179,26 @@ export async function POST(request: NextRequest) {
     const objective: ProjectObjective = body.objective === 'resolution' ? 'resolution' : 'conversion'
     const templateId = body.templateId ? String(body.templateId) : null
 
+    const VALID_CHANNELS = new Set(['whatsapp', 'instagram', 'facebook', 'tiktok', 'email'])
+    const rawChannels = Array.isArray(body.channels)
+      ? body.channels
+          .map((c: any) => String(c || '').toLowerCase().trim())
+          .filter((c: string) => VALID_CHANNELS.has(c))
+      : []
+
     const matchedTpl = templateId
       ? WORKFLOW_TEMPLATES.find((t) => t.id === templateId)
       : undefined
     const projectData = matchedTpl
       ? matchedTpl.build(name)
       : createBlankProjectData({ name, type, objective })
+
+    const initialChannels =
+      rawChannels.length > 0
+        ? Array.from(new Set(rawChannels))
+        : matchedTpl
+          ? [matchedTpl.channelsHint[0] || 'whatsapp']
+          : []
 
     const nowIso = new Date().toISOString()
     const { data: created, error: insertErr } = await db
@@ -193,7 +207,7 @@ export async function POST(request: NextRequest) {
         organization_slug: orgSlug,
         ...projectData,
         status: 'draft',
-        published_channels: matchedTpl ? [] : [],
+        published_channels: initialChannels,
         created_by: context.email,
         updated_by: context.email,
         created_at: nowIso,

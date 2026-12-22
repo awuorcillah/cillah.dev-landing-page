@@ -37,9 +37,11 @@ import {
 } from 'lucide-react'
 import {
   GLOBAL_TOOL_CATALOG,
+  PUBLISH_CHANNEL_META,
   WORKFLOW_NODE_META,
   type GlobalToolProvider,
   type ProjectVariable,
+  type PublishChannelId,
   type WorkflowDefinition,
   type WorkflowEdge,
   type WorkflowNode,
@@ -50,6 +52,7 @@ interface AiWorkflowCanvasProps {
   workflow: WorkflowDefinition
   variables: ProjectVariable[]
   visitedNodeIds: string[]
+  targetChannels?: PublishChannelId[]
   onChange: (next: WorkflowDefinition) => void
   isFullscreen?: boolean
   onToggleFullscreen?: () => void
@@ -147,10 +150,23 @@ function getNodeHeightEstimate(node: WorkflowNode): number {
   return 78 + handles.length * 24 + (node.data?.message ? 24 : 0)
 }
 
+function getPortWorldPos(node: WorkflowNode, handleId: string): { x: number; y: number } {
+  const handles = getOutputHandles(node)
+  const hIdx = Math.max(
+    0,
+    handles.findIndex((h) => h.id === handleId)
+  )
+  return {
+    x: node.x + NODE_WIDTH,
+    y: node.y + 66 + (node.data?.message ? 24 : 0) + hIdx * 24 + 10,
+  }
+}
+
 export default function AiWorkflowCanvas({
   workflow,
   variables,
   visitedNodeIds,
+  targetChannels = [],
   onChange,
   isFullscreen = false,
   onToggleFullscreen,
@@ -177,11 +193,29 @@ export default function AiWorkflowCanvas({
     origPanY: number
   } | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
-  const [connecting, setConnecting] = useState<{
+  const [wireDrag, setWireDrag] = useState<{
     sourceId: string
     sourceHandle: string
     label?: string
+    startX: number
+    startY: number
+    currX: number
+    currY: number
+    clientStartX: number
+    clientStartY: number
+    isDragging: boolean
   } | null>(null)
+  const [quickAddMenu, setQuickAddMenu] = useState<{
+    sourceId: string
+    sourceHandle: string
+    label?: string
+    worldX: number
+    worldY: number
+    screenX: number
+    screenY: number
+  } | null>(null)
+  const [quickAddSearch, setQuickAddSearch] = useState('')
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null)
   const [dragging, setDragging] = useState<{
     nodeId: string
     startX: number
@@ -282,13 +316,24 @@ export default function AiWorkflowCanvas({
   }, [isFullscreen])
 
   useEffect(() => {
-    if (!isFullscreen || !onToggleFullscreen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onToggleFullscreen()
+      if (e.key !== 'Escape') return
+      if (quickAddMenu) {
+        setQuickAddMenu(null)
+        setQuickAddSearch('')
+        return
+      }
+      if (wireDrag) {
+        setWireDrag(null)
+        return
+      }
+      if (isFullscreen && onToggleFullscreen) {
+        onToggleFullscreen()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isFullscreen, onToggleFullscreen])
+  }, [isFullscreen, onToggleFullscreen, quickAddMenu, wireDrag])
 
   const selectedNode = workflow.nodes.find((n) => n.id === selectedNodeId) || null
   const visitedSet = useMemo(() => new Set(visitedNodeIds), [visitedNodeIds])
@@ -326,116 +371,152 @@ export default function AiWorkflowCanvas({
     })
   }
 
-  const addNode = (type: WorkflowNodeType) => {
+  const buildNodeDefaults = (type: WorkflowNodeType): WorkflowNode['data'] =>
+    type === 'message_buttons'
+      ? {
+          message: 'How can I help you today?',
+          buttons: [
+            { id: `btn_${Date.now().toString(36)}_1`, label: 'Option 1' },
+            { id: `btn_${Date.now().toString(36)}_2`, label: 'Option 2' },
+          ],
+        }
+      : type === 'capture_input'
+        ? {
+            message: 'Could you tell me more?',
+            variableName: variables[0]?.name || 'business_type',
+            validation: 'text',
+          }
+        : type === 'ai_respond'
+          ? {
+              aiInstruction: 'Answer briefly from the Knowledge Base (max 1 question).',
+            }
+          : type === 'crew'
+            ? {
+                crewName: 'Sales Specialist',
+                crewRole: 'Handles pricing questions and booking readiness.',
+                crewInstruction: 'Guide the customer toward the best fit in 1-2 short sentences.',
+              }
+            : type === 'condition'
+              ? {
+                  conditionVar: variables[0]?.name || 'business_type',
+                  conditionOp: 'not_empty',
+                  conditionValue: '',
+                }
+              : type === 'set_var'
+                ? {
+                    variableName: variables[0]?.name || 'stage',
+                    setValue: '',
+                  }
+                : type === 'operator'
+                  ? {
+                      operatorMode: 'trim',
+                      operatorSourceVar: variables[0]?.name || 'contact_name',
+                      operatorArg1: '',
+                      operatorArg2: '',
+                      operatorOutputVar: 'formatted_value',
+                    }
+                  : type === 'code'
+                    ? {
+                        codeExpression: '{{contact_name}}',
+                        codeOutputVar: 'code_result',
+                      }
+                    : type === 'sub_workflow'
+                      ? {
+                          targetWorkflowId:
+                            workflows.find((w) => w.id !== workflow.id)?.id || '',
+                        }
+                      : type === 'crm_label'
+                        ? { labelId: 'hot_lead', saveToCrmStage: '' }
+                        : type === 'send_link'
+                          ? {
+                              message: 'Use this link to continue:',
+                              linkUrl:
+                                'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+                            }
+                          : type === 'api_call'
+                            ? { apiMethod: 'POST', apiUrl: '', apiOutputVar: 'api_result' }
+                            : type === 'function_call'
+                              ? {
+                                  functionName: 'custom_function',
+                                  functionEndpoint: '',
+                                  functionOutputVar: 'fn_result',
+                                }
+                              : type === 'integration_action'
+                                ? {
+                                    integrationProvider: 'shopify',
+                                    integrationAction: 'lookup_product',
+                                    integrationQuery: '{{user_query}}',
+                                    integrationEndpoint: '',
+                                    integrationOutputVar: 'integration_result',
+                                  }
+                                : type === 'mcp_call'
+                                  ? {
+                                      mcpServerUrl: '',
+                                      mcpToolName: '',
+                                      mcpArgsJson: '{}',
+                                      mcpOutputVar: 'mcp_result',
+                                    }
+                                  : type === 'human_handoff'
+                                    ? { handoffReason: 'Routed to human agent by workflow.' }
+                                    : type === 'end'
+                                      ? { message: 'Thanks for chatting with us!', endLabelId: 'resolved' }
+                                      : {}
+
+  const addNode = (type: WorkflowNodeType, position?: { x: number; y: number }) => {
     const id = `${type}_${Date.now().toString(36)}`
     const rect = viewportRef.current?.getBoundingClientRect()
     const offset = (workflow.nodes.length % 5) * 28
-    const centerX = rect ? (rect.width / 2 - pan.x) / zoom - NODE_WIDTH / 2 : 240
-    const centerY = rect ? (rect.height / 2 - pan.y) / zoom - 60 : 180
-    const defaults: WorkflowNode['data'] =
-      type === 'message_buttons'
-        ? {
-            message: 'How can I help you today?',
-            buttons: [
-              { id: `btn_${Date.now().toString(36)}_1`, label: 'Option 1' },
-              { id: `btn_${Date.now().toString(36)}_2`, label: 'Option 2' },
-            ],
-          }
-        : type === 'capture_input'
-          ? {
-              message: 'Could you tell me more?',
-              variableName: variables[0]?.name || 'business_type',
-              validation: 'text',
-            }
-          : type === 'ai_respond'
-            ? {
-                aiInstruction: 'Answer briefly from the Knowledge Base (max 1 question).',
-              }
-            : type === 'crew'
-              ? {
-                  crewName: 'Sales Specialist',
-                  crewRole: 'Handles pricing questions and booking readiness.',
-                  crewInstruction: 'Guide the customer toward the best fit in 1-2 short sentences.',
-                }
-              : type === 'condition'
-                ? {
-                    conditionVar: variables[0]?.name || 'business_type',
-                    conditionOp: 'not_empty',
-                    conditionValue: '',
-                  }
-                : type === 'set_var'
-                  ? {
-                      variableName: variables[0]?.name || 'stage',
-                      setValue: '',
-                    }
-                  : type === 'operator'
-                    ? {
-                        operatorMode: 'trim',
-                        operatorSourceVar: variables[0]?.name || 'contact_name',
-                        operatorArg1: '',
-                        operatorArg2: '',
-                        operatorOutputVar: 'formatted_value',
-                      }
-                    : type === 'code'
-                      ? {
-                          codeExpression: '{{contact_name}}',
-                          codeOutputVar: 'code_result',
-                        }
-                      : type === 'sub_workflow'
-                        ? {
-                            targetWorkflowId:
-                              workflows.find((w) => w.id !== workflow.id)?.id || '',
-                          }
-                        : type === 'crm_label'
-                          ? { labelId: 'hot_lead', saveToCrmStage: '' }
-                          : type === 'send_link'
-                            ? {
-                                message: 'Use this link to continue:',
-                                linkUrl:
-                                  'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
-                              }
-                            : type === 'api_call'
-                              ? { apiMethod: 'POST', apiUrl: '', apiOutputVar: 'api_result' }
-                              : type === 'function_call'
-                                ? {
-                                    functionName: 'custom_function',
-                                    functionEndpoint: '',
-                                    functionOutputVar: 'fn_result',
-                                  }
-                                : type === 'integration_action'
-                                  ? {
-                                      integrationProvider: 'shopify',
-                                      integrationAction: 'lookup_product',
-                                      integrationQuery: '{{user_query}}',
-                                      integrationEndpoint: '',
-                                      integrationOutputVar: 'integration_result',
-                                    }
-                                  : type === 'mcp_call'
-                                    ? {
-                                        mcpServerUrl: '',
-                                        mcpToolName: '',
-                                        mcpArgsJson: '{}',
-                                        mcpOutputVar: 'mcp_result',
-                                      }
-                                    : type === 'human_handoff'
-                                      ? { handoffReason: 'Routed to human agent by workflow.' }
-                                      : type === 'end'
-                                        ? { message: 'Thanks for chatting with us!', endLabelId: 'resolved' }
-                                        : {}
+    const x = position
+      ? Math.round(position.x)
+      : Math.round((rect ? (rect.width / 2 - pan.x) / zoom - NODE_WIDTH / 2 : 240) + offset)
+    const y = position
+      ? Math.round(position.y)
+      : Math.round((rect ? (rect.height / 2 - pan.y) / zoom - 60 : 180) + offset)
 
     const newNode: WorkflowNode = {
       id,
       type,
       title: WORKFLOW_NODE_META[type].label,
-      x: Math.round(centerX + offset),
-      y: Math.round(centerY + offset),
-      data: defaults,
+      x,
+      y,
+      data: buildNodeDefaults(type),
     }
     onChange({
       ...workflow,
       nodes: [...workflow.nodes, newNode],
     })
     setSelectedNodeId(id)
+  }
+
+  const createAndConnectNode = (type: WorkflowNodeType) => {
+    if (!quickAddMenu) return
+    const id = `${type}_${Date.now().toString(36)}`
+    const newNode: WorkflowNode = {
+      id,
+      type,
+      title: WORKFLOW_NODE_META[type].label,
+      x: Math.round(quickAddMenu.worldX),
+      y: Math.round(quickAddMenu.worldY - 24),
+      data: buildNodeDefaults(type),
+    }
+    const filteredEdges = workflow.edges.filter(
+      (e) => !(e.source === quickAddMenu.sourceId && e.sourceHandle === quickAddMenu.sourceHandle)
+    )
+    const newEdge: WorkflowEdge = {
+      id: `edge_${quickAddMenu.sourceId}_${quickAddMenu.sourceHandle}_${id}_${Date.now().toString(36)}`,
+      source: quickAddMenu.sourceId,
+      sourceHandle: quickAddMenu.sourceHandle,
+      target: id,
+      ...(quickAddMenu.label ? { label: quickAddMenu.label } : {}),
+    }
+    onChange({
+      ...workflow,
+      nodes: [...workflow.nodes, newNode],
+      edges: [...filteredEdges, newEdge],
+    })
+    setSelectedNodeId(id)
+    setQuickAddMenu(null)
+    setQuickAddSearch('')
   }
 
   const deleteNode = (nodeId: string) => {
@@ -469,10 +550,51 @@ export default function AiWorkflowCanvas({
     })
   }
 
+  const clientToWorld = (clientX: number, clientY: number) => {
+    const rect = viewportRef.current?.getBoundingClientRect()
+    if (!rect) return { worldX: 0, worldY: 0, localX: 0, localY: 0, rectW: 800, rectH: 500 }
+    const localX = clientX - rect.left
+    const localY = clientY - rect.top
+    return {
+      worldX: (localX - panRef.current.x) / zoomRef.current,
+      worldY: (localY - panRef.current.y) / zoomRef.current,
+      localX,
+      localY,
+      rectW: rect.width,
+      rectH: rect.height,
+    }
+  }
+
+  const openQuickAddAt = (
+    sourceId: string,
+    sourceHandle: string,
+    label: string | undefined,
+    clientX: number,
+    clientY: number
+  ) => {
+    const pos = clientToWorld(clientX, clientY)
+    const menuW = 240
+    const menuH = 300
+    setQuickAddSearch('')
+    setQuickAddMenu({
+      sourceId,
+      sourceHandle,
+      label,
+      worldX: pos.worldX,
+      worldY: pos.worldY,
+      screenX: Math.max(12, Math.min(pos.rectW - menuW - 12, pos.localX)),
+      screenY: Math.max(12, Math.min(pos.rectH - menuH - 12, pos.localY)),
+    })
+  }
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 0 && e.target !== e.currentTarget) return
     if (e.button !== 0 && e.button !== 1) return
     if (e.button === 1) e.preventDefault()
+    if (quickAddMenu) {
+      setQuickAddMenu(null)
+      setQuickAddSearch('')
+    }
     didPanRef.current = false
     setPanning({
       startX: e.clientX,
@@ -488,6 +610,13 @@ export default function AiWorkflowCanvas({
   }
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (wireDrag) {
+      const pos = clientToWorld(e.clientX, e.clientY)
+      setWireDrag((prev) =>
+        prev ? { ...prev, currX: pos.worldX, currY: pos.worldY } : null
+      )
+      return
+    }
     if (dragging) {
       const dx = (e.clientX - dragging.startX) / zoom
       const dy = (e.clientY - dragging.startY) / zoom
@@ -512,7 +641,59 @@ export default function AiWorkflowCanvas({
   }
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragging) setDragging(null)
+    if (wireDrag && wireDrag.isDragging) {
+      const pos = clientToWorld(e.clientX, e.clientY)
+      const hitNode = workflow.nodes.find((n) => {
+        if (n.id === wireDrag.sourceId) return false
+        const h = getNodeHeightEstimate(n)
+        return (
+          pos.worldX >= n.x - 20 &&
+          pos.worldX <= n.x + NODE_WIDTH + 20 &&
+          pos.worldY >= n.y - 20 &&
+          pos.worldY <= n.y + h + 20
+        )
+      })
+      const dist = Math.hypot(
+        e.clientX - wireDrag.clientStartX,
+        e.clientY - wireDrag.clientStartY
+      )
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // ignore
+      }
+      if (hitNode) {
+        connectEdge(wireDrag.sourceId, wireDrag.sourceHandle, hitNode.id, wireDrag.label)
+        setWireDrag(null)
+        return
+      }
+      if (dist > 16) {
+        openQuickAddAt(
+          wireDrag.sourceId,
+          wireDrag.sourceHandle,
+          wireDrag.label,
+          e.clientX,
+          e.clientY
+        )
+        setWireDrag(null)
+        return
+      }
+      // Short click on round dot → enter live click-to-connect mode
+      setWireDrag((prev) => (prev ? { ...prev, isDragging: false } : null))
+      return
+    }
+    if (dragging) {
+      setDragging(null)
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // ignore
+      }
+    }
     if (panning) {
       setPanning(null)
       try {
@@ -581,9 +762,14 @@ export default function AiWorkflowCanvas({
                       <button
                         key={type}
                         type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/x-cillah-node', type)
+                          e.dataTransfer.effectAllowed = 'copy'
+                        }}
                         onClick={() => addNode(type)}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#090B12] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 text-left transition-colors cursor-pointer"
-                        title={meta.description}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#090B12] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 text-left transition-colors cursor-grab active:cursor-grabbing"
+                        title={`${meta.description} (drag onto canvas or click to add)`}
                       >
                         <span
                           className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${meta.accentBg} ${meta.accentText}`}
@@ -611,20 +797,32 @@ export default function AiWorkflowCanvas({
       >
         {/* Canvas Toolbar */}
         <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0F1422] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="text-xs font-bold text-white truncate">{workflow.name}</span>
             <span className="text-[10px] text-slate-400">
               {workflow.nodes.length} nodes · {workflow.edges.length} links
             </span>
+            {targetChannels.map((chId) => {
+              const chMeta = PUBLISH_CHANNEL_META.find((c) => c.id === chId)
+              return (
+                <span
+                  key={chId}
+                  className="px-1.5 py-0.5 rounded-md bg-[#C9A66B]/15 border border-[#C9A66B]/35 text-[#E5C687] text-[9px] font-bold"
+                >
+                  {chMeta?.label || chId}
+                  {chId === 'whatsapp' ? ' · max 3 btns' : ''}
+                </span>
+              )
+            })}
           </div>
           <div className="flex items-center gap-1.5">
-            {connecting && (
+            {wireDrag && (
               <button
                 type="button"
-                onClick={() => setConnecting(null)}
+                onClick={() => setWireDrag(null)}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold cursor-pointer"
               >
-                <X className="w-3 h-3" /> Cancel link (click target node)
+                <X className="w-3 h-3" /> Cancel wire (click node or empty space)
               </button>
             )}
             <button
@@ -679,23 +877,48 @@ export default function AiWorkflowCanvas({
         <div
           ref={viewportRef}
           className={`flex-1 overflow-hidden relative select-none touch-none ${
-            panning ? 'cursor-grabbing' : 'cursor-grab'
+            panning ? 'cursor-grabbing' : wireDrag ? 'cursor-crosshair' : 'cursor-grab'
           }`}
           style={{
             backgroundImage: 'radial-gradient(rgba(148,163,184,0.24) 1px, transparent 1px)',
             backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            const rawType = e.dataTransfer.getData('application/x-cillah-node') as WorkflowNodeType
+            if (!rawType || !WORKFLOW_NODE_META[rawType]) return
+            const pos = clientToWorld(e.clientX, e.clientY)
+            addNode(rawType, { x: pos.worldX - NODE_WIDTH / 2, y: pos.worldY - 28 })
+          }}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
-          onClick={() => {
+          onClick={(e) => {
             if (didPanRef.current) {
               didPanRef.current = false
               return
             }
-            if (connecting) setConnecting(null)
+            if (wireDrag && !wireDrag.isDragging && e.target === e.currentTarget) {
+              openQuickAddAt(
+                wireDrag.sourceId,
+                wireDrag.sourceHandle,
+                wireDrag.label,
+                e.clientX,
+                e.clientY
+              )
+              setWireDrag(null)
+              return
+            }
+            if (quickAddMenu && e.target === e.currentTarget) {
+              setQuickAddMenu(null)
+              setQuickAddSearch('')
+            }
           }}
         >
           <div
@@ -726,30 +949,42 @@ export default function AiWorkflowCanvas({
                   const src = workflow.nodes.find((n) => n.id === edge.source)
                   const dst = workflow.nodes.find((n) => n.id === edge.target)
                   if (!src || !dst) return null
-                  const handles = getOutputHandles(src)
-                  const hIdx = Math.max(
-                    0,
-                    handles.findIndex((h) => h.id === edge.sourceHandle)
-                  )
-                  const x1 = src.x + NODE_WIDTH
-                  const y1 = src.y + 66 + (src.data?.message ? 24 : 0) + hIdx * 24 + 10
+                  const startPos = getPortWorldPos(src, edge.sourceHandle)
+                  const x1 = startPos.x
+                  const y1 = startPos.y
                   const x2 = dst.x
                   const y2 = dst.y + 24
                   const curve = Math.max(60, Math.abs(x2 - x1) * 0.45)
                   const d = `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`
                   const isVisited = visitedSet.has(src.id) && visitedSet.has(dst.id)
+                  const isHovered = hoveredEdgeId === edge.id
+                  const isEndpointSelected = selectedNodeId === src.id || selectedNodeId === dst.id
                   const midX = (x1 + x2) / 2
                   const midY = (y1 + y2) / 2
+                  const delY = edge.label ? midY + 20 : midY
                   return (
-                    <g key={edge.id}>
+                    <g
+                      key={edge.id}
+                      className="pointer-events-auto cursor-pointer"
+                      onMouseEnter={() => setHoveredEdgeId(edge.id)}
+                      onMouseLeave={() => setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      {/* Wide invisible hit target for effortless hover/click */}
+                      <path d={d} fill="none" stroke="transparent" strokeWidth={18} />
                       <path
                         d={d}
                         fill="none"
-                        stroke={isVisited ? '#34d399' : '#64748b'}
-                        strokeWidth={isVisited ? 2.5 : 1.75}
-                        strokeOpacity={isVisited ? 0.95 : 0.65}
+                        stroke={isHovered ? '#f87171' : isVisited ? '#34d399' : '#64748b'}
+                        strokeWidth={isHovered ? 3 : isVisited ? 2.5 : 1.75}
+                        strokeOpacity={isHovered || isVisited ? 0.95 : 0.7}
                       />
-                      <circle cx={x2} cy={y2} r={3.5} fill={isVisited ? '#34d399' : '#C9A66B'} />
+                      <circle
+                        cx={x2}
+                        cy={y2}
+                        r={3.5}
+                        fill={isHovered ? '#f87171' : isVisited ? '#34d399' : '#C9A66B'}
+                      />
                       {edge.label && (
                         <g>
                           <rect
@@ -759,7 +994,7 @@ export default function AiWorkflowCanvas({
                             height={18}
                             rx={9}
                             fill="#090B12"
-                            stroke={isVisited ? '#34d399' : '#334155'}
+                            stroke={isHovered ? '#f87171' : isVisited ? '#34d399' : '#334155'}
                             strokeWidth={1}
                           />
                           <text
@@ -774,9 +1009,55 @@ export default function AiWorkflowCanvas({
                           </text>
                         </g>
                       )}
+                      {/* One-click disconnect × button */}
+                      <g
+                        opacity={isHovered || isEndpointSelected ? 1 : 0.35}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          removeEdge(edge.id)
+                          setHoveredEdgeId(null)
+                        }}
+                      >
+                        <circle
+                          cx={midX}
+                          cy={delY}
+                          r={9}
+                          fill={isHovered ? '#ef4444' : '#0F1422'}
+                          stroke={isHovered ? '#fecaca' : '#64748b'}
+                          strokeWidth={1.2}
+                        />
+                        <text
+                          x={midX}
+                          y={delY + 3.5}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fill="#ffffff"
+                          fontWeight="800"
+                        >
+                          ×
+                        </text>
+                      </g>
                     </g>
                   )
                 })}
+
+                {/* Live pulled rubber-band string */}
+                {wireDrag && (() => {
+                  const curve = Math.max(60, Math.abs(wireDrag.currX - wireDrag.startX) * 0.45)
+                  const livePath = `M ${wireDrag.startX} ${wireDrag.startY} C ${wireDrag.startX + curve} ${wireDrag.startY}, ${wireDrag.currX - curve} ${wireDrag.currY}, ${wireDrag.currX} ${wireDrag.currY}`
+                  return (
+                    <g className="pointer-events-none">
+                      <path
+                        d={livePath}
+                        fill="none"
+                        stroke="#E5C687"
+                        strokeWidth={2.5}
+                        strokeDasharray="6 4"
+                      />
+                      <circle cx={wireDrag.currX} cy={wireDrag.currY} r={5} fill="#E5C687" />
+                    </g>
+                  )
+                })()}
               </svg>
 
               {/* Draggable Nodes */}
@@ -796,27 +1077,46 @@ export default function AiWorkflowCanvas({
                       width: NODE_WIDTH,
                       minHeight: getNodeHeightEstimate(node) - 10,
                     }}
+                    onPointerDown={(e) => {
+                      if (wireDrag) return
+                      if ((e.target as HTMLElement).closest('button, input, textarea, select')) return
+                      if (e.button !== 0) return
+                      e.stopPropagation()
+                      setSelectedNodeId(node.id)
+                      setDragging({
+                        nodeId: node.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        origX: node.x,
+                        origY: node.y,
+                      })
+                      try {
+                        viewportRef.current?.setPointerCapture(e.pointerId)
+                      } catch {
+                        // ignore
+                      }
+                    }}
                     onClick={(e) => {
                       e.stopPropagation()
-                      if (connecting && connecting.sourceId !== node.id) {
+                      if (wireDrag && wireDrag.sourceId !== node.id) {
                         connectEdge(
-                          connecting.sourceId,
-                          connecting.sourceHandle,
+                          wireDrag.sourceId,
+                          wireDrag.sourceHandle,
                           node.id,
-                          connecting.label
+                          wireDrag.label
                         )
-                        setConnecting(null)
+                        setWireDrag(null)
                         return
                       }
                       setSelectedNodeId(node.id)
                     }}
-                    className={`rounded-2xl bg-[#111726] border-2 shadow-xl transition-shadow select-none ${
+                    className={`rounded-2xl bg-[#111726] border-2 shadow-xl transition-shadow select-none cursor-grab active:cursor-grabbing ${
                       isSelected
                         ? 'border-[#C9A66B] shadow-[#C9A66B]/20'
                         : isVisited
                           ? 'border-emerald-400 shadow-emerald-500/20'
-                          : connecting && connecting.sourceId !== node.id
-                            ? 'border-amber-400/70 cursor-crosshair'
+                          : wireDrag && wireDrag.sourceId !== node.id
+                            ? 'border-amber-400/80 cursor-crosshair'
                             : `${meta.accentBorder}`
                     }`}
                   >
@@ -828,21 +1128,9 @@ export default function AiWorkflowCanvas({
                       />
                     )}
 
-                    {/* Node Drag Header */}
+                    {/* Node Header */}
                     <div
-                      onPointerDown={(e) => {
-                        if (connecting) return
-                        e.stopPropagation()
-                        setSelectedNodeId(node.id)
-                        setDragging({
-                          nodeId: node.id,
-                          startX: e.clientX,
-                          startY: e.clientY,
-                          origX: node.x,
-                          origY: node.y,
-                        })
-                      }}
-                      className={`px-3 py-2 rounded-t-[14px] border-b border-white/[0.07] flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing ${meta.accentBg}`}
+                      className={`px-3 py-2 rounded-t-[14px] border-b border-white/[0.07] flex items-center justify-between gap-2 ${meta.accentBg}`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span className={meta.accentText}>
@@ -941,27 +1229,54 @@ export default function AiWorkflowCanvas({
                             (e) => e.source === node.id && e.sourceHandle === h.id
                           )
                           const isActiveSource =
-                            connecting?.sourceId === node.id && connecting?.sourceHandle === h.id
+                            wireDrag?.sourceId === node.id && wireDrag?.sourceHandle === h.id
                           return (
                             <div
                               key={h.id}
-                              className="flex items-center justify-between gap-2 text-[10px] px-2 py-1 rounded-lg bg-[#090B12] border border-white/[0.06] relative"
+                              className="flex items-center justify-between gap-1.5 text-[10px] px-2 py-1 rounded-lg bg-[#090B12] border border-white/[0.06] relative"
                             >
-                              <span className="text-slate-300 truncate font-semibold">
+                              <span className="text-slate-300 truncate font-semibold flex-1">
                                 {h.label}
                               </span>
+                              {linkedEdge && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    removeEdge(linkedEdge.id)
+                                  }}
+                                  title="Disconnect string"
+                                  className="text-slate-500 hover:text-red-300 p-0.5 rounded cursor-pointer shrink-0"
+                                >
+                                  <Unlink className="w-3 h-3" />
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={(e) => {
+                                onPointerDown={(e) => {
                                   e.stopPropagation()
-                                  setConnecting({
+                                  e.preventDefault()
+                                  const startPos = getPortWorldPos(node, h.id)
+                                  setWireDrag({
                                     sourceId: node.id,
                                     sourceHandle: h.id,
                                     label: h.id === 'next' ? undefined : h.label,
+                                    startX: startPos.x,
+                                    startY: startPos.y,
+                                    currX: startPos.x,
+                                    currY: startPos.y,
+                                    clientStartX: e.clientX,
+                                    clientStartY: e.clientY,
+                                    isDragging: true,
                                   })
+                                  try {
+                                    viewportRef.current?.setPointerCapture(e.pointerId)
+                                  } catch {
+                                    // ignore
+                                  }
                                 }}
-                                title="Click, then click another node to connect"
-                                className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 cursor-pointer transition-transform hover:scale-125 ${
+                                title="Drag string to another node or empty space to add & connect"
+                                className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 cursor-crosshair transition-transform hover:scale-125 ${
                                   isActiveSource
                                     ? 'bg-amber-400 border-white scale-125'
                                     : linkedEdge
@@ -978,8 +1293,71 @@ export default function AiWorkflowCanvas({
                 )
               })}
           </div>
+          {/* Floating Quick-Add Menu when pulling a string to empty canvas */}
+          {quickAddMenu && (
+            <div
+              style={{ left: quickAddMenu.screenX, top: quickAddMenu.screenY }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute z-30 w-60 rounded-2xl bg-[#0F1422] border border-[#C9A66B]/55 shadow-2xl p-2.5 space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-black uppercase tracking-wider text-[#E5C687]">
+                  Add &amp; Connect Node
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickAddMenu(null)
+                    setQuickAddSearch('')
+                  }}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input
+                type="text"
+                autoFocus
+                value={quickAddSearch}
+                onChange={(e) => setQuickAddSearch(e.target.value)}
+                placeholder="Search node..."
+                className="w-full h-7 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-[11px] text-white focus:outline-none focus:border-[#C9A66B]"
+              />
+              <div className="max-h-52 overflow-y-auto space-y-1 [scrollbar-width:thin]">
+                {PALETTE_GROUPS.flatMap((g) => g.items)
+                  .filter((t) => t !== 'start')
+                  .filter((t) => {
+                    const q = quickAddSearch.toLowerCase().trim()
+                    if (!q) return true
+                    return WORKFLOW_NODE_META[t].label.toLowerCase().includes(q)
+                  })
+                  .map((type) => {
+                    const meta = WORKFLOW_NODE_META[type]
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => createAndConnectNode(type)}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.08] text-left cursor-pointer"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${meta.accentBg} ${meta.accentText}`}
+                        >
+                          {renderNodeIcon(type, 'w-3 h-3')}
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-200 truncate">
+                          {meta.label}
+                        </span>
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
+          )}
+
           <div className="pointer-events-none absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-[#090B12]/80 border border-white/10 text-[10px] font-semibold text-slate-400 backdrop-blur-sm">
-            Drag canvas to pan · Scroll to move · Ctrl+Scroll to zoom
+            Drag canvas to pan · Scroll to move · Ctrl+Scroll zoom · Drag dot to add/connect · Click × to unlink
           </div>
         </div>
       </div>

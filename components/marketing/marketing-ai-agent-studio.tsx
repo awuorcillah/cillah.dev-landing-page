@@ -134,6 +134,7 @@ export default function MarketingAiAgentStudio({
   const [newProjName, setNewProjName] = useState('')
   const [newProjType, setNewProjType] = useState<ProjectType>('chat')
   const [newProjObjective, setNewProjObjective] = useState<ProjectObjective>('conversion')
+  const [newProjChannels, setNewProjChannels] = useState<PublishChannelId[]>(['whatsapp'])
   const [creating, setCreating] = useState(false)
   const [buildWithCillahOpen, setBuildWithCillahOpen] = useState(false)
 
@@ -213,11 +214,13 @@ export default function MarketingAiAgentStudio({
   }, [loadData])
 
   const openProjectEditor = (proj: AiAgentProjectRecord, initialSection: EditorSection = 'agent') => {
+    const chList = Array.isArray(proj.published_channels) ? proj.published_channels : []
     setActiveProject(proj)
     setSection(initialSection)
     setActiveWorkflowId(proj.workflows?.[0]?.id || '')
     setKeywordsText((proj.agent_config?.behaviour?.escalationKeywords || []).join(', '))
-    setPublishSelection(Array.isArray(proj.published_channels) ? proj.published_channels : [])
+    setSelectedWebhookChannel(chList[0] || 'whatsapp')
+    setPublishSelection(chList.length > 0 ? chList : ['whatsapp'])
     setSimMessages([])
     setSimState({ variables: {} })
     setSimVisited([])
@@ -240,6 +243,11 @@ export default function MarketingAiAgentStudio({
               : 'Untitled Agent'),
           type: newProjType,
           objective: newProjObjective,
+          channels: opts.templateId
+            ? undefined
+            : newProjChannels.length > 0
+              ? newProjChannels
+              : ['whatsapp'],
           templateId: opts.templateId || null,
         }),
       })
@@ -808,6 +816,45 @@ export default function MarketingAiAgentStudio({
                 </div>
               </div>
 
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-300">Channels you&apos;re building for</label>
+                  <span className="text-[10px] text-slate-500">Pick 1 or more</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {PUBLISH_CHANNEL_META.map((ch) => {
+                    const active = newProjChannels.includes(ch.id)
+                    const isConn = Boolean(connectedChannels[ch.id]?.connected)
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() =>
+                          setNewProjChannels((prev) =>
+                            prev.includes(ch.id)
+                              ? prev.filter((x) => x !== ch.id)
+                              : [...prev, ch.id]
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#C9A66B]/20 border-[#C9A66B] text-[#E5C687]'
+                            : 'bg-[#090B12] border-white/10 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {isConn && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                            title="Connected"
+                          />
+                        )}
+                        <span>{ch.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2.5 pt-2">
                 <button
                   type="button"
@@ -922,6 +969,23 @@ export default function MarketingAiAgentStudio({
           >
             {activeProject.status === 'published' ? 'Published' : 'Draft'}
           </span>
+          {(activeProject.published_channels || []).map((chId) => {
+            const chMeta = PUBLISH_CHANNEL_META.find((c) => c.id === chId)
+            return (
+              <button
+                key={chId}
+                type="button"
+                onClick={() => {
+                  setSelectedWebhookChannel(chId)
+                  setSection('channels')
+                }}
+                title="Open channel & webhook settings"
+                className="px-2 py-0.5 rounded-full bg-[#C9A66B]/15 hover:bg-[#C9A66B]/25 border border-[#C9A66B]/40 text-[#E5C687] text-[10px] font-bold shrink-0 cursor-pointer"
+              >
+                {chMeta?.label || chId}
+              </button>
+            )
+          })}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1426,6 +1490,7 @@ export default function MarketingAiAgentStudio({
                   workflow={activeWf}
                   variables={[...SYSTEM_VARIABLES, ...(activeProject.variables || [])]}
                   visitedNodeIds={simVisited}
+                  targetChannels={activeProject.published_channels || []}
                   isFullscreen={canvasFullscreen}
                   onToggleFullscreen={() => setCanvasFullscreen((v) => !v)}
                   projectName={activeProject.name}
