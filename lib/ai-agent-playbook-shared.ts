@@ -106,9 +106,9 @@ export interface AiFlowState {
 }
 
 export interface PresetLabelSpec {
-  id: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up'
+  id: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up' | 'spam'
   name: string
-  color: 'emerald' | 'red' | 'blue' | 'orange' | 'purple' | 'teal'
+  color: 'emerald' | 'red' | 'blue' | 'orange' | 'purple' | 'teal' | 'pink'
 }
 
 export const PRESET_LABEL_SPECS: Record<PresetLabelSpec['id'], PresetLabelSpec> = {
@@ -118,6 +118,7 @@ export const PRESET_LABEL_SPECS: Record<PresetLabelSpec['id'], PresetLabelSpec> 
   hot_lead: { id: 'hot_lead', name: 'Hot Lead', color: 'orange' },
   booked: { id: 'booked', name: 'Booked', color: 'purple' },
   signed_up: { id: 'signed_up', name: 'Signed Up', color: 'teal' },
+  spam: { id: 'spam', name: 'Spam', color: 'pink' },
 }
 
 export const PLAYBOOK_TEMPLATES: Record<

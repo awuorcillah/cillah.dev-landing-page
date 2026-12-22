@@ -48,6 +48,8 @@ import type { getRolePermissions } from '@/lib/marketing-config'
 import AiWorkflowCanvas from '@/components/marketing/ai-workflow-canvas'
 import {
   DEFAULT_GUARDRAILS,
+  DEFAULT_SPAM_REPLY,
+  DEFAULT_SPAM_RULES,
   DEFAULT_SYSTEM_TOOLS,
   GLOBAL_TOOL_CATALOG,
   PUBLISH_CHANNEL_META,
@@ -98,6 +100,7 @@ const LABEL_PILL_CLASSES: Record<string, string> = {
   hot_lead: 'bg-orange-500/20 border-orange-400/55 text-orange-200',
   request_human: 'bg-red-500/20 border-red-400/55 text-red-200',
   resolved: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200',
+  spam: 'bg-pink-500/20 border-pink-400/55 text-pink-200',
 }
 
 export default function MarketingAiAgentStudio({
@@ -533,7 +536,9 @@ export default function MarketingAiAgentStudio({
       }
       const botText = json.escalate
         ? `🚨 Handed off to human team: ${json.escalationReason || 'Escalated'}`
-        : String(json.reply || '')
+        : json.stoppedAsSpam && !json.reply
+          ? '🔇 Chat labeled Spam — AI stopped replying (0 tokens used).'
+          : String(json.reply || '')
       setSimMessages((prev) => [
         ...prev,
         {
@@ -1438,6 +1443,92 @@ export default function MarketingAiAgentStudio({
                       onChange={(e) => setKeywordsText(e.target.value)}
                       className="w-full h-9 px-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white"
                     />
+                  </div>
+
+                  {/* RELEVANCE & SPAM GUARD */}
+                  <div className="pt-4 border-t border-white/[0.08] space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-pink-400" />
+                      <h4 className="text-sm font-black text-white">Relevance &amp; Spam Guard</h4>
+                    </div>
+                    <label className="flex items-start gap-3 p-3 rounded-xl bg-[#090B12] border border-pink-500/25 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={activeProject.agent_config.behaviour.spamGuardEnabled !== false}
+                        onChange={(e) =>
+                          setActiveProject({
+                            ...activeProject,
+                            agent_config: {
+                              ...activeProject.agent_config,
+                              behaviour: {
+                                ...activeProject.agent_config.behaviour,
+                                spamGuardEnabled: e.target.checked,
+                              },
+                            },
+                          })
+                        }
+                        className="mt-0.5 accent-pink-400"
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-white">
+                          Auto-label non-customers as Spam &amp; stop replying
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Sends one polite closing message, labels the chat <strong className="text-pink-300">Spam</strong>, and silences the AI permanently to save tokens.
+                        </p>
+                      </div>
+                    </label>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-300">
+                        Who is NOT a customer (Spam / Irrelevant Rules)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={
+                          activeProject.agent_config.behaviour.spamRules ?? DEFAULT_SPAM_RULES
+                        }
+                        onChange={(e) =>
+                          setActiveProject({
+                            ...activeProject,
+                            agent_config: {
+                              ...activeProject.agent_config,
+                              behaviour: {
+                                ...activeProject.agent_config.behaviour,
+                                spamRules: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-pink-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-300">
+                        Polite Closing Message (sent once, then AI goes silent)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={
+                          activeProject.agent_config.behaviour.spamReplyMessage ??
+                          DEFAULT_SPAM_REPLY
+                        }
+                        onChange={(e) =>
+                          setActiveProject({
+                            ...activeProject,
+                            agent_config: {
+                              ...activeProject.agent_config,
+                              behaviour: {
+                                ...activeProject.agent_config.behaviour,
+                                spamReplyMessage: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-pink-400"
+                      />
+                    </div>
                   </div>
                 </div>
               )}

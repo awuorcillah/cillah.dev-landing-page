@@ -7,6 +7,8 @@ import {
 } from '@/lib/ai-agent-playbook'
 import {
   DEFAULT_GUARDRAILS,
+  DEFAULT_SPAM_REPLY,
+  DEFAULT_SPAM_RULES,
   type AiAgentProjectRecord,
   type KnowledgeSourceItem,
   type WorkflowDefinition,
@@ -22,6 +24,7 @@ export interface WorkflowExecutionState {
   workflowId?: string
   currentNodeId?: string | null
   awaitingInput?: boolean
+  stoppedAsSpam?: boolean
   variables: Record<string, string>
 }
 
@@ -33,8 +36,115 @@ export interface WorkflowTurnResult {
   visitedNodeIds: string[]
   escalate: boolean
   escalationReason?: string
+  stoppedAsSpam?: boolean
   crmActionPreview?: string | null
   usedOpenAi: boolean
+}
+
+const OBVIOUS_NON_CUSTOMER_PATTERNS: RegExp[] = [
+  /\b(looking|searching|applying|seeking)\s+(for\s+)?(a\s+|an\s+|any\s+)?(job|employment|work|internship|attachment|vacancy|vacancies|position|role|hiring)\b/i,
+  /\b(need|want)\s+(a\s+|an\s+|some\s+)?(job|employment|internship|attachment|loan|money|cash|help with fees)\b/i,
+  /\b(are\s+you|do\s+you)\s+(hiring|recruiting)\b/i,
+  /\b(any|got\s+any)\s+(job|jobs|vacancies|openings|internship)\b/i,
+  /\b(send|attach|review|check)\s+(my|the)\s+(cv|resume|application)\b/i,
+  /\b(sugar\s+(mummy|daddy)|send\s+me\s+(money|fare|airtime)|borrow\s+money|forex\s+signal|crypto\s+signal|double\s+your\s+money)\b/i,
+]
+
+function detectObviousNonCustomer(text: string): boolean {
+  const clean = String(text || '').trim()
+  if (!clean) return false
+  return OBVIOUS_NON_CUSTOMER_PATTERNS.some((re) => re.test(clean))
+}
+
+async function evaluateSmartCapture(params: {
+  db: SupabaseClient
+  orgSlug: string
+  project: AiAgentProjectRecord
+  questionAsked: string
+  variableName: string
+  captureCriteria?: string
+  latestText: string
+  recentTranscript: string
+}): Promise<{
+  status: 'valid' | 'off_topic_spam' | 'unclear_or_question'
+  extractedValue: string
+  reply: string
+  usedOpenAi: boolean
+}> {
+  const cfg = await getOrgOpenAiConfig(params.db, params.orgSlug)
+  if (!cfg.apiKey) {
+    return {
+      status: 'valid',
+      extractedValue: params.latestText.trim(),
+      reply: '',
+      usedOpenAi: false,
+    }
+  }
+
+  const behaviour = params.project.agent_config?.behaviour
+  const gp = params.project.agent_config?.globalPrompt
+  const spamRules = behaviour?.spamRules?.trim() || DEFAULT_SPAM_RULES
+  const spamEnabled = behaviour?.spamGuardEnabled !== false
+
+  const sys = [
+    `You are the intelligent input validator for "${gp?.role || 'a business assistant'}".`,
+    gp?.goal ? `Business Goal: ${gp.goal}` : '',
+    `You just asked the customer: "${params.questionAsked}"`,
+    `Target variable to capture: "${params.variableName}"`,
+    params.captureCriteria ? `Valid answer criteria: ${params.captureCriteria}` : '',
+    spamEnabled
+      ? `Non-customer / Spam / Disqualified rules: ${spamRules}`
+      : 'Only classify as off_topic_spam if clearly abusive or random spam.',
+    'Classify the user message strictly into ONE status:',
+    '1. "valid": The user genuinely answered the question with relevant information matching the business context. Set "extractedValue" to a clean, short, natural phrase (e.g., "real estate agency", "clothing boutique").',
+    '2. "off_topic_spam": The user is NOT a prospective customer (e.g., looking for employment/a job/internship/CV, personal chat, crypto spam, begging, loans, gibberish, or completely unrelated to buying our services). Leave "extractedValue" empty.',
+    '3. "unclear_or_question": The user is asking a genuine question about our services, OR gave a vague answer that needs one polite clarifying question. Set "reply" to a brief warm response ending with at most ONE short question to get their real answer.',
+    'Return STRICT JSON only: { "status": "valid" | "off_topic_spam" | "unclear_or_question", "extractedValue": string, "reply": string }',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: behaviour?.model || cfg.model || 'gpt-4o-mini',
+        temperature: 0.1,
+        max_tokens: 180,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: sys },
+          {
+            role: 'user',
+            content: `Recent context:\n${params.recentTranscript.slice(-800)}\n\nLatest user reply: ${params.latestText}`,
+          },
+        ],
+      }),
+    })
+    const json = await res.json().catch(() => ({}))
+    const parsed = JSON.parse(json?.choices?.[0]?.message?.content || '{}')
+    const rawStatus = String(parsed.status || 'valid')
+    const status: 'valid' | 'off_topic_spam' | 'unclear_or_question' =
+      rawStatus === 'off_topic_spam' || rawStatus === 'unclear_or_question' ? rawStatus : 'valid'
+    return {
+      status,
+      extractedValue: String(parsed.extractedValue || '').trim() || params.latestText.trim(),
+      reply: String(parsed.reply || '').trim(),
+      usedOpenAi: true,
+    }
+  } catch (err) {
+    console.warn('[Workflow Engine] Smart capture error:', err)
+    return {
+      status: 'valid',
+      extractedValue: params.latestText.trim(),
+      reply: '',
+      usedOpenAi: true,
+    }
+  }
 }
 
 function interpolateVars(template: string, vars: Record<string, string>): string {
@@ -352,6 +462,7 @@ export async function runWorkflowTurn(params: {
     workflowId: wf?.id,
     currentNodeId: params.state?.currentNodeId || null,
     awaitingInput: Boolean(params.state?.awaitingInput),
+    stoppedAsSpam: Boolean(params.state?.stoppedAsSpam),
     variables: baseVars,
   }
 
@@ -361,6 +472,42 @@ export async function runWorkflowTurn(params: {
   let outButtons: Array<{ id: string; title: string }> = []
   let crmActionPreview: string | null = null
   let usedOpenAi = false
+
+  const spamGuardEnabled = project.agent_config?.behaviour?.spamGuardEnabled !== false
+  const spamReplyMessage =
+    project.agent_config?.behaviour?.spamReplyMessage?.trim() || DEFAULT_SPAM_REPLY
+
+  const makeSpamStopResult = (usedAi: boolean): WorkflowTurnResult => ({
+    reply: spamReplyMessage,
+    buttons: [],
+    nextState: {
+      ...nextState,
+      currentNodeId: null,
+      awaitingInput: false,
+      stoppedAsSpam: true,
+    },
+    labelsToAdd: ['spam'],
+    visitedNodeIds,
+    escalate: false,
+    stoppedAsSpam: true,
+    crmActionPreview: 'Labeled Spam — AI stopped entertaining this contact.',
+    usedOpenAi: usedAi,
+  })
+
+  // Permanent silent stop for contacts already marked as Spam (0 tokens used!)
+  if (params.state?.stoppedAsSpam) {
+    return {
+      reply: '',
+      buttons: [],
+      nextState: { ...nextState, stoppedAsSpam: true },
+      labelsToAdd: [],
+      visitedNodeIds: [],
+      escalate: false,
+      stoppedAsSpam: true,
+      crmActionPreview: 'Silenced — chat is labeled Spam (0 tokens used).',
+      usedOpenAi: false,
+    }
+  }
 
   // Always check explicit human escalation first
   if (matchesEscalation(latestText, project.agent_config?.behaviour?.escalationKeywords || [])) {
@@ -374,6 +521,11 @@ export async function runWorkflowTurn(params: {
       escalationReason: 'Client requested a human agent or matched an escalation keyword.',
       usedOpenAi: false,
     }
+  }
+
+  // Fast 0-token Spam / Job-Seeker guard before running welcome or fallback steps
+  if (spamGuardEnabled && detectObviousNonCustomer(latestText)) {
+    return makeSpamStopResult(false)
   }
 
   if (!wf || wf.nodes.length === 0) {
@@ -498,10 +650,48 @@ export async function runWorkflowTurn(params: {
         } else {
           capturedVal = extractPhone(capturedVal) || baseVars.contact_phone || capturedVal
         }
+      } else if (waitingNode.data?.aiSmartCapture !== false) {
+        // AI Smart Check & Clean Extract (enabled by default for text captures)
+        const check = await evaluateSmartCapture({
+          db,
+          orgSlug,
+          project,
+          questionAsked: interpolateVars(waitingNode.data?.message || '', baseVars),
+          variableName: varName,
+          captureCriteria: waitingNode.data?.captureCriteria,
+          latestText: capturedVal,
+          recentTranscript,
+        })
+        usedOpenAi = check.usedOpenAi
+
+        if (check.status === 'off_topic_spam' && spamGuardEnabled) {
+          visitedNodeIds.push(waitingNode.id)
+          return makeSpamStopResult(check.usedOpenAi)
+        }
+        if (check.status === 'unclear_or_question') {
+          return {
+            reply:
+              check.reply ||
+              waitingNode.data?.repromptMessage ||
+              `Just to make sure I help you accurately — ${interpolateVars(
+                waitingNode.data?.message || 'could you clarify your answer?',
+                baseVars
+              )}`,
+            buttons: [],
+            nextState,
+            labelsToAdd,
+            visitedNodeIds: [waitingNode.id],
+            escalate: false,
+            crmActionPreview: `Held on "${waitingNode.title}" — reply didn't answer {{${varName}}} yet.`,
+            usedOpenAi: check.usedOpenAi,
+          }
+        }
+        capturedVal = check.extractedValue || capturedVal
       }
 
       baseVars[varName] = capturedVal
       nextState.variables = baseVars
+      crmActionPreview = `Saved {{${varName}}} = "${capturedVal.slice(0, 60)}"`
       visitedNodeIds.push(waitingNode.id)
       const edge = getOutgoingEdge(wf, waitingNode.id, 'next')
       current = edge ? findNode(wf, edge.target) : undefined

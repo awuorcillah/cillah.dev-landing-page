@@ -382,6 +382,7 @@ const PRESET_CHAT_LABELS: ChatLabelItem[] = [
   { id: 'hot_lead', name: 'Hot Lead', color: 'orange', isPreset: true },
   { id: 'booked', name: 'Booked', color: 'purple', isPreset: true },
   { id: 'signed_up', name: 'Signed Up', color: 'teal', isPreset: true },
+  { id: 'spam', name: 'Spam', color: 'pink', isPreset: true },
 ]
 
 const PRESET_CHAT_LABEL_IDS = new Set(PRESET_CHAT_LABELS.map((l) => l.id))

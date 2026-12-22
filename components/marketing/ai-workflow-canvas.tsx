@@ -1554,6 +1554,7 @@ export default function AiWorkflowCanvas({
                   <option value="resolved">Resolved (Green)</option>
                   <option value="booked">Booked (Purple)</option>
                   <option value="nurture">Nurture (Blue)</option>
+                  <option value="spam">Spam (Pink)</option>
                 </select>
               </div>
             )}
@@ -1732,6 +1733,43 @@ export default function AiWorkflowCanvas({
                     <option value="phone">Phone number</option>
                   </select>
                 </div>
+                {(selectedNode.data?.validation || 'text') === 'text' && (
+                  <div className="pt-2 border-t border-white/[0.07] space-y-2">
+                    <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={selectedNode.data?.aiSmartCapture !== false}
+                        onChange={(e) =>
+                          updateNode(selectedNode.id, (n) => ({
+                            ...n,
+                            data: { ...n.data, aiSmartCapture: e.target.checked },
+                          }))
+                        }
+                        className="mt-0.5 accent-[#C9A66B]"
+                      />
+                      <span>
+                        <strong className="text-white">AI Smart Check &amp; Clean Extract</strong>
+                        <span className="block text-[9px] text-slate-400">
+                          Checks if reply makes sense, flags job seekers/spam as Spam, and saves only the clean value.
+                        </span>
+                      </span>
+                    </label>
+                    {selectedNode.data?.aiSmartCapture !== false && (
+                      <textarea
+                        rows={2}
+                        placeholder="Valid answer criteria (e.g. Must be a real business — reject job seekers & gibberish)"
+                        value={selectedNode.data?.captureCriteria || ''}
+                        onChange={(e) =>
+                          updateNode(selectedNode.id, (n) => ({
+                            ...n,
+                            data: { ...n.data, captureCriteria: e.target.value },
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#090B12] border border-white/10 text-[11px] text-white resize-none"
+                      />
+                    )}
+                  </div>
+                )}
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Optional Quick Button
@@ -2071,6 +2109,7 @@ export default function AiWorkflowCanvas({
                     <option value="nurture">Nurture (Blue)</option>
                     <option value="resolved">Resolved (Green)</option>
                     <option value="request_human">Request Human (Red)</option>
+                    <option value="spam">Spam (Pink)</option>
                   </select>
                 </div>
                 <div className="space-y-1">

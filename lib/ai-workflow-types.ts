@@ -89,6 +89,9 @@ export interface WorkflowNode {
     buttons?: WorkflowButtonOption[]
     variableName?: string
     validation?: 'text' | 'email' | 'phone'
+    aiSmartCapture?: boolean
+    captureCriteria?: string
+    repromptMessage?: string
     quickButtonLabel?: string
     invalidMessage?: string
     aiInstruction?: string
@@ -107,7 +110,7 @@ export interface WorkflowNode {
     codeExpression?: string
     codeOutputVar?: string
     targetWorkflowId?: string
-    labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up'
+    labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up' | 'spam'
     saveToCrmStage?: '' | 'nurture' | 'hot_lead'
     linkUrl?: string
     apiUrl?: string
@@ -126,7 +129,7 @@ export interface WorkflowNode {
     mcpArgsJson?: string
     mcpOutputVar?: string
     handoffReason?: string
-    endLabelId?: '' | 'resolved' | 'booked' | 'nurture'
+    endLabelId?: '' | 'resolved' | 'booked' | 'nurture' | 'spam'
   }
 }
 
@@ -167,12 +170,21 @@ export interface AgentInstructions {
   toolRules: string[]
 }
 
+export const DEFAULT_SPAM_RULES =
+  'Job seekers ("looking for employment", "are you hiring", "need a job", "internship", "CV/resume"), personal/flirty chats, crypto/forex promos, begging/loans, gibberish, or anyone clearly not looking for our business services.'
+
+export const DEFAULT_SPAM_REPLY =
+  "Thanks for reaching out! This line is strictly for business inquiries about our services, so we won't be able to assist with this request. Wishing you all the best!"
+
 export interface AgentBehaviour {
   model: string
   temperature: number
   oneQuestionAtATime: boolean
   escalationKeywords: string[]
   fallbackMessage: string
+  spamGuardEnabled?: boolean
+  spamRules?: string
+  spamReplyMessage?: string
 }
 
 export interface AgentProjectConfig {
@@ -625,6 +637,9 @@ export function createBlankProjectData(params: {
         escalationKeywords: ['speak to human', 'real person', 'agent please', 'refund', 'complaint'],
         fallbackMessage:
           'I want to make sure you get the exact right help — let me bring in a member of our team.',
+        spamGuardEnabled: true,
+        spamRules: DEFAULT_SPAM_RULES,
+        spamReplyMessage: DEFAULT_SPAM_REPLY,
       },
     },
     workflows: [
@@ -712,6 +727,9 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
           oneQuestionAtATime: true,
           escalationKeywords: ['speak to human', 'real person', 'agent please', 'refund', 'complaint'],
           fallbackMessage: 'Let me bring in a member of our team to help you personally.',
+          spamGuardEnabled: true,
+          spamRules: DEFAULT_SPAM_RULES,
+          spamReplyMessage: DEFAULT_SPAM_REPLY,
         },
       },
       workflows: [
@@ -754,6 +772,9 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
                 message: 'Great choice! What kind of business are you running right now?',
                 variableName: 'business_type',
                 validation: 'text',
+                aiSmartCapture: true,
+                captureCriteria:
+                  'Must describe a real business, company, shop, agency, or project they run or plan to launch — reject job seekers, employment requests, gibberish, or unrelated replies.',
               },
             },
             {

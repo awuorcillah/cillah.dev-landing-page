@@ -954,6 +954,16 @@ export async function evaluateAndHandleInboxWithAI(params: {
   ])
 
   const prevMeta = (thread.metadata || {}) as Record<string, any>
+
+  // Never entertain threads labeled as Spam (0 AI tokens used!)
+  const isSpamLabeled =
+    prevMeta.ai_stopped_spam === true ||
+    (Array.isArray(prevMeta.chat_labels) &&
+      prevMeta.chat_labels.some((l: any) => String(l?.id || '').toLowerCase() === 'spam'))
+  if (isSpamLabeled) {
+    return { action: 'skipped', reason: 'Marked as Spam — AI silenced', thread }
+  }
+
   const transcript = recentMessages
     .slice(-12)
     .map((m) => `${m.direction === 'inbound' ? 'Client' : m.sender_name}: ${m.body}`)
@@ -999,6 +1009,11 @@ export async function evaluateAndHandleInboxWithAI(params: {
     })
 
     const autoLabelEnabled = publishedProject.tools_config?.systemTools?.autoLabelChats !== false
+
+    // Already silenced as Spam — do not send another reply
+    if (wfResult.stoppedAsSpam && !wfResult.reply) {
+      return { action: 'skipped', reason: 'Marked as Spam — AI silenced', thread }
+    }
 
     if (wfResult.escalate || !wfResult.reply) {
       const updated = await applyChatLabelsToThread(
@@ -1081,6 +1096,7 @@ export async function evaluateAndHandleInboxWithAI(params: {
         setHandlerMode: 'ai',
         extraMeta: {
           ai_workflow_state: wfResult.nextState,
+          ...(wfResult.stoppedAsSpam ? { ai_stopped_spam: true } : {}),
           assigned_to_name: null,
           human_requested_reason: null,
         },
