@@ -532,7 +532,11 @@ export async function sendConsultationReminderNotifications(params: {
   scheduledAt: string
   googleMeetUrl?: string | null
   rescheduleToken?: string | null
+  reminderChannel?: 'whatsapp' | 'email' | 'both'
 }): Promise<void> {
+  const pref = params.reminderChannel || 'both'
+  const sendClientEmail = pref === 'email' || pref === 'both'
+  const sendClientWhatsApp = pref === 'whatsapp' || pref === 'both'
   const label = params.windowType === '24h' ? 'Tomorrow (24h Reminder)' : 'Starting in ~1 Hour'
   const scheduledEat = formatEatDate(params.scheduledAt)
   const meetUrl =
@@ -547,7 +551,7 @@ export async function sendConsultationReminderNotifications(params: {
   const resendKey = process.env.RESEND_API_KEY
 
   // 1. Client Reminder Email
-  if (resendKey && params.clientEmail) {
+  if (sendClientEmail && resendKey && params.clientEmail) {
     try {
       const html = `
         <div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#111111;color:#f5f5f4;border-radius:12px;">
@@ -595,7 +599,7 @@ export async function sendConsultationReminderNotifications(params: {
   }
 
   // 2. Client WhatsApp Reminder (approved Utility template with Quick Reply buttons first, text fallback)
-  if (params.clientPhone) {
+  if (sendClientWhatsApp && params.clientPhone) {
     try {
       let sentViaTemplate = false
       const clientTpl = await findApprovedWhatsAppTemplate('cillah_consultation_reminder_client')

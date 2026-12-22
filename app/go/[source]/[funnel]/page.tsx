@@ -118,17 +118,29 @@ export async function generateMetadata({
 
 export default async function GoAttributionPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ source: string; funnel: string }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
 }) {
   const { source, funnel } = await params
+  const sp = (await searchParams) || {}
   const resolved = resolveFunnel(funnel)
   if (!resolved) {
     notFound()
   }
 
   const cleanSource = normalizeSource(source)
-  const targetUrl = `${resolved.path}?src=${encodeURIComponent(cleanSource)}`
+  const forwardParams = new URLSearchParams()
+  forwardParams.set('src', cleanSource)
+  for (const key of ['thread', 'name', 'biz', 'company', 'service', 'bottlenecks', 'phone', 'email']) {
+    const raw = sp[key]
+    const val = Array.isArray(raw) ? raw[0] : raw
+    if (typeof val === 'string' && val.trim()) {
+      forwardParams.set(key, val.trim().slice(0, 200))
+    }
+  }
+  const targetUrl = `${resolved.path}?${forwardParams.toString()}`
 
   const hdrs = await headers()
   const ua = hdrs.get('user-agent') || ''

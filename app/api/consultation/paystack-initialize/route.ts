@@ -42,7 +42,15 @@ export async function POST(request: Request) {
       websiteUrl = "N/A",
       bottlenecks = "",
       scheduledAt,
+      whatsappThreadId,
     } = body
+    const cleanWaThreadId =
+      typeof whatsappThreadId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        whatsappThreadId.trim()
+      )
+        ? whatsappThreadId.trim()
+        : null
 
     if (!fullName || !email || !scheduledAt) {
       return NextResponse.json(
@@ -88,6 +96,8 @@ export async function POST(request: Request) {
         payment_provider: "paystack_card",
         paystack_reference: reference,
         currency: "KES",
+        whatsapp_thread_id: cleanWaThreadId,
+        organization_slug: "cillah-dev",
       })
       .select("id")
       .single()

@@ -42,7 +42,15 @@ export async function POST(request: Request) {
       websiteUrl = "N/A",
       bottlenecks = "",
       scheduledAt,
+      whatsappThreadId,
     } = body
+    const cleanWaThreadId =
+      typeof whatsappThreadId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        whatsappThreadId.trim()
+      )
+        ? whatsappThreadId.trim()
+        : null
 
     const rawMpesaPhone = String(mpesaPhone || phone || "").trim()
     if (!rawMpesaPhone) {
@@ -95,6 +103,8 @@ export async function POST(request: Request) {
         amount_kes: CONSULTATION_PRICE_KES,
         amount_usd: CONSULTATION_PRICE_USD,
         status: "pending_payment",
+        whatsapp_thread_id: cleanWaThreadId,
+        organization_slug: "cillah-dev",
       })
       .select("id")
       .single()

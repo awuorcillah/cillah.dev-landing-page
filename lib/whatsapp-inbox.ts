@@ -3,11 +3,27 @@ import {
   evaluateAndHandleInboxWithAI,
   getThreadHandlerInfo,
 } from '@/lib/inbox-ai-handler'
+import { getOrgPlaybook, resolveOrgWhatsAppCredentials } from '@/lib/ai-agent-playbook'
+import { sendWhatsAppTextMessage } from '@/lib/whatsapp'
 import {
   findExistingProfileThread,
   type InboxMessageRecord,
   type InboxThreadRecord,
 } from '@/lib/social-inbox'
+
+export function extractWhatsAppInteractiveId(msg: any): string | null {
+  const btnId =
+    typeof msg?.interactive?.button_reply?.id === 'string'
+      ? msg.interactive.button_reply.id.trim()
+      : ''
+  if (btnId) return btnId
+  const listId =
+    typeof msg?.interactive?.list_reply?.id === 'string'
+      ? msg.interactive.list_reply.id.trim()
+      : ''
+  if (listId) return listId
+  return null
+}
 
 /**
  * Extracts readable message text from inbound, echo, or history WhatsApp message objects.
@@ -399,10 +415,78 @@ export async function processWhatsAppWebhookPayload(
             const hInfo = getThreadHandlerInfo(savedThread)
             const senderDigits = fromPhone.replace(/\D/g, '')
             const isOwnNumber = Boolean(senderDigits && ownPhoneDigits.has(senderDigits))
+            const interactiveId = extractWhatsAppInteractiveId(msg)
+
+            // Zero-token fast path: Appointment reminder preference buttons
+            const remPrefMatch = interactiveId
+              ? interactiveId.match(/^rempref_(whatsapp|email|both)_(.+)$/i)
+              : null
+            if (remPrefMatch && !isOwnNumber) {
+              const prefChannel = remPrefMatch[1].toLowerCase() as 'whatsapp' | 'email' | 'both'
+              const aptId = remPrefMatch[2]
+              const prefLabel =
+                prefChannel === 'whatsapp'
+                  ? 'WhatsApp'
+                  : prefChannel === 'email'
+                    ? 'Email'
+                    : 'WhatsApp & Email'
+              await db
+                .from('appointments')
+                .update({
+                  reminder_channel: prefChannel,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq('id', aptId)
+
+              const waCreds = await resolveOrgWhatsAppCredentials(db, orgSlug, phoneNumberId)
+              const confirmBody = `Got it! We'll send your 24-hour and 1-hour appointment reminders via ${prefLabel}. Looking forward to speaking with you!`
+              const waRes = await sendWhatsAppTextMessage({
+                to: fromPhone,
+                text: confirmBody,
+                phoneNumberId: waCreds.phoneNumberId,
+                accessToken: waCreds.accessToken,
+              })
+              const confirmNow = new Date().toISOString()
+              await db.from('marketing_inbox_messages').insert({
+                thread_id: savedThread.id,
+                organization_slug: orgSlug,
+                channel: 'whatsapp',
+                external_message_id: String(
+                  (waRes as any)?.data?.messages?.[0]?.id || `rempref-${Date.now()}`
+                ),
+                direction: 'outbound',
+                sender_name: 'AI Bot',
+                sender_id: 'ai-bot',
+                body: confirmBody,
+                sent_at: confirmNow,
+                sent_by_email: 'ai-bot@cillah.dev',
+                delivery_status: waRes.success ? 'sent' : 'failed',
+                error_message: waRes.success ? null : waRes.error || null,
+              })
+              await db
+                .from('marketing_inbox_threads')
+                .update({
+                  last_message_preview: confirmBody.slice(0, 280),
+                  last_message_at: confirmNow,
+                  unread_count: 0,
+                  updated_at: confirmNow,
+                })
+                .eq('id', savedThread.id)
+              continue
+            }
+
+            const playbook =
+              !aiAutoReplyEnabled && !isOwnNumber
+                ? await getOrgPlaybook(db, orgSlug)
+                : null
+            const shouldRunAi =
+              aiAutoReplyEnabled === true ||
+              Boolean(playbook?.enabled && playbook?.channels?.whatsapp)
+
             if (
-              aiAutoReplyEnabled === true &&
+              shouldRunAi &&
               !isOwnNumber &&
-              msg.type === 'text' &&
+              (msg.type === 'text' || msg.type === 'interactive') &&
               hInfo.mode === 'ai'
             ) {
               const { data: recentMsgs } = await db
@@ -410,13 +494,14 @@ export async function processWhatsAppWebhookPayload(
                 .select('*')
                 .eq('thread_id', savedThread.id)
                 .order('sent_at', { ascending: true })
-                .limit(12)
+                .limit(14)
 
               await evaluateAndHandleInboxWithAI({
                 db,
                 thread: savedThread,
                 recentMessages: (recentMsgs || []) as InboxMessageRecord[],
                 organizationName: accountName,
+                interactiveId,
               })
             }
           }

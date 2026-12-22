@@ -7,6 +7,15 @@ import {
   notifyOwnerNewClientFunnel,
   sendConsultationClientInviteEmail,
 } from "@/lib/client-funnel-notify"
+import {
+  applyChatLabelsToThread,
+  assignNextSalesRepRoundRobin,
+  draftSalesPreCallNotes,
+  getOrgPlaybook,
+  resolveOrgWhatsAppCredentials,
+} from "@/lib/ai-agent-playbook"
+import { sendWhatsAppReplyButtons } from "@/lib/whatsapp"
+import type { InboxMessageRecord } from "@/lib/social-inbox"
 
 function getServiceSupabase() {
   const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "")
@@ -104,7 +113,10 @@ export async function finalizeConfirmedConsultation(
     }
   }
 
-  const assignedAgentEmail = "atulah@cillah.dev"
+  const orgSlug = String(claimedRow.organization_slug || "cillah-dev").toLowerCase().trim()
+  const assignedRep = await assignNextSalesRepRoundRobin(supabase, orgSlug)
+  const assignedAgentEmail = assignedRep.email
+  const assignedAgentName = assignedRep.fullName
   const cleanEmail = claimedRow.email
   const cleanPhone = claimedRow.phone || params.paidPhone || claimedRow.mpesa_phone
   const fullName = claimedRow.full_name
@@ -118,6 +130,61 @@ export async function finalizeConfirmedConsultation(
   const priceLabel = `KES ${Number(claimedRow.amount_kes).toLocaleString("en-US")} / $${Number(
     claimedRow.amount_usd
   ).toLocaleString("en-US")} USD`
+
+  // Look up linked WhatsApp thread (by explicit thread ID or matching phone tail)
+  let linkedWaThread: any = null
+  try {
+    if (claimedRow.whatsapp_thread_id) {
+      const { data: exactThread } = await supabase
+        .from("marketing_inbox_threads")
+        .select("*")
+        .eq("id", claimedRow.whatsapp_thread_id)
+        .maybeSingle()
+      linkedWaThread = exactThread || null
+    }
+    if (!linkedWaThread && cleanPhone) {
+      const digits = String(cleanPhone).replace(/\D/g, "")
+      const tail = digits.slice(-9)
+      if (tail.length >= 7) {
+        const { data: phoneThread } = await supabase
+          .from("marketing_inbox_threads")
+          .select("*")
+          .eq("organization_slug", orgSlug)
+          .eq("channel", "whatsapp")
+          .or(`contact_id.ilike.%${tail}%,contact_handle.ilike.%${tail}%`)
+          .order("last_message_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        linkedWaThread = phoneThread || null
+      }
+    }
+  } catch (waLookupErr) {
+    console.warn("[Consultation Confirm] WA thread lookup warning:", waLookupErr)
+  }
+
+  // Generate AI Pre-Call Prep Notes from the WhatsApp transcript if linked
+  let aiPreCallNotes = ""
+  if (linkedWaThread?.id) {
+    try {
+      const { data: recentWaMsgs } = await supabase
+        .from("marketing_inbox_messages")
+        .select("*")
+        .eq("thread_id", linkedWaThread.id)
+        .order("sent_at", { ascending: true })
+        .limit(18)
+
+      aiPreCallNotes = await draftSalesPreCallNotes({
+        db: supabase,
+        orgSlug,
+        contactName: fullName,
+        businessSummary: agencyName || (linkedWaThread.metadata as any)?.ai_flow_state?.businessSummary || null,
+        selectedService: (linkedWaThread.metadata as any)?.ai_flow_state?.selectedServiceTitle || bottlenecks || null,
+        recentMessages: (recentWaMsgs || []) as InboxMessageRecord[],
+      })
+    } catch (notesErr) {
+      console.warn("[Consultation Confirm] Pre-call notes warning:", notesErr)
+    }
+  }
 
   // 1. Create Google Calendar event on awuorcillah@gmail.com
   let calendarEventUrl = ""
@@ -175,19 +242,15 @@ export async function finalizeConfirmedConsultation(
     googleMeetUrl = process.env.GOOGLE_MEET_URL || "https://meet.google.com/iko-pnsd-mvq"
   }
 
-  // 2. Record CRM lead, note, appointment & booking in Supabase (strictly under atulah@cillah.dev)
+  // 2. Record CRM lead, note, appointment & booking in Supabase (Round-Robin assigned!)
   let leadId: string | null = null
+  let appointmentId: string | null = null
   try {
-    let assignedAgentId: string | null = null
-    const { data: staff } = await supabase
-      .from("staff_members")
-      .select("id")
-      .eq("email", assignedAgentEmail)
-      .maybeSingle()
-    if (staff) assignedAgentId = staff.id
+    const assignedAgentId: string | null = assignedRep.id
 
     const notesContent = [
       `Session: 1-on-1 AI Strategy & Architecture Call (${priceLabel || CONSULTATION_PRICE_DISPLAY})`,
+      `Assigned Sales Rep: ${assignedAgentName} (${assignedAgentEmail})`,
       `Agency / Business: ${agencyName || "N/A"}`,
       `Website / Social: ${websiteUrl}`,
       `Primary Bottlenecks & Goals: ${bottlenecks || "N/A"}`,
@@ -201,7 +264,10 @@ export async function finalizeConfirmedConsultation(
         minute: "2-digit",
         timeZone: "Africa/Nairobi",
       })} EAT`,
-    ].join("\n")
+      aiPreCallNotes ? `\nAI Pre-Call Brief (from WhatsApp):\n${aiPreCallNotes}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n")
 
     // If this person already submitted /audit (sitting in Nurture), upgrade & move THAT exact lead
     // into Booked Consultations ('viewing') with the consultation date & time filled in!
@@ -273,20 +339,16 @@ export async function finalizeConfirmedConsultation(
     }
 
     if (leadId) {
-      await Promise.allSettled([
-        supabase.from("lead_notes").insert({
-          lead_id: leadId,
-          author_email: assignedAgentEmail,
-          author_name: "Cillah Booking System",
-          source: "website_appointment",
-          note_text: notesContent,
-        }),
-        supabase.from("appointments").insert({
+      const { data: aptRow } = await supabase
+        .from("appointments")
+        .insert({
           lead_id: leadId,
           assigned_agent_email: assignedAgentEmail,
           client_name: fullName,
           client_email: cleanEmail,
           client_phone: cleanPhone || null,
+          whatsapp_thread_id: linkedWaThread?.id || null,
+          reminder_channel: "both",
           reschedule_token: rescheduleToken,
           google_calendar_event_id: googleCalendarEventId,
           client_confirmation_status: "pending",
@@ -296,20 +358,105 @@ export async function finalizeConfirmedConsultation(
           duration_minutes: 60,
           meeting_link: googleMeetUrl,
           status: "upcoming",
+        })
+        .select("id")
+        .maybeSingle()
+      appointmentId = aptRow?.id || null
+
+      await Promise.allSettled([
+        supabase.from("lead_notes").insert({
+          lead_id: leadId,
+          author_email: assignedAgentEmail,
+          author_name: aiPreCallNotes ? "Cillah AI Booking Agent" : "Cillah Booking System",
+          source: linkedWaThread?.id ? "whatsapp_ai" : "website_appointment",
+          note_text: notesContent,
         }),
         supabase.from("lead_activities").insert({
           lead_id: leadId,
-          org_id: "a1b2c3d4-e5f6-7890-abcd-222222222222",
+          org_id: assignedRep.orgId || "a1b2c3d4-e5f6-7890-abcd-222222222222",
           agent_email: assignedAgentEmail,
-          agent_name: "Atulah",
+          agent_name: assignedAgentName,
           lead_name: fullName,
           activity_type: "consultation_paid",
           summary: `Paid consultation booked via ${
             params.paymentProvider === "paystack_card" ? "Card (Paystack)" : "M-Pesa"
-          } (${priceLabel}) — Ref ${receipt}`,
+          } (${priceLabel}) — Ref ${receipt} (Assigned to ${assignedAgentName})`,
           created_at: paidAtIso,
         }),
       ])
+    }
+
+    // Auto-label linked WhatsApp thread "Booked" (keeping handler = AI Bot!) and ask reminder preference buttons
+    if (linkedWaThread?.id) {
+      try {
+        const playbook = await getOrgPlaybook(supabase, orgSlug)
+        if (playbook.config.tools.autoLabelChats) {
+          await applyChatLabelsToThread(supabase, linkedWaThread.id, ["booked"], {
+            setHandlerMode: "ai",
+          })
+        }
+
+        if (playbook.config.tools.sendReminderPrefButtons) {
+          const waCreds = await resolveOrgWhatsAppCredentials(
+            supabase,
+            orgSlug,
+            linkedWaThread.external_account_id
+          )
+          const scheduledEat = new Date(scheduledAt).toLocaleString("en-US", {
+            weekday: "long",
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+            timeZone: "Africa/Nairobi",
+          })
+          const targetPhone = String(
+            linkedWaThread.contact_id || cleanPhone || linkedWaThread.contact_handle || ""
+          ).trim()
+          const confirmText = `✅ Your appointment is booked with ${assignedAgentName} on ${scheduledEat} EAT!\n\nYou'll receive reminders 24 hrs and 1 hr before your call to confirm your availability.\n\nWhere would you like to receive your reminders?`
+          const aptKey = appointmentId || claimedRow.id
+          const waRes = await sendWhatsAppReplyButtons({
+            to: targetPhone,
+            bodyText: confirmText,
+            buttons: [
+              { id: `rempref_whatsapp_${aptKey}`, title: "WhatsApp" },
+              { id: `rempref_email_${aptKey}`, title: "Email" },
+              { id: `rempref_both_${aptKey}`, title: "Both" },
+            ],
+            phoneNumberId: waCreds.phoneNumberId,
+            accessToken: waCreds.accessToken,
+          })
+          const msgNow = new Date().toISOString()
+          await supabase.from("marketing_inbox_messages").insert({
+            thread_id: linkedWaThread.id,
+            organization_slug: orgSlug,
+            channel: "whatsapp",
+            external_message_id: String(
+              (waRes as any)?.data?.messages?.[0]?.id || `booked-confirm-${Date.now()}`
+            ),
+            direction: "outbound",
+            sender_name: "AI Bot",
+            sender_id: "ai-bot",
+            body: `${confirmText}\n\n[Options: WhatsApp | Email | Both]`,
+            sent_at: msgNow,
+            sent_by_email: "ai-bot@cillah.dev",
+            delivery_status: waRes.success ? "sent" : "failed",
+            error_message: waRes.success ? null : waRes.error || null,
+          })
+          await supabase
+            .from("marketing_inbox_threads")
+            .update({
+              last_message_preview: confirmText.slice(0, 280),
+              last_message_at: msgNow,
+              unread_count: 0,
+              updated_at: msgNow,
+            })
+            .eq("id", linkedWaThread.id)
+        }
+      } catch (waConfirmErr) {
+        console.warn("[Consultation Confirm] WA booking confirmation warning:", waConfirmErr)
+      }
     }
 
     const { data: existingProfiles } = await supabase

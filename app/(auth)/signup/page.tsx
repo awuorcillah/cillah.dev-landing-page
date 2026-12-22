@@ -125,12 +125,42 @@ function SignUpOnboardingInner() {
 
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const attributionSourceRef = useRef<string>('website')
+  const labeledSignupThreadRef = useRef<boolean>(false)
 
   useEffect(() => {
     const src = resolveAttributionSource(searchParams)
     attributionSourceRef.current = src
     trackCampaignClick('saas_signup', src)
+    try {
+      const pThread = searchParams.get('thread')?.trim()
+      if (
+        pThread &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pThread)
+      ) {
+        window.sessionStorage.setItem('cillah_signup_wa_thread', pThread)
+      }
+    } catch {}
   }, [searchParams])
+
+  useEffect(() => {
+    if (!provisioned || labeledSignupThreadRef.current || typeof window === 'undefined') return
+    try {
+      const threadId = window.sessionStorage.getItem('cillah_signup_wa_thread')
+      if (!threadId) return
+      labeledSignupThreadRef.current = true
+      fetch('/api/marketing/inbox/auto-label', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId, event: 'signed_up' }),
+      })
+        .then(() => {
+          try {
+            window.sessionStorage.removeItem('cillah_signup_wa_thread')
+          } catch {}
+        })
+        .catch(() => {})
+    } catch {}
+  }, [provisioned])
 
   const pricing = useMemo(
     () => calculateOnboardingPrice(selectedDepartments, billingCycle),

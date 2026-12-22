@@ -16,9 +16,11 @@ import {
   Share2,
   MessageSquare,
   Plus,
+  Bot,
 } from 'lucide-react'
 import MarketingPostComposer from '@/components/marketing/marketing-post-composer'
 import MarketingInboxView from '@/components/marketing/marketing-inbox-view'
+import MarketingAiAgentStudio from '@/components/marketing/marketing-ai-agent-studio'
 import MarketingInsightsView from '@/components/marketing/marketing-insights-view'
 import MarketingConnectionsView, {
   type ProviderReadinessMap,
@@ -35,7 +37,7 @@ import {
   type MarketingRoleTier,
 } from '@/lib/marketing-config'
 
-type MarketingActionTab = 'post' | 'inbox' | 'insights' | 'connections' | 'roles'
+type MarketingActionTab = 'post' | 'inbox' | 'ai_agent' | 'insights' | 'connections' | 'roles'
 
 interface MarketingHubProps {
   organizationSlug?: string
@@ -96,7 +98,7 @@ export default function MarketingHub({
   // Keep phone Back button synced with Marketing Hub subpages (Chats, Connected Accounts, Insights, Post, Roles)
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'insights', 'connections', 'roles']
+    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'ai_agent', 'insights', 'connections', 'roles']
     const handlePopState = () => {
       const params = new URLSearchParams(window.location.search)
       const tabParam = params.get('marketing_tab') as MarketingActionTab | null
@@ -149,7 +151,7 @@ export default function MarketingHub({
   // Restore active subpage on mount/refresh (?marketing_tab=... or sessionStorage) & show OAuth banners
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'insights', 'connections', 'roles']
+    const validTabs: MarketingActionTab[] = ['post', 'inbox', 'ai_agent', 'insights', 'connections', 'roles']
     const params = new URLSearchParams(window.location.search)
     const tabParam = params.get('marketing_tab') as MarketingActionTab | null
     const oauthSuccess = params.get('oauth_success')
@@ -391,6 +393,12 @@ export default function MarketingHub({
       label: 'Chats',
       subtitle: 'Read & reply to WhatsApp, Email, Instagram, Facebook & YouTube in one place',
       icon: MessageSquare,
+    },
+    {
+      id: 'ai_agent',
+      label: 'AI Agent Studio',
+      subtitle: 'Visual WhatsApp & DM flow builder, FAQs, Round-Robin, API keys & Test Chat',
+      icon: Bot,
     },
     {
       id: 'insights',
@@ -826,6 +834,13 @@ export default function MarketingHub({
           permissions={permissions}
           selectedAgentFilter={selectedMemberFilter}
           onOpenConnections={() => selectActionTab('connections')}
+        />
+      )}
+
+      {activeAction === 'ai_agent' && (
+        <MarketingAiAgentStudio
+          organizationSlug={organizationSlug}
+          permissions={permissions}
         />
       )}
 

@@ -629,3 +629,175 @@ export async function sendWhatsAppTemplateMessage({
     return { success: false, error: err?.message || 'Network error sending template' }
   }
 }
+
+/**
+ * Sends a generic interactive WhatsApp reply-button message (1 to 3 buttons, titles max 20 chars).
+ */
+export async function sendWhatsAppReplyButtons({
+  to,
+  bodyText,
+  buttons,
+  footerText,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
+}: {
+  to: string
+  bodyText: string
+  buttons: Array<{ id: string; title: string }>
+  footerText?: string
+  phoneNumberId?: string | null
+  accessToken?: string | null
+}) {
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+
+  if (!phoneNumberId || !accessToken) {
+    return { success: false, error: 'WhatsApp API credentials missing' }
+  }
+
+  const safeButtons = buttons
+    .filter((b) => b && b.id && b.title)
+    .slice(0, 3)
+    .map((b) => ({
+      type: 'reply',
+      reply: {
+        id: String(b.id).slice(0, 256),
+        title: String(b.title).trim().slice(0, 20),
+      },
+    }))
+
+  if (safeButtons.length === 0) {
+    return sendWhatsAppTextMessage({
+      to,
+      text: bodyText,
+      phoneNumberId,
+      accessToken,
+    })
+  }
+
+  const cleanPhone = normalizeWhatsAppRecipient(to)
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: cleanPhone,
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      body: { text: bodyText.slice(0, 1024) },
+      ...(footerText ? { footer: { text: footerText.slice(0, 60) } } : {}),
+      action: { buttons: safeButtons },
+    },
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      return {
+        success: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `WhatsApp interactive API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
+    }
+    return { success: true, data }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error sending buttons' }
+  }
+}
+
+/**
+ * Sends an interactive WhatsApp List menu (supports 4+ options, max 10 rows).
+ */
+export async function sendWhatsAppListMessage({
+  to,
+  bodyText,
+  buttonLabel = 'Choose Option',
+  rows,
+  footerText,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
+}: {
+  to: string
+  bodyText: string
+  buttonLabel?: string
+  rows: Array<{ id: string; title: string; description?: string }>
+  footerText?: string
+  phoneNumberId?: string | null
+  accessToken?: string | null
+}) {
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+
+  if (!phoneNumberId || !accessToken) {
+    return { success: false, error: 'WhatsApp API credentials missing' }
+  }
+
+  const safeRows = rows
+    .filter((r) => r && r.id && r.title)
+    .slice(0, 10)
+    .map((r) => ({
+      id: String(r.id).slice(0, 200),
+      title: String(r.title).trim().slice(0, 24),
+      ...(r.description ? { description: String(r.description).trim().slice(0, 72) } : {}),
+    }))
+
+  const cleanPhone = normalizeWhatsAppRecipient(to)
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: cleanPhone,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text: bodyText.slice(0, 1024) },
+      ...(footerText ? { footer: { text: footerText.slice(0, 60) } } : {}),
+      action: {
+        button: buttonLabel.slice(0, 20),
+        sections: [{ title: 'Options', rows: safeRows }],
+      },
+    },
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      return {
+        success: false,
+        error:
+          data?.error?.error_user_msg ||
+          data?.error?.message ||
+          `WhatsApp list API error (HTTP ${res.status})`,
+        errorCode: data?.error?.code,
+        data,
+      }
+    }
+    return { success: true, data }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error sending list' }
+  }
+}

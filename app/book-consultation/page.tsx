@@ -254,6 +254,7 @@ export default function BookConsultationPage() {
   const [checkingManual, setCheckingManual] = useState(false)
   const pollIntervalRef = useRef<number | null>(null)
   const attributionSourceRef = useRef<string>("website")
+  const whatsappThreadIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (typeof window === "undefined") return
@@ -270,9 +271,16 @@ export default function BookConsultationPage() {
     const pEmail = params.get("email")?.trim()
     const pPhone = params.get("phone")?.trim()
     const pCode = params.get("code")?.trim()
-    const pCompany = params.get("company")?.trim()
+    const pCompany = (params.get("company") || params.get("biz"))?.trim()
     const pWebsite = params.get("website")?.trim()
-    const pBottlenecks = params.get("bottlenecks")?.trim()
+    const pBottlenecks = (params.get("bottlenecks") || params.get("service"))?.trim()
+    const pThread = params.get("thread")?.trim()
+    if (
+      pThread &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pThread)
+    ) {
+      whatsappThreadIdRef.current = pThread
+    }
 
     if (pName) setFullName((prev) => prev || pName)
     if (pEmail) setEmail((prev) => prev || pEmail)
@@ -647,6 +655,7 @@ export default function BookConsultationPage() {
           websiteUrl: hasNoWebsite ? "N/A" : websiteUrl.trim() || "N/A",
           bottlenecks: bottlenecks.trim(),
           scheduledAt,
+          whatsappThreadId: whatsappThreadIdRef.current,
         }),
       })
 
@@ -703,6 +712,7 @@ export default function BookConsultationPage() {
           websiteUrl: hasNoWebsite ? "N/A" : websiteUrl.trim() || "N/A",
           bottlenecks: bottlenecks.trim(),
           scheduledAt,
+          whatsappThreadId: whatsappThreadIdRef.current,
         }),
       })
       const data = await res.json()
