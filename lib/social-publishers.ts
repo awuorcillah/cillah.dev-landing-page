@@ -1,10 +1,11 @@
 import https from 'https'
 import { decryptToken, encryptToken } from '@/lib/social-crypto'
 import { getR2PublicBaseUrl } from '@/lib/r2-storage'
-import type {
-  ChannelDeliveryStatus,
-  MarketingMediaFile,
-  MarketingPlatformOptions,
+import {
+  getDefaultInstagramCollaborators,
+  type ChannelDeliveryStatus,
+  type MarketingMediaFile,
+  type MarketingPlatformOptions,
 } from '@/lib/marketing-config'
 
 export interface SocialConnectionRow {
@@ -855,13 +856,38 @@ async function publishToInstagram(
     ? 'https://graph.instagram.com/v21.0'
     : 'https://graph.facebook.com/v21.0'
 
-  const validCollaborators = Array.from(
-    new Set(
-      (igOpts?.collaborators || [])
-        .map((u) => String(u).trim().replace(/^@/, ''))
-        .filter((u) => /^[a-zA-Z0-9._]{1,30}$/.test(u))
+  const ownHandle = (conn.account_handle || '').trim().replace(/^@/, '').toLowerCase()
+  const normalizeCollaborators = (handles: string[]): string[] => {
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const raw of handles) {
+      const clean = String(raw).trim().replace(/^@/, '')
+      const lower = clean.toLowerCase()
+      if (!/^[a-zA-Z0-9._]{1,30}$/.test(clean)) continue
+      if (ownHandle && lower === ownHandle) continue
+      if (seen.has(lower)) continue
+      seen.add(lower)
+      result.push(clean)
+      if (result.length >= 3) break
+    }
+    return result
+  }
+
+  const orgDefaultCollaborators = normalizeCollaborators(
+    getDefaultInstagramCollaborators(conn.organization_slug)
+  )
+  const validCollaborators = normalizeCollaborators([
+    ...orgDefaultCollaborators,
+    ...(igOpts?.collaborators || []),
+  ])
+  const collaboratorsMatchDefaults =
+    orgDefaultCollaborators.length > 0 &&
+    validCollaborators.length === orgDefaultCollaborators.length &&
+    validCollaborators.every(
+      (u, idx) => u.toLowerCase() === orgDefaultCollaborators[idx].toLowerCase()
     )
-  ).slice(0, 3)
+  const isCollaboratorError = (errMsg: string) =>
+    /collaborator|invalid parameter|invalid user id|unsupported/i.test(errMsg)
 
   const extras: string[] = []
   let publishedId = ''
@@ -977,20 +1003,41 @@ async function publishToInstagram(
     if (
       (!parentRes.ok || !parentData.id) &&
       validCollaborators.length > 0 &&
-      /collaborator|invalid parameter|unsupported/i.test(
-        String(parentData?.error?.message || '')
-      )
+      isCollaboratorError(String(parentData?.error?.message || ''))
     ) {
-      const { collaborators: _ignored, ...fallbackParent } = parentBody
-      parentRes = await fetch(`${graphBase}/media`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fallbackParent),
-      })
-      parentData = await parentRes.json().catch(() => ({}))
       const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
       if (idx !== -1) extras.splice(idx, 1)
-      extras.push('Collaborators skipped by Meta')
+
+      if (orgDefaultCollaborators.length > 0 && !collaboratorsMatchDefaults) {
+        parentRes = await fetch(`${graphBase}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...parentBody,
+            collaborators: orgDefaultCollaborators,
+          }),
+        })
+        parentData = await parentRes.json().catch(() => ({}))
+        if (parentRes.ok && parentData.id) {
+          extras.push(
+            `Collaborators invited (${orgDefaultCollaborators.map((u) => `@${u}`).join(', ')})`
+          )
+        }
+      }
+
+      if (
+        (!parentRes.ok || !parentData.id) &&
+        isCollaboratorError(String(parentData?.error?.message || ''))
+      ) {
+        const { collaborators: _ignored, ...fallbackParent } = parentBody
+        parentRes = await fetch(`${graphBase}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fallbackParent),
+        })
+        parentData = await parentRes.json().catch(() => ({}))
+        extras.push('Collaborators skipped by Meta')
+      }
     }
 
     if (!parentRes.ok || !parentData.id) {
@@ -1056,20 +1103,41 @@ async function publishToInstagram(
     if (
       (!createRes.ok || !createData.id) &&
       validCollaborators.length > 0 &&
-      /collaborator|invalid parameter|unsupported/i.test(
-        String(createData?.error?.message || '')
-      )
+      isCollaboratorError(String(createData?.error?.message || ''))
     ) {
-      const { collaborators: _ignored, ...fallbackBody } = containerBody
-      createRes = await fetch(`${graphBase}/media`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(fallbackBody),
-      })
-      createData = await createRes.json().catch(() => ({}))
       const idx = extras.findIndex((e) => e.startsWith('Collaborators invited'))
       if (idx !== -1) extras.splice(idx, 1)
-      extras.push('Collaborators skipped by Meta')
+
+      if (orgDefaultCollaborators.length > 0 && !collaboratorsMatchDefaults) {
+        createRes = await fetch(`${graphBase}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...containerBody,
+            collaborators: orgDefaultCollaborators,
+          }),
+        })
+        createData = await createRes.json().catch(() => ({}))
+        if (createRes.ok && createData.id) {
+          extras.push(
+            `Collaborators invited (${orgDefaultCollaborators.map((u) => `@${u}`).join(', ')})`
+          )
+        }
+      }
+
+      if (
+        (!createRes.ok || !createData.id) &&
+        isCollaboratorError(String(createData?.error?.message || ''))
+      ) {
+        const { collaborators: _ignored, ...fallbackBody } = containerBody
+        createRes = await fetch(`${graphBase}/media`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(fallbackBody),
+        })
+        createData = await createRes.json().catch(() => ({}))
+        extras.push('Collaborators skipped by Meta')
+      }
     }
 
     if (!createRes.ok || !createData.id) {

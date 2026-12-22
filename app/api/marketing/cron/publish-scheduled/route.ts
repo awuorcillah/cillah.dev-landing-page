@@ -63,7 +63,7 @@ async function runScheduledPublisher() {
     try {
       const channelsToDispatch = channels.filter((ch) => {
         const st = existingStatuses[ch]
-        if (st?.state === 'live') return false
+        if (st?.state === 'live' || st?.state === 'dispatched') return false
         if (ch === 'youtube' && st?.state === 'scheduled' && st?.url) return false
         return true
       })
@@ -148,7 +148,7 @@ async function runScheduledPublisher() {
         .from('marketing_posts')
         .update({
           status: finalStatus,
-          published_at: finalStatus === 'published' ? finishedIso : null,
+          published_at: finalStatus === 'published' ? (post.published_at || finishedIso) : null,
           channel_statuses: mergedStatuses,
           updated_at: finishedIso,
         })

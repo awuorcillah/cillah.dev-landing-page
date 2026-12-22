@@ -321,6 +321,15 @@ export function getChannelConfig(id: string): MarketingChannelConfig | undefined
   return MARKETING_CHANNELS.find((c) => c.id === id)
 }
 
+export const DEFAULT_INSTAGRAM_COLLABORATORS_BY_ORG: Record<string, string[]> = {
+  'cillah-dev': ['cheryl_cilla'],
+}
+
+export function getDefaultInstagramCollaborators(orgSlug?: string | null): string[] {
+  if (!orgSlug) return []
+  return DEFAULT_INSTAGRAM_COLLABORATORS_BY_ORG[orgSlug.toLowerCase().trim()] ?? []
+}
+
 export interface RoleTierPermissions {
   tier: MarketingRoleTier
   label: string

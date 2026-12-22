@@ -41,6 +41,7 @@ import {
   FUTURE_MARKETING_CHANNELS,
   formatFileSize,
   getChannelConfig,
+  getDefaultInstagramCollaborators,
   slugifyTitle,
   type MarketingChannelId,
   type MarketingMediaFile,
@@ -149,10 +150,13 @@ export default function MarketingPostComposer({
 
   // Smart Conditional Platform Options
   type PlatformOptionTab = 'instagram' | 'linkedin' | 'facebook' | 'youtube' | 'tiktok'
+  const defaultIgCollaboratorsInput = getDefaultInstagramCollaborators(organizationSlug)
+    .map((u) => `@${u}`)
+    .join(', ')
   const [igFormat, setIgFormat] = useState<InstagramPostFormat>('auto')
   const [igAlsoStory, setIgAlsoStory] = useState(false)
   const [igCover, setIgCover] = useState<{ url: string; name: string } | null>(null)
-  const [igCollaboratorsInput, setIgCollaboratorsInput] = useState('')
+  const [igCollaboratorsInput, setIgCollaboratorsInput] = useState(defaultIgCollaboratorsInput)
   const [igShareToFeed, setIgShareToFeed] = useState(true)
   const [liFormat, setLiFormat] = useState<LinkedInPostFormat>('auto')
   const [liCover, setLiCover] = useState<{ url: string; name: string } | null>(null)
@@ -183,6 +187,10 @@ export default function MarketingPostComposer({
   useEffect(() => {
     setScheduleTimeZone(getSavedOrBrowserTimeZone())
   }, [])
+
+  useEffect(() => {
+    setIgCollaboratorsInput(defaultIgCollaboratorsInput)
+  }, [defaultIgCollaboratorsInput])
 
   const handleTimeZoneChange = (tz: string) => {
     setScheduleTimeZone(tz)
@@ -570,7 +578,7 @@ export default function MarketingPostComposer({
     setIgFormat('auto')
     setIgAlsoStory(false)
     setIgCover(null)
-    setIgCollaboratorsInput('')
+    setIgCollaboratorsInput(defaultIgCollaboratorsInput)
     setIgShareToFeed(true)
     setLiFormat('auto')
     setLiCover(null)
