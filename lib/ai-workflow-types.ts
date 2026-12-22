@@ -736,6 +736,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               y: 200,
               data: {
                 message: 'Welcome to cillah.dev! How can I help your business grow today?',
+                variableName: 'problem',
                 buttons: [
                   { id: 'svc_website', label: 'Websites & Payments' },
                   { id: 'svc_ai_inbox', label: '24/7 AI Inbox Agent' },
@@ -954,6 +955,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
         sources: [],
       },
       variables: [
+        { name: 'problem', description: 'Service or problem selected by the prospect' },
         { name: 'business_type', description: 'Business type or industry shared by the prospect' },
         { name: 'lead_name', description: 'Full name captured during nurture opt-in' },
         { name: 'lead_email', description: 'Email captured during nurture opt-in' },

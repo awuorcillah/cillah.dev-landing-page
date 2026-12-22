@@ -34,6 +34,8 @@ import {
   ChevronDown,
   ChevronRight,
   LocateFixed,
+  PanelLeft,
+  PanelRight,
 } from 'lucide-react'
 import {
   GLOBAL_TOOL_CATALOG,
@@ -53,6 +55,7 @@ interface AiWorkflowCanvasProps {
   variables: ProjectVariable[]
   visitedNodeIds: string[]
   targetChannels?: PublishChannelId[]
+  onEnsureVariable?: (varName: string) => void
   onChange: (next: WorkflowDefinition) => void
   isFullscreen?: boolean
   onToggleFullscreen?: () => void
@@ -145,9 +148,16 @@ function getOutputHandles(node: WorkflowNode): Array<{ id: string; label: string
   return [{ id: 'next', label: 'Next' }]
 }
 
+function getNodeExtraPreviewHeight(node: WorkflowNode): number {
+  const msgH = node.data?.message ? 24 : 0
+  const varH =
+    node.type === 'message_buttons' && node.data?.variableName ? 20 : 0
+  return msgH + varH
+}
+
 function getNodeHeightEstimate(node: WorkflowNode): number {
   const handles = getOutputHandles(node)
-  return 78 + handles.length * 24 + (node.data?.message ? 24 : 0)
+  return 78 + handles.length * 24 + getNodeExtraPreviewHeight(node)
 }
 
 function getPortWorldPos(node: WorkflowNode, handleId: string): { x: number; y: number } {
@@ -158,7 +168,7 @@ function getPortWorldPos(node: WorkflowNode, handleId: string): { x: number; y: 
   )
   return {
     x: node.x + NODE_WIDTH,
-    y: node.y + 66 + (node.data?.message ? 24 : 0) + hIdx * 24 + 10,
+    y: node.y + 66 + getNodeExtraPreviewHeight(node) + hIdx * 24 + 10,
   }
 }
 
@@ -167,6 +177,7 @@ export default function AiWorkflowCanvas({
   variables,
   visitedNodeIds,
   targetChannels = [],
+  onEnsureVariable,
   onChange,
   isFullscreen = false,
   onToggleFullscreen,
@@ -193,6 +204,8 @@ export default function AiWorkflowCanvas({
     origPanY: number
   } | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [showPalette, setShowPalette] = useState(true)
+  const [showInspector, setShowInspector] = useState(true)
   const [wireDrag, setWireDrag] = useState<{
     sourceId: string
     sourceHandle: string
@@ -280,7 +293,23 @@ export default function AiWorkflowCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflow.id])
 
-  // Smooth mouse-wheel panning & Ctrl/Cmd+wheel (or trackpad pinch) zooming around cursor
+  // Lock page scroll while fullscreen & re-center smoothly when toggling fullscreen
+  useEffect(() => {
+    if (isFullscreen) {
+      const prevOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      const timer = window.setTimeout(() => fitView(), 40)
+      return () => {
+        document.body.style.overflow = prevOverflow
+        window.clearTimeout(timer)
+      }
+    }
+    const timer = window.setTimeout(() => fitView(), 40)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullscreen])
+
+  // Smooth proportional mouse-wheel panning & Ctrl/Cmd+wheel (or trackpad pinch) zooming around cursor
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -291,7 +320,8 @@ export default function AiWorkflowCanvas({
         const cursorX = e.clientX - rect.left
         const cursorY = e.clientY - rect.top
         const oldZoom = zoomRef.current
-        const factor = e.deltaY < 0 ? 1.08 : 0.92
+        const clampedDelta = Math.max(-60, Math.min(60, e.deltaY))
+        const factor = Math.exp(-clampedDelta * 0.0025)
         const nextZoom = Math.min(1.6, Math.max(0.35, Number((oldZoom * factor).toFixed(3))))
         const oldPan = panRef.current
         const worldX = (cursorX - oldPan.x) / oldZoom
@@ -716,13 +746,23 @@ export default function AiWorkflowCanvas({
     }))
   }
 
+  const gridColsClass =
+    showPalette && showInspector
+      ? 'lg:grid-cols-[200px_1fr_296px]'
+      : showPalette
+        ? 'lg:grid-cols-[200px_1fr]'
+        : showInspector
+          ? 'lg:grid-cols-[1fr_296px]'
+          : 'grid-cols-1'
+
   const gridBody = (
     <div
-      className={`grid grid-cols-1 xl:grid-cols-[204px_1fr_300px] gap-3 w-full min-w-0 ${
-        isFullscreen ? 'flex-1 min-h-0' : ''
+      className={`grid grid-cols-1 ${gridColsClass} gap-3 w-full min-w-0 ${
+        isFullscreen ? 'flex-1 min-h-0 overflow-hidden' : ''
       }`}
     >
       {/* LEFT PALETTE (Voiceflow-style categorized node picker) */}
+      {showPalette && (
       <div
         className={`rounded-2xl bg-[#0F1422] border border-white/10 p-3 space-y-2.5 overflow-y-auto [scrollbar-width:thin] ${
           isFullscreen ? 'h-full min-h-0' : 'max-h-[640px]'
@@ -788,6 +828,7 @@ export default function AiWorkflowCanvas({
           )
         })}
       </div>
+      )}
 
       {/* CENTER DOTTED DRAG-AND-DROP CANVAS */}
       <div
@@ -815,7 +856,7 @@ export default function AiWorkflowCanvas({
               )
             })}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {wireDrag && (
               <button
                 type="button"
@@ -825,6 +866,32 @@ export default function AiWorkflowCanvas({
                 <X className="w-3 h-3" /> Cancel wire (click node or empty space)
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowPalette((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                showPalette
+                  ? 'bg-white/[0.08] border-white/20 text-white'
+                  : 'bg-[#090B12] border-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle left node palette"
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Nodes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowInspector((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                showInspector
+                  ? 'bg-white/[0.08] border-white/20 text-white'
+                  : 'bg-[#090B12] border-white/10 text-slate-400 hover:text-white'
+              }`}
+              title="Toggle right inspector panel"
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Inspector</span>
+            </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.1).toFixed(2))))}
@@ -1083,6 +1150,7 @@ export default function AiWorkflowCanvas({
                       if (e.button !== 0) return
                       e.stopPropagation()
                       setSelectedNodeId(node.id)
+                      setShowInspector(true)
                       setDragging({
                         nodeId: node.id,
                         startX: e.clientX,
@@ -1109,6 +1177,7 @@ export default function AiWorkflowCanvas({
                         return
                       }
                       setSelectedNodeId(node.id)
+                      setShowInspector(true)
                     }}
                     className={`rounded-2xl bg-[#111726] border-2 shadow-xl transition-shadow select-none cursor-grab active:cursor-grabbing ${
                       isSelected
@@ -1152,11 +1221,12 @@ export default function AiWorkflowCanvas({
                           {node.data.message}
                         </p>
                       )}
-                      {node.type === 'capture_input' && node.data?.variableName && (
-                        <p className="text-[10px] text-sky-300 font-semibold">
-                          Saves → {`{{${node.data.variableName}}}`}
-                        </p>
-                      )}
+                      {(node.type === 'capture_input' || node.type === 'message_buttons') &&
+                        node.data?.variableName && (
+                          <p className="text-[10px] text-sky-300 font-semibold truncate">
+                            Saves → {`{{${node.data.variableName}}}`}
+                          </p>
+                        )}
                       {node.type === 'set_var' && (
                         <p className="text-[10px] text-sky-200 font-semibold truncate">
                           {`{{${node.data?.variableName || 'var'}}}`} = {node.data?.setValue || '""'}
@@ -1363,6 +1433,7 @@ export default function AiWorkflowCanvas({
       </div>
 
       {/* RIGHT INSPECTOR PANEL */}
+      {showInspector && (
       <div
         className={`rounded-2xl bg-[#0F1422] border border-white/10 p-3.5 space-y-3 overflow-y-auto [scrollbar-width:thin] ${
           isFullscreen ? 'h-full min-h-0' : 'max-h-[640px]'
@@ -1383,16 +1454,26 @@ export default function AiWorkflowCanvas({
                   {WORKFLOW_NODE_META[selectedNode.type].label}
                 </span>
               </div>
-              {selectedNode.type !== 'start' && (
+              <div className="flex items-center gap-1">
+                {selectedNode.type !== 'start' && (
+                  <button
+                    type="button"
+                    onClick={() => deleteNode(selectedNode.id)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-500/15 cursor-pointer"
+                    title="Delete node"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => deleteNode(selectedNode.id)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-300 hover:bg-red-500/15 cursor-pointer"
-                  title="Delete node"
+                  onClick={() => setShowInspector(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+                  title="Hide inspector for full canvas width"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              )}
+              </div>
             </div>
 
             {/* Title */}
@@ -1429,20 +1510,25 @@ export default function AiWorkflowCanvas({
                       data: { ...n.data, message: e.target.value },
                     }))
                   }
-                  className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
+                  className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B] resize-none"
                 />
                 {variables.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {variables.slice(0, 6).map((v) => (
-                      <button
-                        key={v.name}
-                        type="button"
-                        onClick={() => insertVariableIntoMessage(v.name)}
-                        className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200 text-[9px] font-bold cursor-pointer hover:bg-sky-500/25"
-                      >
-                        {`{{${v.name}}}`}
-                      </button>
-                    ))}
+                  <div className="space-y-1">
+                    <p className="text-[9px] text-slate-500">
+                      Display a saved variable in this message:
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {variables.slice(0, 8).map((v) => (
+                        <button
+                          key={v.name}
+                          type="button"
+                          onClick={() => insertVariableIntoMessage(v.name)}
+                          className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200 text-[9px] font-bold cursor-pointer hover:bg-sky-500/25"
+                        >
+                          {`{{${v.name}}}`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1534,6 +1620,77 @@ export default function AiWorkflowCanvas({
                     </button>
                   </div>
                 ))}
+
+                {/* Save button tap / free-text reply to a variable */}
+                <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
+                    Save Answer / Button Tap To Variable
+                  </label>
+                  <p className="text-[9px] text-slate-400 leading-snug">
+                    Stores which button they tap (or what they reply) so you can use it in later steps.
+                  </p>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="e.g. problem"
+                      value={selectedNode.data?.variableName || ''}
+                      onChange={(e) =>
+                        updateNode(selectedNode.id, (n) => ({
+                          ...n,
+                          data: {
+                            ...n.data,
+                            variableName: e.target.value.replace(/[^a-zA-Z0-9_]/g, '_'),
+                          },
+                        }))
+                      }
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-sky-300 font-mono focus:outline-none focus:border-sky-400"
+                    />
+                    {selectedNode.data?.variableName?.trim() &&
+                      onEnsureVariable &&
+                      !variables.some(
+                        (v) =>
+                          v.name.toLowerCase() ===
+                          String(selectedNode.data?.variableName || '').trim().toLowerCase()
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => onEnsureVariable(selectedNode.data!.variableName!.trim())}
+                          className="px-2 h-8 rounded-lg bg-sky-500/20 border border-sky-400/50 text-sky-200 text-[10px] font-bold whitespace-nowrap cursor-pointer"
+                        >
+                          + Save Var
+                        </button>
+                      )}
+                  </div>
+                  {variables.filter((v) => !v.isSystem).length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {variables
+                        .filter((v) => !v.isSystem)
+                        .slice(0, 6)
+                        .map((v) => {
+                          const isCurrent = selectedNode.data?.variableName === v.name
+                          return (
+                            <button
+                              key={v.name}
+                              type="button"
+                              onClick={() =>
+                                updateNode(selectedNode.id, (n) => ({
+                                  ...n,
+                                  data: { ...n.data, variableName: v.name },
+                                }))
+                              }
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-sky-500/30 border-sky-400 text-white'
+                                  : 'bg-[#090B12] border-white/10 text-sky-300 hover:border-sky-400/50'
+                              }`}
+                            >
+                              {v.name}
+                            </button>
+                          )
+                        })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2249,12 +2406,13 @@ export default function AiWorkflowCanvas({
           </>
         )}
       </div>
+      )}
     </div>
   )
 
   if (isFullscreen) {
     return (
-      <div className="fixed inset-0 z-[90] bg-[#070A12] flex flex-col p-3 gap-3">
+      <div className="fixed inset-0 h-[100dvh] w-screen overflow-hidden z-[90] bg-[#070A12] flex flex-col p-3 gap-3">
         {/* FULLSCREEN TOP BAR with outward-pointing Back arrow */}
         <div className="rounded-2xl bg-[#0F1422] border border-white/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">

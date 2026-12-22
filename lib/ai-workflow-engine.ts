@@ -413,6 +413,12 @@ export async function runWorkflowTurn(params: {
         btns.find((b) => lower.includes(b.label.toLowerCase().trim()))
 
       if (matchedBtn) {
+        const saveVar = String(waitingNode.data?.variableName || '').trim()
+        if (saveVar) {
+          baseVars[saveVar] = matchedBtn.label
+          nextState.variables = baseVars
+          crmActionPreview = `Saved {{${saveVar}}} = "${matchedBtn.label}"`
+        }
         visitedNodeIds.push(waitingNode.id)
         const edge = getOutgoingEdge(wf, waitingNode.id, matchedBtn.id)
         current = edge ? findNode(wf, edge.target) : undefined
@@ -454,6 +460,12 @@ export async function runWorkflowTurn(params: {
           getOutgoingEdge(wf, waitingNode.id, 'next') ||
           (btns[0] ? getOutgoingEdge(wf, waitingNode.id, btns[0].id) : undefined)
         if (fallbackEdge) {
+          const saveVar = String(waitingNode.data?.variableName || '').trim()
+          if (saveVar && latestText.trim()) {
+            baseVars[saveVar] = latestText.trim()
+            nextState.variables = baseVars
+            crmActionPreview = `Saved {{${saveVar}}} = "${latestText.trim().slice(0, 60)}"`
+          }
           visitedNodeIds.push(waitingNode.id)
           current = findNode(wf, fallbackEdge.target)
           nextState.awaitingInput = false

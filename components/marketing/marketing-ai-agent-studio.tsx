@@ -1491,6 +1491,27 @@ export default function MarketingAiAgentStudio({
                   variables={[...SYSTEM_VARIABLES, ...(activeProject.variables || [])]}
                   visitedNodeIds={simVisited}
                   targetChannels={activeProject.published_channels || []}
+                  onEnsureVariable={(varName) => {
+                    const clean = varName.trim().replace(/[^a-zA-Z0-9_]/g, '_')
+                    if (!clean) return
+                    const lower = clean.toLowerCase()
+                    const exists = [...SYSTEM_VARIABLES, ...(activeProject.variables || [])].some(
+                      (v) => v.name.toLowerCase() === lower
+                    )
+                    if (exists) return
+                    setActiveProject((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            variables: [
+                              ...(prev.variables || []),
+                              { name: clean, description: 'Captured from workflow' },
+                            ],
+                          }
+                        : prev
+                    )
+                    toast.success(`Added {{${clean}}} to Variables!`)
+                  }}
                   isFullscreen={canvasFullscreen}
                   onToggleFullscreen={() => setCanvasFullscreen((v) => !v)}
                   projectName={activeProject.name}
