@@ -33,6 +33,7 @@ import {
   LogOut,
   ChevronDown,
   ChevronRight,
+  LocateFixed,
 } from 'lucide-react'
 import {
   GLOBAL_TOOL_CATALOG,
@@ -168,6 +169,13 @@ export default function AiWorkflowCanvas({
     workflow.nodes[0]?.id || null
   )
   const [zoom, setZoom] = useState(0.85)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 40, y: 40 })
+  const [panning, setPanning] = useState<{
+    startX: number
+    startY: number
+    origPanX: number
+    origPanY: number
+  } | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [connecting, setConnecting] = useState<{
     sourceId: string
@@ -181,8 +189,97 @@ export default function AiWorkflowCanvas({
     origX: number
     origY: number
   } | null>(null)
-  const [canvasScrollRefEl, setCanvasScrollRefEl] = useState<HTMLDivElement | null>(null)
+  const viewportRef = useRef<HTMLDivElement | null>(null)
   const msgInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const panRef = useRef(pan)
+  const zoomRef = useRef(zoom)
+  const didPanRef = useRef(false)
+  const nodesRef = useRef(workflow.nodes)
+
+  panRef.current = pan
+  zoomRef.current = zoom
+  nodesRef.current = workflow.nodes
+
+  const fitView = () => {
+    const el = viewportRef.current
+    const nodes = nodesRef.current
+    if (!nodes.length) {
+      setZoom(0.85)
+      setPan({ x: 40, y: 40 })
+      return
+    }
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const n of nodes) {
+      const h = getNodeHeightEstimate(n)
+      if (n.x < minX) minX = n.x
+      if (n.y < minY) minY = n.y
+      if (n.x + NODE_WIDTH > maxX) maxX = n.x + NODE_WIDTH
+      if (n.y + h > maxY) maxY = n.y + h
+    }
+    if (!el) {
+      setZoom(0.85)
+      setPan({ x: 40 - minX * 0.85, y: 40 - minY * 0.85 })
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    const pad = 64
+    const contentW = Math.max(240, maxX - minX)
+    const contentH = Math.max(180, maxY - minY)
+    const nextZoom = Math.min(
+      1.0,
+      Math.max(0.45, Math.min((rect.width - pad * 2) / contentW, (rect.height - pad * 2) / contentH))
+    )
+    const roundedZoom = Number(nextZoom.toFixed(2))
+    const nextPanX = Math.round((rect.width - contentW * roundedZoom) / 2 - minX * roundedZoom)
+    const nextPanY = Math.round((rect.height - contentH * roundedZoom) / 2 - minY * roundedZoom)
+    setZoom(roundedZoom)
+    setPan({ x: nextPanX, y: nextPanY })
+  }
+
+  useEffect(() => {
+    setSelectedNodeId(workflow.nodes[0]?.id || null)
+    const timer = window.setTimeout(() => fitView(), 20)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workflow.id])
+
+  // Smooth mouse-wheel panning & Ctrl/Cmd+wheel (or trackpad pinch) zooming around cursor
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      if (e.ctrlKey || e.metaKey) {
+        const rect = el.getBoundingClientRect()
+        const cursorX = e.clientX - rect.left
+        const cursorY = e.clientY - rect.top
+        const oldZoom = zoomRef.current
+        const factor = e.deltaY < 0 ? 1.08 : 0.92
+        const nextZoom = Math.min(1.6, Math.max(0.35, Number((oldZoom * factor).toFixed(3))))
+        const oldPan = panRef.current
+        const worldX = (cursorX - oldPan.x) / oldZoom
+        const worldY = (cursorY - oldPan.y) / oldZoom
+        setZoom(nextZoom)
+        setPan({
+          x: Math.round(cursorX - worldX * nextZoom),
+          y: Math.round(cursorY - worldY * nextZoom),
+        })
+      } else if (e.shiftKey) {
+        const delta = e.deltaY || e.deltaX
+        setPan((prev) => ({ x: Math.round(prev.x - delta), y: prev.y }))
+      } else {
+        setPan((prev) => ({
+          x: Math.round(prev.x - e.deltaX),
+          y: Math.round(prev.y - e.deltaY),
+        }))
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [isFullscreen])
 
   useEffect(() => {
     if (!isFullscreen || !onToggleFullscreen) return
@@ -196,15 +293,31 @@ export default function AiWorkflowCanvas({
   const selectedNode = workflow.nodes.find((n) => n.id === selectedNodeId) || null
   const visitedSet = useMemo(() => new Set(visitedNodeIds), [visitedNodeIds])
 
-  const canvasBounds = useMemo(() => {
-    let maxX = isFullscreen ? 1600 : 1100
-    let maxY = isFullscreen ? 900 : 680
-    for (const n of workflow.nodes) {
-      if (n.x + NODE_WIDTH + 220 > maxX) maxX = n.x + NODE_WIDTH + 220
-      if (n.y + 280 > maxY) maxY = n.y + 280
+  const svgBox = useMemo(() => {
+    const pad = 600
+    if (!workflow.nodes.length) {
+      return { minX: -pad, minY: -pad, width: 2200, height: 1600 }
     }
-    return { width: maxX, height: maxY }
-  }, [workflow.nodes, isFullscreen])
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const n of workflow.nodes) {
+      const h = getNodeHeightEstimate(n)
+      if (n.x < minX) minX = n.x
+      if (n.y < minY) minY = n.y
+      if (n.x + NODE_WIDTH > maxX) maxX = n.x + NODE_WIDTH
+      if (n.y + h > maxY) maxY = n.y + h
+    }
+    const bx = Math.floor(minX - pad)
+    const by = Math.floor(minY - pad)
+    return {
+      minX: bx,
+      minY: by,
+      width: Math.max(1200, Math.ceil(maxX + pad - bx)),
+      height: Math.max(900, Math.ceil(maxY + pad - by)),
+    }
+  }, [workflow.nodes])
 
   const updateNode = (nodeId: string, updater: (node: WorkflowNode) => WorkflowNode) => {
     onChange({
@@ -215,9 +328,10 @@ export default function AiWorkflowCanvas({
 
   const addNode = (type: WorkflowNodeType) => {
     const id = `${type}_${Date.now().toString(36)}`
-    const scrollX = canvasScrollRefEl ? Math.round(canvasScrollRefEl.scrollLeft / zoom) : 100
-    const scrollY = canvasScrollRefEl ? Math.round(canvasScrollRefEl.scrollTop / zoom) : 80
+    const rect = viewportRef.current?.getBoundingClientRect()
     const offset = (workflow.nodes.length % 5) * 28
+    const centerX = rect ? (rect.width / 2 - pan.x) / zoom - NODE_WIDTH / 2 : 240
+    const centerY = rect ? (rect.height / 2 - pan.y) / zoom - 60 : 180
     const defaults: WorkflowNode['data'] =
       type === 'message_buttons'
         ? {
@@ -313,8 +427,8 @@ export default function AiWorkflowCanvas({
       id,
       type,
       title: WORKFLOW_NODE_META[type].label,
-      x: Math.max(40, scrollX + 120 + offset),
-      y: Math.max(40, scrollY + 120 + offset),
+      x: Math.round(centerX + offset),
+      y: Math.round(centerY + offset),
       data: defaults,
     }
     onChange({
@@ -355,19 +469,60 @@ export default function AiWorkflowCanvas({
     })
   }
 
-  const handleCanvasPointerMove = (e: React.PointerEvent) => {
-    if (!dragging) return
-    const dx = (e.clientX - dragging.startX) / zoom
-    const dy = (e.clientY - dragging.startY) / zoom
-    updateNode(dragging.nodeId, (n) => ({
-      ...n,
-      x: Math.max(20, Math.round(dragging.origX + dx)),
-      y: Math.max(20, Math.round(dragging.origY + dy)),
-    }))
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 0 && e.target !== e.currentTarget) return
+    if (e.button !== 0 && e.button !== 1) return
+    if (e.button === 1) e.preventDefault()
+    didPanRef.current = false
+    setPanning({
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: pan.x,
+      origPanY: pan.y,
+    })
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // ignore if capture unsupported
+    }
   }
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragging) {
+      const dx = (e.clientX - dragging.startX) / zoom
+      const dy = (e.clientY - dragging.startY) / zoom
+      updateNode(dragging.nodeId, (n) => ({
+        ...n,
+        x: Math.round(dragging.origX + dx),
+        y: Math.round(dragging.origY + dy),
+      }))
+      return
+    }
+    if (panning) {
+      const dx = e.clientX - panning.startX
+      const dy = e.clientY - panning.startY
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        didPanRef.current = true
+      }
+      setPan({
+        x: Math.round(panning.origPanX + dx),
+        y: Math.round(panning.origPanY + dy),
+      })
+    }
+  }
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragging) setDragging(null)
+    if (panning) {
+      setPanning(null)
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        }
+      } catch {
+        // ignore
+      }
+    }
   }
 
   const insertVariableIntoMessage = (varName: string) => {
@@ -474,7 +629,7 @@ export default function AiWorkflowCanvas({
             )}
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.1).toFixed(2))))}
               className="p-1.5 rounded-lg bg-[#090B12] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
               title="Zoom out"
             >
@@ -485,11 +640,19 @@ export default function AiWorkflowCanvas({
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 rounded-lg bg-[#090B12] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
               title="Zoom in"
             >
               <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={fitView}
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-[#090B12] hover:bg-white/[0.08] border border-white/10 text-slate-300 hover:text-white text-[10px] font-bold cursor-pointer"
+              title="Fit all nodes in view"
+            >
+              <LocateFixed className="w-3.5 h-3.5" /> Fit
             </button>
             {onToggleFullscreen && (
               <button
@@ -512,45 +675,53 @@ export default function AiWorkflowCanvas({
           </div>
         </div>
 
-        {/* Scrollable Dotted Canvas */}
+        {/* Infinite Pan & Zoom Dotted Canvas */}
         <div
-          ref={setCanvasScrollRefEl}
-          className="flex-1 overflow-auto relative [scrollbar-width:thin]"
+          ref={viewportRef}
+          className={`flex-1 overflow-hidden relative select-none touch-none ${
+            panning ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
           style={{
-            backgroundImage: 'radial-gradient(rgba(148,163,184,0.22) 1px, transparent 1px)',
-            backgroundSize: '20px 20px',
+            backgroundImage: 'radial-gradient(rgba(148,163,184,0.24) 1px, transparent 1px)',
+            backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
+            backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
+          onPointerDown={handleCanvasPointerDown}
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
-          onPointerLeave={handleCanvasPointerUp}
+          onPointerCancel={handleCanvasPointerUp}
           onClick={() => {
+            if (didPanRef.current) {
+              didPanRef.current = false
+              return
+            }
             if (connecting) setConnecting(null)
           }}
         >
           <div
             style={{
-              width: `${canvasBounds.width * zoom}px`,
-              height: `${canvasBounds.height * zoom}px`,
-              position: 'relative',
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: '0 0',
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: 0,
+              height: 0,
             }}
           >
-            <div
+            {/* Unclipped Curved SVG Edges */}
+            <svg
+              width={svgBox.width}
+              height={svgBox.height}
+              viewBox={`${svgBox.minX} ${svgBox.minY} ${svgBox.width} ${svgBox.height}`}
               style={{
-                width: `${canvasBounds.width}px`,
-                height: `${canvasBounds.height}px`,
-                transform: `scale(${zoom})`,
-                transformOrigin: 'top left',
                 position: 'absolute',
-                top: 0,
-                left: 0,
+                left: svgBox.minX,
+                top: svgBox.minY,
+                overflow: 'visible',
               }}
+              className="pointer-events-none"
             >
-              {/* Curved SVG Edges */}
-              <svg
-                width={canvasBounds.width}
-                height={canvasBounds.height}
-                className="absolute inset-0 pointer-events-none"
-              >
                 {workflow.edges.map((edge) => {
                   const src = workflow.nodes.find((n) => n.id === edge.source)
                   const dst = workflow.nodes.find((n) => n.id === edge.target)
@@ -806,7 +977,9 @@ export default function AiWorkflowCanvas({
                   </div>
                 )
               })}
-            </div>
+          </div>
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-[#090B12]/80 border border-white/10 text-[10px] font-semibold text-slate-400 backdrop-blur-sm">
+            Drag canvas to pan · Scroll to move · Ctrl+Scroll to zoom
           </div>
         </div>
       </div>
