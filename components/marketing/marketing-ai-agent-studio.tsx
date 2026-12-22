@@ -29,16 +29,36 @@ import {
   KeyRound,
   AlertTriangle,
   LayoutGrid,
+  Shield,
+  Globe,
+  FileText,
+  Table2,
+  AlignLeft,
+  ShoppingBag,
+  RefreshCw,
+  Upload,
+  ChevronDown,
+  Eye,
+  AlertCircle,
+  Headphones,
+  Layers,
+  Map,
 } from 'lucide-react'
 import type { getRolePermissions } from '@/lib/marketing-config'
 import AiWorkflowCanvas from '@/components/marketing/ai-workflow-canvas'
 import {
+  DEFAULT_GUARDRAILS,
   DEFAULT_SYSTEM_TOOLS,
+  GLOBAL_TOOL_CATALOG,
   PUBLISH_CHANNEL_META,
   SYSTEM_VARIABLES,
   WORKFLOW_TEMPLATES,
   type AiAgentProjectRecord,
   type GlobalCustomTool,
+  type GlobalToolProvider,
+  type KnowledgeRefreshMode,
+  type KnowledgeSourceItem,
+  type KnowledgeSourceType,
   type ProjectObjective,
   type ProjectType,
   type PublishChannelId,
@@ -124,13 +144,29 @@ export default function MarketingAiAgentStudio({
   // Channels & Webhooks selection
   const [selectedWebhookChannel, setSelectedWebhookChannel] = useState<PublishChannelId>('whatsapp')
 
-  // Forms inside Knowledge / Variables / Tools
+  // Forms inside Knowledge / Variables / Tools / Guardrails / Fullscreen
+  const [newGuardrailText, setNewGuardrailText] = useState('')
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false)
+
+  const [kbMenuOpen, setKbMenuOpen] = useState(false)
+  const [kbAddType, setKbAddType] = useState<KnowledgeSourceType | null>(null)
+  const [kbFormName, setKbFormName] = useState('')
+  const [kbFormUrl, setKbFormUrl] = useState('')
+  const [kbFormText, setKbFormText] = useState('')
+  const [kbFormToken, setKbFormToken] = useState('')
+  const [kbFormRefresh, setKbFormRefresh] = useState<KnowledgeRefreshMode>('live_on_demand')
+  const [kbFormFile, setKbFormFile] = useState<File | null>(null)
+  const [kbSubmitting, setKbSubmitting] = useState(false)
+  const [kbSyncingId, setKbSyncingId] = useState<string | null>(null)
+  const [kbPreviewId, setKbPreviewId] = useState<string | null>(null)
+
+  const [selectedToolChip, setSelectedToolChip] = useState<GlobalToolProvider | null>(null)
   const [faqQ, setFaqQ] = useState('')
   const [faqA, setFaqA] = useState('')
   const [varNameInput, setVarNameInput] = useState('')
   const [varDescInput, setVarDescInput] = useState('')
   const [toolName, setToolName] = useState('')
-  const [toolKind, setToolKind] = useState<'api' | 'function' | 'mcp'>('api')
+  const [toolKind, setToolKind] = useState<'api' | 'function' | 'mcp' | 'integration'>('api')
   const [toolEndpoint, setToolEndpoint] = useState('')
   const [toolDesc, setToolDesc] = useState('')
   const [newRuleText, setNewRuleText] = useState('')
@@ -311,6 +347,107 @@ export default function MarketingAiAgentStudio({
       toast.success(`Deleted "${name}".`)
     } catch {
       toast.error('Network error deleting project.')
+    }
+  }
+
+  const openKbAddModal = (type: KnowledgeSourceType) => {
+    setKbMenuOpen(false)
+    setKbAddType(type)
+    setKbFormName('')
+    setKbFormUrl('')
+    setKbFormText('')
+    setKbFormToken('')
+    setKbFormFile(null)
+    setKbFormRefresh(
+      type === 'plain_text' || type === 'doc' || type === 'table' ? 'manual' : 'live_on_demand'
+    )
+  }
+
+  const handleSubmitKbSource = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!activeProject || !kbAddType || kbSubmitting) return
+    setKbSubmitting(true)
+    try {
+      let res: Response
+      if (kbAddType === 'doc' || kbAddType === 'table') {
+        if (!kbFormFile) {
+          toast.error('Please choose a file to upload.')
+          setKbSubmitting(false)
+          return
+        }
+        const fd = new FormData()
+        fd.append('organization_slug', organizationSlug)
+        fd.append('type', kbAddType)
+        fd.append('name', kbFormName.trim())
+        fd.append('file', kbFormFile)
+        res = await fetch(
+          `/api/marketing/ai/projects/${encodeURIComponent(activeProject.id)}/knowledge`,
+          { method: 'POST', body: fd }
+        )
+      } else {
+        res = await fetch(
+          `/api/marketing/ai/projects/${encodeURIComponent(activeProject.id)}/knowledge`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              organization_slug: organizationSlug,
+              type: kbAddType,
+              name: kbFormName.trim(),
+              url: kbFormUrl.trim(),
+              shopifyDomain: kbFormUrl.trim(),
+              subdomain: kbFormUrl.trim(),
+              storefrontToken: kbFormToken.trim(),
+              content: kbFormText,
+              refreshMode: kbFormRefresh,
+            }),
+          }
+        )
+      }
+      const json = await res.json()
+      if (!res.ok || !json.project) {
+        toast.error(json.error || 'Could not add data source.')
+        return
+      }
+      setActiveProject(json.project)
+      setProjects((prev) => prev.map((p) => (p.id === json.project.id ? json.project : p)))
+      setKbAddType(null)
+      toast.success(`Added "${json.source?.name || 'data source'}" to Knowledge Base!`)
+    } catch {
+      toast.error('Network error adding knowledge source.')
+    } finally {
+      setKbSubmitting(false)
+    }
+  }
+
+  const handleResyncKbSource = async (sourceId: string) => {
+    if (!activeProject || kbSyncingId) return
+    setKbSyncingId(sourceId)
+    try {
+      const res = await fetch(
+        `/api/marketing/ai/projects/${encodeURIComponent(activeProject.id)}/knowledge`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organization_slug: organizationSlug,
+            action: 'resync',
+            sourceId,
+          }),
+        }
+      )
+      const json = await res.json()
+      if (!res.ok || !json.project) {
+        toast.error(json.error || 'Could not re-sync source.')
+        return
+      }
+      setActiveProject(json.project)
+      setProjects((prev) => prev.map((p) => (p.id === json.project.id ? json.project : p)))
+      toast.success('Synced fresh data!')
+    } catch {
+      toast.error('Network error syncing source.')
+    } finally {
+      setKbSyncingId(null)
     }
   }
 
@@ -971,6 +1108,102 @@ export default function MarketingAiAgentStudio({
                       <span>Default guidelines</span>
                     </label>
                   </div>
+
+                  {/* GUARDRAILS SECTION */}
+                  <div className="pt-4 border-t border-white/[0.08] space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-[#C9A66B]" />
+                      <label className="text-sm font-black text-white">Guardrails</label>
+                    </div>
+                    <p className="text-xs text-slate-400">
+                      Strict safety rules your AI agent must always follow on every channel.
+                    </p>
+                    <div className="space-y-2">
+                      {(
+                        activeProject.agent_config.globalPrompt.guardrails ?? DEFAULT_GUARDRAILS
+                      ).map((rule, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="text-sm text-[#C9A66B] font-bold">•</span>
+                          <input
+                            type="text"
+                            value={rule}
+                            onChange={(e) => {
+                              const currentList = [
+                                ...(activeProject.agent_config.globalPrompt.guardrails ??
+                                  DEFAULT_GUARDRAILS),
+                              ]
+                              currentList[idx] = e.target.value
+                              setActiveProject({
+                                ...activeProject,
+                                agent_config: {
+                                  ...activeProject.agent_config,
+                                  globalPrompt: {
+                                    ...activeProject.agent_config.globalPrompt,
+                                    guardrails: currentList,
+                                  },
+                                },
+                              })
+                            }}
+                            className="flex-1 h-9 px-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const currentList =
+                                activeProject.agent_config.globalPrompt.guardrails ??
+                                DEFAULT_GUARDRAILS
+                              setActiveProject({
+                                ...activeProject,
+                                agent_config: {
+                                  ...activeProject.agent_config,
+                                  globalPrompt: {
+                                    ...activeProject.agent_config.globalPrompt,
+                                    guardrails: currentList.filter((_, i) => i !== idx),
+                                  },
+                                },
+                              })
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-red-300 cursor-pointer"
+                            title="Remove guardrail"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={newGuardrailText}
+                        onChange={(e) => setNewGuardrailText(e.target.value)}
+                        placeholder="Add a guardrail rule (e.g. Never offer discounts over 10%)..."
+                        className="flex-1 h-9 px-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white focus:outline-none focus:border-[#C9A66B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!newGuardrailText.trim()) return
+                          const currentList =
+                            activeProject.agent_config.globalPrompt.guardrails ??
+                            DEFAULT_GUARDRAILS
+                          setActiveProject({
+                            ...activeProject,
+                            agent_config: {
+                              ...activeProject.agent_config,
+                              globalPrompt: {
+                                ...activeProject.agent_config.globalPrompt,
+                                guardrails: [...currentList, newGuardrailText.trim()],
+                              },
+                            },
+                          })
+                          setNewGuardrailText('')
+                        }}
+                        className="inline-flex items-center gap-1 px-3 h-9 rounded-xl bg-[#C9A66B]/20 border border-[#C9A66B]/50 text-[#E5C687] text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Guardrail
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1193,6 +1426,37 @@ export default function MarketingAiAgentStudio({
                   workflow={activeWf}
                   variables={[...SYSTEM_VARIABLES, ...(activeProject.variables || [])]}
                   visitedNodeIds={simVisited}
+                  isFullscreen={canvasFullscreen}
+                  onToggleFullscreen={() => setCanvasFullscreen((v) => !v)}
+                  projectName={activeProject.name}
+                  workflows={activeProject.workflows}
+                  activeWorkflowId={activeWf.id}
+                  onSelectWorkflow={(id) => setActiveWorkflowId(id)}
+                  onAddWorkflow={() => {
+                    const wfId = `wf_${Date.now().toString(36)}`
+                    const nextWf: WorkflowDefinition = {
+                      id: wfId,
+                      name: `Workflow ${activeProject.workflows.length + 1}`,
+                      triggerDescription: 'Custom workflow',
+                      nodes: [
+                        { id: 'start', type: 'start', title: 'Start', x: 100, y: 160, data: {} },
+                      ],
+                      edges: [],
+                    }
+                    setActiveProject({
+                      ...activeProject,
+                      workflows: [...activeProject.workflows, nextWf],
+                    })
+                    setActiveWorkflowId(wfId)
+                  }}
+                  onSave={() => handleSaveProject()}
+                  onRun={() => setRunOpen(true)}
+                  onPublish={() => {
+                    setPublishSelection(activeProject.published_channels || [])
+                    setPublishModalOpen(true)
+                  }}
+                  saving={saving}
+                  canEdit={canEdit}
                   onChange={(nextWf) =>
                     setActiveProject({
                       ...activeProject,
@@ -1206,56 +1470,318 @@ export default function MarketingAiAgentStudio({
             </div>
           )}
 
-          {/* 3. TOOLS (System Tools + Global Tools) */}
+          {/* 3. TOOLS (Voiceflow-style Global Tools chips + System Tools toggles) */}
           {section === 'tools' && (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 space-y-3">
-                <h3 className="text-sm font-black text-white">System Tools</h3>
-                {(
-                  [
-                    { key: 'createCrmLead', label: 'Save Leads to CRM (Nurture / Hot Lead)' },
-                    { key: 'draftPreCallNotes', label: 'AI Pre-Call Prep Notes before consultations' },
-                    { key: 'roundRobinAssign', label: 'Round-Robin Sales Rep Assignment' },
-                    { key: 'autoLabelChats', label: 'Auto-Label Chats (keeps AI Bot active)' },
-                    { key: 'sendReminderPrefButtons', label: 'WhatsApp Reminder-Choice Buttons' },
-                    { key: 'trackedLinks', label: 'Tracked Attribution Links (/go/whatsapp/...)' },
-                  ] as const
-                ).map((item) => (
-                  <label
-                    key={item.key}
-                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#090B12] border border-white/[0.08] cursor-pointer text-xs font-semibold text-white"
+              {/* GLOBAL TOOLS */}
+              <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-black text-white">Global tools</h3>
+                    <p className="text-[11px] text-slate-400">
+                      Connect APIs, Functions, MCP servers, or third-party apps your workflows can call.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedToolChip('api')
+                      setToolKind('api')
+                      setToolName('')
+                      setToolEndpoint('')
+                      setToolDesc('')
+                    }}
+                    className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white cursor-pointer"
+                    title="Add global tool"
                   >
-                    <span>{item.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={
-                        activeProject.tools_config?.systemTools?.[item.key] ??
-                        DEFAULT_SYSTEM_TOOLS[item.key]
-                      }
-                      onChange={(e) =>
-                        setActiveProject({
-                          ...activeProject,
-                          tools_config: {
-                            ...activeProject.tools_config,
-                            systemTools: {
-                              ...DEFAULT_SYSTEM_TOOLS,
-                              ...activeProject.tools_config?.systemTools,
-                              [item.key]: e.target.checked,
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* 13-Chip Catalog matching Voiceflow screenshot */}
+                <div className="flex flex-wrap gap-2">
+                  {GLOBAL_TOOL_CATALOG.map((chip) => {
+                    const isConfigured = (activeProject.tools_config?.globalTools || []).some(
+                      (t) => t.provider === chip.id || (t.kind === chip.id && chip.category === 'core')
+                    )
+                    const isSelected = selectedToolChip === chip.id
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedToolChip(chip.id)
+                          setToolKind(chip.kind)
+                          setToolName(chip.category === 'integration' ? chip.label : '')
+                          setToolEndpoint('')
+                          setToolDesc(chip.description)
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#C9A66B]/20 border-[#C9A66B] text-[#E5C687]'
+                            : isConfigured
+                              ? 'bg-emerald-500/10 border-emerald-400/45 text-emerald-200'
+                              : 'bg-[#090B12] border-white/10 text-slate-200 hover:border-white/25 hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        {isConfigured && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        )}
+                        <span>{chip.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Active tool configuration box */}
+                {selectedToolChip && (() => {
+                  const meta = GLOBAL_TOOL_CATALOG.find((c) => c.id === selectedToolChip)
+                  if (!meta) return null
+                  return (
+                    <div className="p-3.5 rounded-xl bg-[#090B12] border border-[#C9A66B]/40 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-black text-[#E5C687]">
+                          Configure {meta.label}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedToolChip(null)}
+                          className="text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-400">{meta.description}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={toolName}
+                          onChange={(e) => setToolName(e.target.value)}
+                          placeholder={`${meta.label} tool name`}
+                          className="h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
+                        />
+                        <input
+                          type="text"
+                          value={toolEndpoint}
+                          onChange={(e) => setToolEndpoint(e.target.value)}
+                          placeholder={meta.placeholderEndpoint}
+                          className="h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={toolDesc}
+                        onChange={(e) => setToolDesc(e.target.value)}
+                        placeholder="What should this tool do?"
+                        className="w-full h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const finalName = toolName.trim() || meta.label
+                          const item: GlobalCustomTool = {
+                            id: `tool_${Date.now().toString(36)}`,
+                            kind: meta.kind,
+                            provider: meta.id,
+                            name: finalName,
+                            description: toolDesc.trim() || meta.description,
+                            endpoint: toolEndpoint.trim(),
+                            method: 'POST',
+                            enabled: true,
+                          }
+                          setActiveProject({
+                            ...activeProject,
+                            tools_config: {
+                              ...activeProject.tools_config,
+                              globalTools: [...(activeProject.tools_config?.globalTools || []), item],
                             },
-                          },
-                        })
-                      }
-                      className="accent-[#C9A66B] w-4 h-4"
-                    />
-                  </label>
-                ))}
+                          })
+                          setSelectedToolChip(null)
+                          setToolName('')
+                          setToolEndpoint('')
+                          setToolDesc('')
+                          toast.success(`Added ${finalName} — remember to Save!`)
+                        }}
+                        className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-[#C9A66B] text-[#090B12] text-xs font-black cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add {meta.label}
+                      </button>
+                    </div>
+                  )
+                })()}
+
+                {/* Saved Global Tools List */}
+                {(activeProject.tools_config?.globalTools || []).length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-white/[0.07]">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Connected Global Tools
+                    </p>
+                    {(activeProject.tools_config?.globalTools || []).map((t) => (
+                      <div
+                        key={t.id}
+                        className="p-3 rounded-xl bg-[#090B12] border border-white/10 flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                            <span className="uppercase text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
+                              {t.provider || t.kind}
+                            </span>
+                            <span>{t.name}</span>
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {t.endpoint || t.description}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveProject({
+                              ...activeProject,
+                              tools_config: {
+                                ...activeProject.tools_config,
+                                globalTools: activeProject.tools_config.globalTools.filter(
+                                  (x) => x.id !== t.id
+                                ),
+                              },
+                            })
+                          }
+                          className="p-1 text-slate-500 hover:text-red-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* SYSTEM TOOLS */}
+              <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 space-y-4">
+                <div className="space-y-2.5">
+                  <h3 className="text-sm font-black text-white">System tools</h3>
+                  {(
+                    [
+                      { key: 'knowledgeBase', label: 'Knowledge base' },
+                      { key: 'buttons', label: 'Buttons' },
+                      { key: 'cards', label: 'Cards' },
+                      { key: 'carousels', label: 'Carousels' },
+                      { key: 'webSearch', label: 'Web search' },
+                      { key: 'endConversation', label: 'End' },
+                    ] as const
+                  ).map((item) => {
+                    const isChecked =
+                      activeProject.tools_config?.systemTools?.[item.key] ??
+                      DEFAULT_SYSTEM_TOOLS[item.key]
+                    const kbEmptyWarn =
+                      item.key === 'knowledgeBase' &&
+                      isChecked &&
+                      (activeProject.knowledge_base?.sources?.length || 0) === 0 &&
+                      !activeProject.knowledge_base?.useFrontEndFaqs &&
+                      (activeProject.knowledge_base?.customFaqs?.length || 0) === 0
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#090B12] border border-white/[0.08]"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white">{item.label}</span>
+                          {kbEmptyWarn && (
+                            <span
+                              title="Add a Knowledge Base data source or FAQ so the AI has accurate company info."
+                              className="text-red-400"
+                            >
+                              <AlertCircle className="w-4 h-4" />
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(isChecked)}
+                          onClick={() =>
+                            setActiveProject({
+                              ...activeProject,
+                              tools_config: {
+                                ...activeProject.tools_config,
+                                systemTools: {
+                                  ...DEFAULT_SYSTEM_TOOLS,
+                                  ...activeProject.tools_config?.systemTools,
+                                  [item.key]: !isChecked,
+                                },
+                              },
+                            })
+                          }
+                          className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer relative ${
+                            isChecked ? 'bg-blue-500' : 'bg-slate-700'
+                          }`}
+                          style={{ height: '22px' }}
+                        >
+                          <span
+                            className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                              isChecked ? 'translate-x-[18px]' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* Cillah CRM & Booking System Tools */}
+                <div className="pt-3 border-t border-white/[0.08] space-y-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#C9A66B]">
+                    Cillah CRM &amp; Booking Tools
+                  </p>
+                  {(
+                    [
+                      { key: 'createCrmLead', label: 'Save Leads to CRM (Nurture / Hot Lead)' },
+                      { key: 'draftPreCallNotes', label: 'AI Pre-Call Prep Notes' },
+                      { key: 'roundRobinAssign', label: 'Round-Robin Sales Rep Assignment' },
+                      { key: 'autoLabelChats', label: 'Auto-Label Chats (keeps AI active)' },
+                      { key: 'sendReminderPrefButtons', label: 'WhatsApp Reminder-Choice Buttons' },
+                      { key: 'trackedLinks', label: 'Tracked Attribution Links (/go/...)' },
+                    ] as const
+                  ).map((item) => {
+                    const isChecked =
+                      activeProject.tools_config?.systemTools?.[item.key] ??
+                      DEFAULT_SYSTEM_TOOLS[item.key]
+                    return (
+                      <label
+                        key={item.key}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-[#090B12] border border-white/[0.07] cursor-pointer text-xs font-semibold text-slate-200"
+                      >
+                        <span>{item.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(isChecked)}
+                          onChange={(e) =>
+                            setActiveProject({
+                              ...activeProject,
+                              tools_config: {
+                                ...activeProject.tools_config,
+                                systemTools: {
+                                  ...DEFAULT_SYSTEM_TOOLS,
+                                  ...activeProject.tools_config?.systemTools,
+                                  [item.key]: e.target.checked,
+                                },
+                              },
+                            })
+                          }
+                          className="accent-[#C9A66B] w-4 h-4"
+                        />
+                      </label>
+                    )
+                  })}
+                </div>
 
                 <div className="pt-2 border-t border-white/[0.07] space-y-2">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Sales Rep Round-Robin Queue
                   </p>
                   {salesReps.length === 0 ? (
-                    <p className="text-xs text-slate-500">Defaults to Atulah until more reps are added.</p>
+                    <p className="text-xs text-slate-500">
+                      Defaults to Atulah until more reps are added.
+                    </p>
                   ) : (
                     salesReps.map((r, i) => (
                       <div
@@ -1278,206 +1804,504 @@ export default function MarketingAiAgentStudio({
                   )}
                 </div>
               </div>
-
-              <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 space-y-3">
-                <h3 className="text-sm font-black text-white">Global Tools (API / Function / MCP)</h3>
-                {(activeProject.tools_config?.globalTools || []).map((t) => (
-                  <div
-                    key={t.id}
-                    className="p-3 rounded-xl bg-[#090B12] border border-white/10 flex items-start justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white">
-                        <span className="uppercase text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 mr-1.5">
-                          {t.kind}
-                        </span>
-                        {t.name}
-                      </p>
-                      <p className="text-[11px] text-slate-400 truncate mt-0.5">{t.endpoint || t.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActiveProject({
-                          ...activeProject,
-                          tools_config: {
-                            ...activeProject.tools_config,
-                            globalTools: activeProject.tools_config.globalTools.filter(
-                              (x) => x.id !== t.id
-                            ),
-                          },
-                        })
-                      }
-                      className="p-1 text-slate-500 hover:text-red-300 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-
-                <div className="p-3 rounded-xl bg-[#090B12] border border-white/10 space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      value={toolName}
-                      onChange={(e) => setToolName(e.target.value)}
-                      placeholder="Tool name"
-                      className="h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                    />
-                    <select
-                      value={toolKind}
-                      onChange={(e) => setToolKind(e.target.value as any)}
-                      className="h-8 px-2 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                    >
-                      <option value="api">API</option>
-                      <option value="function">Function</option>
-                      <option value="mcp">MCP</option>
-                    </select>
-                  </div>
-                  <input
-                    type="text"
-                    value={toolEndpoint}
-                    onChange={(e) => setToolEndpoint(e.target.value)}
-                    placeholder="Endpoint URL (optional)"
-                    className="w-full h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={toolDesc}
-                    onChange={(e) => setToolDesc(e.target.value)}
-                    placeholder="What does this tool do?"
-                    className="w-full h-8 px-2.5 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!toolName.trim()) return
-                      const item: GlobalCustomTool = {
-                        id: `tool_${Date.now().toString(36)}`,
-                        kind: toolKind,
-                        name: toolName.trim(),
-                        description: toolDesc.trim(),
-                        endpoint: toolEndpoint.trim(),
-                        method: 'POST',
-                        enabled: true,
-                      }
-                      setActiveProject({
-                        ...activeProject,
-                        tools_config: {
-                          ...activeProject.tools_config,
-                          globalTools: [...(activeProject.tools_config?.globalTools || []), item],
-                        },
-                      })
-                      setToolName('')
-                      setToolEndpoint('')
-                      setToolDesc('')
-                    }}
-                    className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-[#C9A66B]/20 border border-[#C9A66B]/50 text-[#E5C687] text-xs font-bold cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Global Tool
-                  </button>
-                </div>
-              </div>
             </div>
           )}
 
-          {/* 4. KNOWLEDGE BASE */}
-          {section === 'knowledge' && (
-            <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
-                <div>
-                  <h3 className="text-sm font-black text-white">Knowledge Base</h3>
-                  <p className="text-xs text-slate-400">
-                    Public FAQs only — never internal admin or private CRM data.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(activeProject.knowledge_base?.useFrontEndFaqs)}
-                    onChange={(e) =>
-                      setActiveProject({
-                        ...activeProject,
-                        knowledge_base: {
-                          ...activeProject.knowledge_base,
-                          useFrontEndFaqs: e.target.checked,
-                        },
-                      })
-                    }
-                    className="accent-[#C9A66B]"
-                  />
-                  <span>Use Front-End Website FAQs</span>
-                </label>
-              </div>
-              <div className="space-y-2">
-                {(activeProject.knowledge_base?.customFaqs || []).map((f) => (
-                  <div
-                    key={f.id}
-                    className="rounded-xl bg-[#090B12] border border-white/10 p-3 flex items-start justify-between gap-2"
-                  >
-                    <div>
-                      <p className="text-xs font-bold text-[#E5C687]">Q: {f.question}</p>
-                      <p className="text-xs text-slate-300 mt-1">A: {f.answer}</p>
+          {/* 4. KNOWLEDGE BASE (URLs, Sitemap, Docs, Tables, Plain Text, Shopify, Zendesk, Kustomer) */}
+          {section === 'knowledge' && (() => {
+            const kbSources: KnowledgeSourceItem[] = activeProject.knowledge_base?.sources || []
+            return (
+              <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-4 sm:p-5 space-y-5">
+                {/* Header + Add Data Source Dropdown */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-black text-white">Knowledge base</h3>
+                      <span className="px-2 py-0.5 rounded-full bg-white/[0.07] text-[10px] font-bold text-slate-300">
+                        {kbSources.length} source{kbSources.length === 1 ? '' : 's'}
+                      </span>
                     </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Train your agent on websites, documents, tables, plain text, or live Shopify stores.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 relative">
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => setKbMenuOpen((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add data source</span>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+
+                    {kbMenuOpen && (
+                      <div className="absolute right-0 top-11 z-40 w-64 rounded-2xl bg-[#0D1220] border border-white/15 shadow-2xl p-2 space-y-1">
+                        <p className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                          URLs
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('web_page')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Globe className="w-4 h-4 text-cyan-300" />
+                          <span>Web page(s)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('sitemap')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Map className="w-4 h-4 text-sky-300" />
+                          <span>Sitemap</span>
+                        </button>
+
+                        <p className="px-2.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-t border-white/[0.06]">
+                          Files
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('doc')}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <FileText className="w-4 h-4 text-amber-300" />
+                            <span>Docs</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-normal">
+                            pdf, txt, docx, md
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('table')}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-2.5">
+                            <Table2 className="w-4 h-4 text-emerald-300" />
+                            <span>Table</span>
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-normal">csv, xlsx</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('plain_text')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <AlignLeft className="w-4 h-4 text-slate-300" />
+                          <span>Plain text</span>
+                        </button>
+
+                        <p className="px-2.5 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-t border-white/[0.06]">
+                          Connect to
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('shopify')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-emerald-200 cursor-pointer"
+                        >
+                          <ShoppingBag className="w-4 h-4 text-emerald-400" />
+                          <span>Shopify</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('zendesk')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Headphones className="w-4 h-4 text-teal-300" />
+                          <span>Zendesk</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openKbAddModal('kustomer')}
+                          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/[0.07] text-left text-xs font-bold text-white cursor-pointer"
+                        >
+                          <Layers className="w-4 h-4 text-yellow-300" />
+                          <span>Kustomer</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Add Data Source Inline Form Card */}
+                {kbAddType && (
+                  <form
+                    onSubmit={handleSubmitKbSource}
+                    className="rounded-2xl bg-[#090B12] border border-blue-500/45 p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-black text-white uppercase tracking-wide">
+                        Add{' '}
+                        {kbAddType === 'web_page'
+                          ? 'Web Page URL'
+                          : kbAddType === 'sitemap'
+                            ? 'Website Sitemap'
+                            : kbAddType === 'doc'
+                              ? 'Document (PDF, TXT, DOCX, MD)'
+                              : kbAddType === 'table'
+                                ? 'Table (CSV, XLSX)'
+                                : kbAddType === 'plain_text'
+                                  ? 'Plain Text'
+                                  : kbAddType === 'shopify'
+                                    ? 'Shopify Store (Live Catalog)'
+                                    : kbAddType === 'zendesk'
+                                      ? 'Zendesk Help Center'
+                                      : 'Kustomer Knowledge Base'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setKbAddType(null)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={kbFormName}
+                      onChange={(e) => setKbFormName(e.target.value)}
+                      placeholder="Label / Name (optional — auto-detected from page or file)"
+                      className="w-full h-9 px-3 rounded-xl bg-[#0F1422] border border-white/10 text-xs text-white"
+                    />
+
+                    {(kbAddType === 'web_page' ||
+                      kbAddType === 'sitemap' ||
+                      kbAddType === 'shopify' ||
+                      kbAddType === 'zendesk' ||
+                      kbAddType === 'kustomer') && (
+                      <div className="space-y-2.5">
+                        <input
+                          type="text"
+                          required
+                          value={kbFormUrl}
+                          onChange={(e) => setKbFormUrl(e.target.value)}
+                          placeholder={
+                            kbAddType === 'shopify'
+                              ? 'yourstore.myshopify.com or store domain'
+                              : kbAddType === 'sitemap'
+                                ? 'https://yourwebsite.com/sitemap.xml'
+                                : kbAddType === 'zendesk'
+                                  ? 'yourcompany.zendesk.com'
+                                  : 'https://yourwebsite.com/about'
+                          }
+                          className="w-full h-9 px-3 rounded-xl bg-[#0F1422] border border-white/10 text-xs text-white"
+                        />
+                        {kbAddType === 'shopify' && (
+                          <input
+                            type="password"
+                            value={kbFormToken}
+                            onChange={(e) => setKbFormToken(e.target.value)}
+                            placeholder="Optional Storefront Access Token (only needed for private stores)"
+                            className="w-full h-9 px-3 rounded-xl bg-[#0F1422] border border-white/10 text-xs text-white"
+                          />
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-bold text-slate-400">
+                            Data Freshness:
+                          </span>
+                          {(
+                            [
+                              { id: 'live_on_demand', label: 'Live On-Demand' },
+                              { id: 'daily', label: 'Daily Auto-Sync' },
+                              { id: 'manual', label: 'Manual Only' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setKbFormRefresh(opt.id)}
+                              className={`px-2.5 h-7 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                kbFormRefresh === opt.id
+                                  ? 'bg-emerald-500/20 border-emerald-400/55 text-emerald-200'
+                                  : 'bg-[#0F1422] border-white/10 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          {kbAddType === 'shopify'
+                            ? 'Live On-Demand re-checks prices & stock automatically whenever a customer asks about a product (max 1-min cache).'
+                            : 'Live On-Demand checks freshness automatically before AI answers, so updated website details stay accurate.'}
+                        </p>
+                      </div>
+                    )}
+
+                    {kbAddType === 'plain_text' && (
+                      <textarea
+                        rows={5}
+                        required
+                        value={kbFormText}
+                        onChange={(e) => setKbFormText(e.target.value)}
+                        placeholder="Paste policies, pricing tables, service details, or internal guides (public customer-safe info)..."
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#0F1422] border border-white/10 text-xs text-white"
+                      />
+                    )}
+
+                    {(kbAddType === 'doc' || kbAddType === 'table') && (
+                      <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed border-white/15 hover:border-[#C9A66B]/60 bg-[#0F1422]/60 cursor-pointer">
+                        <Upload className="w-5 h-5 text-[#E5C687]" />
+                        <span className="text-xs font-bold text-white">
+                          {kbFormFile
+                            ? kbFormFile.name
+                            : kbAddType === 'table'
+                              ? 'Click to upload .csv or .xlsx (max 5 MB)'
+                              : 'Click to upload .pdf, .txt, .docx, or .md (max 5 MB)'}
+                        </span>
+                        <input
+                          type="file"
+                          className="hidden"
+                          accept={kbAddType === 'table' ? '.csv,.xlsx' : '.pdf,.txt,.docx,.md'}
+                          onChange={(e) => setKbFormFile(e.target.files?.[0] || null)}
+                        />
+                      </label>
+                    )}
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setKbAddType(null)}
+                        className="px-3.5 h-8 rounded-lg bg-white/[0.06] text-slate-300 text-xs font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={kbSubmitting}
+                        className="inline-flex items-center gap-1.5 px-4 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                      >
+                        {kbSubmitting ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Syncing...
+                          </>
+                        ) : (
+                          'Add & Sync Data'
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Connected Data Sources List */}
+                {kbSources.length === 0 ? (
+                  <div className="rounded-2xl bg-[#090B12] border border-dashed border-white/15 py-10 px-4 text-center space-y-2">
+                    <BookOpen className="w-7 h-7 text-slate-500 mx-auto" />
+                    <p className="text-sm font-bold text-white">No data sources yet</p>
+                    <p className="text-xs text-slate-400 max-w-md mx-auto">
+                      Click <strong className="text-white">+ Add data source</strong> above to scrape a website link, upload documents/tables, paste plain text, or connect a live Shopify store.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {kbSources.map((src) => {
+                      const canResync =
+                        src.type === 'web_page' ||
+                        src.type === 'sitemap' ||
+                        src.type === 'shopify' ||
+                        src.type === 'zendesk' ||
+                        src.type === 'kustomer'
+                      const isPreview = kbPreviewId === src.id
+                      return (
+                        <div
+                          key={src.id}
+                          className="rounded-xl bg-[#090B12] border border-white/10 p-3 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="uppercase text-[9px] font-black px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                                  {src.type.replace('_', ' ')}
+                                </span>
+                                <span className="text-xs font-bold text-white truncate">
+                                  {src.name}
+                                </span>
+                                <span
+                                  className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${
+                                    src.refreshMode === 'live_on_demand'
+                                      ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                                      : src.refreshMode === 'daily'
+                                        ? 'bg-blue-500/15 border-blue-400/40 text-blue-300'
+                                        : 'bg-slate-800 border-white/10 text-slate-400'
+                                  }`}
+                                >
+                                  {src.refreshMode === 'live_on_demand'
+                                    ? 'Live On-Demand'
+                                    : src.refreshMode === 'daily'
+                                      ? 'Daily Sync'
+                                      : 'Static'}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-400 mt-1 truncate">
+                                {src.url ? `${src.url} · ` : ''}
+                                {src.charCount.toLocaleString()} chars
+                                {src.itemCount && src.itemCount > 1
+                                  ? ` · ${src.itemCount} items`
+                                  : ''}
+                                {src.lastSyncedAt
+                                  ? ` · Synced ${new Date(src.lastSyncedAt).toLocaleString('en-US', {
+                                      month: 'short',
+                                      day: 'numeric',
+                                      hour: 'numeric',
+                                      minute: '2-digit',
+                                    })}`
+                                  : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setKbPreviewId(isPreview ? null : src.id)}
+                                className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[10px] font-bold text-slate-200 cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" /> {isPreview ? 'Hide' : 'Preview'}
+                              </button>
+                              {canResync && (
+                                <button
+                                  type="button"
+                                  disabled={kbSyncingId === src.id}
+                                  onClick={() => handleResyncKbSource(src.id)}
+                                  className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[10px] font-bold text-emerald-200 cursor-pointer disabled:opacity-50"
+                                >
+                                  <RefreshCw
+                                    className={`w-3 h-3 ${kbSyncingId === src.id ? 'animate-spin' : ''}`}
+                                  />
+                                  Sync
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveProject({
+                                    ...activeProject,
+                                    knowledge_base: {
+                                      ...activeProject.knowledge_base,
+                                      sources: kbSources.filter((x) => x.id !== src.id),
+                                    },
+                                  })
+                                }
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-red-300 cursor-pointer"
+                                title="Delete source (click Save to persist)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          {isPreview && (
+                            <pre className="mt-2 p-2.5 rounded-lg bg-[#0F1422] border border-white/[0.06] text-[10px] text-slate-300 whitespace-pre-wrap max-h-44 overflow-y-auto font-mono">
+                              {src.content.slice(0, 2200)}
+                              {src.content.length > 2200 ? '\n…(truncated preview)' : ''}
+                            </pre>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                {/* Front-End Website FAQs + Quick Q&A Pairs */}
+                <div className="pt-4 border-t border-white/[0.08] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-black text-white">Quick Q&amp;A FAQs</p>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activeProject.knowledge_base?.useFrontEndFaqs)}
+                        onChange={(e) =>
+                          setActiveProject({
+                            ...activeProject,
+                            knowledge_base: {
+                              ...activeProject.knowledge_base,
+                              useFrontEndFaqs: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#C9A66B]"
+                      />
+                      <span>Use Front-End Website FAQs</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-2">
+                    {(activeProject.knowledge_base?.customFaqs || []).map((f) => (
+                      <div
+                        key={f.id}
+                        className="rounded-xl bg-[#090B12] border border-white/10 p-3 flex items-start justify-between gap-2"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-[#E5C687]">Q: {f.question}</p>
+                          <p className="text-xs text-slate-300 mt-1">A: {f.answer}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveProject({
+                              ...activeProject,
+                              knowledge_base: {
+                                ...activeProject.knowledge_base,
+                                customFaqs: activeProject.knowledge_base.customFaqs.filter(
+                                  (x) => x.id !== f.id
+                                ),
+                              },
+                            })
+                          }
+                          className="p-1 text-slate-500 hover:text-red-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="rounded-xl bg-[#090B12] border border-white/10 p-3 space-y-2">
+                    <input
+                      type="text"
+                      value={faqQ}
+                      onChange={(e) => setFaqQ(e.target.value)}
+                      placeholder="Question..."
+                      className="w-full h-9 px-3 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
+                    />
+                    <textarea
+                      rows={2}
+                      value={faqA}
+                      onChange={(e) => setFaqA(e.target.value)}
+                      placeholder="Short plain-English answer..."
+                      className="w-full px-3 py-2 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!faqQ.trim() || !faqA.trim()) return
                         setActiveProject({
                           ...activeProject,
                           knowledge_base: {
                             ...activeProject.knowledge_base,
-                            customFaqs: activeProject.knowledge_base.customFaqs.filter(
-                              (x) => x.id !== f.id
-                            ),
+                            customFaqs: [
+                              ...(activeProject.knowledge_base?.customFaqs || []),
+                              {
+                                id: `faq_${Date.now().toString(36)}`,
+                                question: faqQ.trim(),
+                                answer: faqA.trim(),
+                              },
+                            ],
                           },
                         })
-                      }
-                      className="p-1 text-slate-500 hover:text-red-300 cursor-pointer"
+                        setFaqQ('')
+                        setFaqA('')
+                      }}
+                      className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-[#C9A66B]/20 border border-[#C9A66B]/50 text-[#E5C687] text-xs font-bold cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Plus className="w-3.5 h-3.5" /> Add FAQ
                     </button>
                   </div>
-                ))}
+                </div>
               </div>
-              <div className="rounded-xl bg-[#090B12] border border-white/10 p-3 space-y-2">
-                <input
-                  type="text"
-                  value={faqQ}
-                  onChange={(e) => setFaqQ(e.target.value)}
-                  placeholder="Question..."
-                  className="w-full h-9 px-3 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                />
-                <textarea
-                  rows={2}
-                  value={faqA}
-                  onChange={(e) => setFaqA(e.target.value)}
-                  placeholder="Short plain-English answer..."
-                  className="w-full px-3 py-2 rounded-lg bg-[#0F1422] border border-white/10 text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!faqQ.trim() || !faqA.trim()) return
-                    setActiveProject({
-                      ...activeProject,
-                      knowledge_base: {
-                        ...activeProject.knowledge_base,
-                        customFaqs: [
-                          ...(activeProject.knowledge_base?.customFaqs || []),
-                          { id: `faq_${Date.now().toString(36)}`, question: faqQ.trim(), answer: faqA.trim() },
-                        ],
-                      },
-                    })
-                    setFaqQ('')
-                    setFaqA('')
-                  }}
-                  className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-[#C9A66B]/20 border border-[#C9A66B]/50 text-[#E5C687] text-xs font-bold cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add FAQ
-                </button>
-              </div>
-            </div>
-          )}
+            )
+          })()}
 
           {/* 5. VARIABLES */}
           {section === 'variables' && (
@@ -1708,7 +2532,7 @@ export default function MarketingAiAgentStudio({
 
       {/* PUBLISH MODAL (Choose channels before going live!) */}
       {publishModalOpen && (
-        <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-3xl bg-[#0F1422] border border-emerald-500/40 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -1786,7 +2610,7 @@ export default function MarketingAiAgentStudio({
       {/* SLIDE-OVER ▶ RUN TEST SIMULATOR DRAWER */}
       {runOpen && (
         <div
-          className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex justify-end"
+          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex justify-end"
           onClick={() => setRunOpen(false)}
         >
           <div

@@ -87,7 +87,39 @@ export async function PUT(
       updatePayload.tools_config = body.tools_config
     }
     if (body.knowledge_base && typeof body.knowledge_base === 'object') {
-      updatePayload.knowledge_base = body.knowledge_base
+      const nextKb = { ...body.knowledge_base }
+      if (Array.isArray(nextKb.sources)) {
+        const { data: existingRow } = await db
+          .from('marketing_ai_projects')
+          .select('knowledge_base')
+          .eq('id', projectId)
+          .eq('organization_slug', orgSlug)
+          .maybeSingle()
+        const oldSources = Array.isArray(existingRow?.knowledge_base?.sources)
+          ? existingRow.knowledge_base.sources
+          : []
+        const tokenById = new Map<string, string>()
+        for (const s of oldSources) {
+          if (s?.id && s?.metadata?.storefrontToken) {
+            tokenById.set(String(s.id), String(s.metadata.storefrontToken))
+          }
+        }
+        nextKb.sources = nextKb.sources.map((s: any) => {
+          const prevTok = tokenById.get(String(s?.id || ''))
+          if (prevTok && (!s?.metadata?.storefrontToken)) {
+            return {
+              ...s,
+              metadata: {
+                ...(s?.metadata || {}),
+                storefrontToken: prevTok,
+                hasStorefrontToken: true,
+              },
+            }
+          }
+          return s
+        })
+      }
+      updatePayload.knowledge_base = nextKb
     }
     if (Array.isArray(body.variables)) updatePayload.variables = body.variables
 

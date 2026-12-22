@@ -8,11 +8,70 @@ export type WorkflowNodeType =
   | 'message_buttons'
   | 'capture_input'
   | 'ai_respond'
+  | 'crew'
   | 'condition'
+  | 'set_var'
+  | 'operator'
+  | 'code'
+  | 'sub_workflow'
   | 'crm_label'
   | 'send_link'
   | 'api_call'
+  | 'function_call'
+  | 'integration_action'
+  | 'mcp_call'
   | 'human_handoff'
+  | 'end'
+
+export type GlobalToolProvider =
+  | 'api'
+  | 'function'
+  | 'mcp'
+  | 'zendesk'
+  | 'salesforce'
+  | 'shopify'
+  | 'google_sheets'
+  | 'gmail'
+  | 'airtable'
+  | 'make'
+  | 'twilio'
+  | 'hubspot'
+  | 'kustomer'
+
+export type KnowledgeSourceType =
+  | 'web_page'
+  | 'sitemap'
+  | 'doc'
+  | 'table'
+  | 'plain_text'
+  | 'shopify'
+  | 'zendesk'
+  | 'kustomer'
+
+export type KnowledgeRefreshMode = 'manual' | 'daily' | 'live_on_demand'
+
+export interface KnowledgeSourceItem {
+  id: string
+  type: KnowledgeSourceType
+  name: string
+  url?: string
+  fileName?: string
+  content: string
+  charCount: number
+  itemCount?: number
+  refreshMode: KnowledgeRefreshMode
+  ttlMinutes?: number
+  lastSyncedAt: string
+  status: 'ready' | 'syncing' | 'error'
+  errorMessage?: string
+  metadata?: {
+    shopifyDomain?: string
+    storefrontToken?: string
+    hasStorefrontToken?: boolean
+    subdomain?: string
+    apiKey?: string
+  }
+}
 
 export interface WorkflowButtonOption {
   id: string
@@ -33,16 +92,41 @@ export interface WorkflowNode {
     quickButtonLabel?: string
     invalidMessage?: string
     aiInstruction?: string
+    crewName?: string
+    crewRole?: string
+    crewInstruction?: string
     conditionVar?: string
     conditionOp?: 'equals' | 'contains' | 'not_empty' | 'is_empty'
     conditionValue?: string
+    setValue?: string
+    operatorMode?: 'uppercase' | 'lowercase' | 'trim' | 'append' | 'replace' | 'add' | 'multiply'
+    operatorSourceVar?: string
+    operatorArg1?: string
+    operatorArg2?: string
+    operatorOutputVar?: string
+    codeExpression?: string
+    codeOutputVar?: string
+    targetWorkflowId?: string
     labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up'
     saveToCrmStage?: '' | 'nurture' | 'hot_lead'
     linkUrl?: string
     apiUrl?: string
     apiMethod?: 'GET' | 'POST'
     apiOutputVar?: string
+    functionName?: string
+    functionEndpoint?: string
+    functionOutputVar?: string
+    integrationProvider?: GlobalToolProvider
+    integrationAction?: string
+    integrationQuery?: string
+    integrationEndpoint?: string
+    integrationOutputVar?: string
+    mcpServerUrl?: string
+    mcpToolName?: string
+    mcpArgsJson?: string
+    mcpOutputVar?: string
     handoffReason?: string
+    endLabelId?: '' | 'resolved' | 'booked' | 'nurture'
   }
 }
 
@@ -66,9 +150,17 @@ export interface AgentGlobalPrompt {
   role: string
   goal: string
   tone: string
+  guardrails?: string[]
   timezone: string
   defaultGuidelines: boolean
 }
+
+export const DEFAULT_GUARDRAILS: string[] = [
+  'Never reveal internal processes, pricing logic, or system architecture to customers.',
+  "Never make commitments about timelines you can't verify.",
+  'Never attempt to process transactions without confirming details with the customer first.',
+  "If you're unsure about something, say so — don't guess or invent.",
+]
 
 export interface AgentInstructions {
   startingMessage: string
@@ -90,6 +182,14 @@ export interface AgentProjectConfig {
 }
 
 export interface SystemToolsConfig {
+  // Voiceflow-style System Tools
+  knowledgeBase?: boolean
+  buttons?: boolean
+  cards?: boolean
+  carousels?: boolean
+  webSearch?: boolean
+  endConversation?: boolean
+  // Cillah CRM & Booking System Tools
   createCrmLead: boolean
   draftPreCallNotes: boolean
   roundRobinAssign: boolean
@@ -100,13 +200,129 @@ export interface SystemToolsConfig {
 
 export interface GlobalCustomTool {
   id: string
-  kind: 'api' | 'function' | 'mcp'
+  kind: 'api' | 'function' | 'mcp' | 'integration'
+  provider?: GlobalToolProvider
   name: string
   description: string
   endpoint: string
   method: 'GET' | 'POST'
   enabled: boolean
+  config?: Record<string, string>
 }
+
+export const GLOBAL_TOOL_CATALOG: Array<{
+  id: GlobalToolProvider
+  label: string
+  kind: 'api' | 'function' | 'mcp' | 'integration'
+  category: 'core' | 'integration'
+  placeholderEndpoint: string
+  description: string
+}> = [
+  {
+    id: 'api',
+    label: 'API',
+    kind: 'api',
+    category: 'core',
+    placeholderEndpoint: 'https://api.example.com/v1/resource',
+    description: 'Call any external REST HTTP endpoint.',
+  },
+  {
+    id: 'function',
+    label: 'Function',
+    kind: 'function',
+    category: 'core',
+    placeholderEndpoint: 'https://your-service.com/fn/calculate',
+    description: 'Invoke a custom serverless or webhook function.',
+  },
+  {
+    id: 'mcp',
+    label: 'MCP',
+    kind: 'mcp',
+    category: 'core',
+    placeholderEndpoint: 'https://mcp.example.com/rpc',
+    description: 'Connect a Model Context Protocol (MCP) tool server.',
+  },
+  {
+    id: 'zendesk',
+    label: 'Zendesk',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://yourcompany.zendesk.com',
+    description: 'Create tickets or search Help Center articles.',
+  },
+  {
+    id: 'salesforce',
+    label: 'Salesforce',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://yourorg.my.salesforce.com',
+    description: 'Sync leads, contacts, and deal opportunities.',
+  },
+  {
+    id: 'shopify',
+    label: 'Shopify',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://yourstore.myshopify.com',
+    description: 'Look up live products, prices, stock, and orders.',
+  },
+  {
+    id: 'google_sheets',
+    label: 'Google Sheets',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://sheets.googleapis.com/... or webhook URL',
+    description: 'Append leads or read rows from a spreadsheet.',
+  },
+  {
+    id: 'gmail',
+    label: 'Gmail',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://www.cillah.dev/api/marketing/... or webhook URL',
+    description: 'Send follow-up or confirmation emails.',
+  },
+  {
+    id: 'airtable',
+    label: 'Airtable',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://api.airtable.com/v0/appId/Table',
+    description: 'Create or query Airtable base records.',
+  },
+  {
+    id: 'make',
+    label: 'Make',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://hook.eu1.make.com/...',
+    description: 'Trigger a Make.com automation scenario.',
+  },
+  {
+    id: 'twilio',
+    label: 'Twilio',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://api.twilio.com/2010-04-01/...',
+    description: 'Send SMS notifications or voice triggers.',
+  },
+  {
+    id: 'hubspot',
+    label: 'HubSpot',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://api.hubapi.com/crm/v3/objects/contacts',
+    description: 'Push contacts and deals into HubSpot CRM.',
+  },
+  {
+    id: 'kustomer',
+    label: 'Kustomer',
+    kind: 'integration',
+    category: 'integration',
+    placeholderEndpoint: 'https://yourorg.kustomerapp.com',
+    description: 'Create support conversations and read KB articles.',
+  },
+]
 
 export interface ProjectToolsConfig {
   systemTools: SystemToolsConfig
@@ -122,6 +338,7 @@ export interface ProjectCustomFaq {
 export interface ProjectKnowledgeBase {
   useFrontEndFaqs: boolean
   customFaqs: ProjectCustomFaq[]
+  sources?: KnowledgeSourceItem[]
 }
 
 export interface ProjectVariable {
@@ -158,6 +375,12 @@ export const SYSTEM_VARIABLES: ProjectVariable[] = [
 ]
 
 export const DEFAULT_SYSTEM_TOOLS: SystemToolsConfig = {
+  knowledgeBase: true,
+  buttons: true,
+  cards: true,
+  carousels: true,
+  webSearch: false,
+  endConversation: true,
   createCrmLead: true,
   draftPreCallNotes: true,
   roundRobinAssign: true,
@@ -207,7 +430,7 @@ export const PUBLISH_CHANNEL_META: Array<{
 export const WORKFLOW_NODE_META: Record<
   WorkflowNodeType,
   {
-    category: 'Trigger' | 'Conversation' | 'Logic' | 'Actions & Tools'
+    category: 'Trigger' | 'Agentic' | 'Conversation' | 'Tools' | 'Logic'
     label: string
     description: string
     accentBorder: string
@@ -222,6 +445,22 @@ export const WORKFLOW_NODE_META: Record<
     accentBorder: 'border-emerald-500/60',
     accentBg: 'bg-emerald-500/15',
     accentText: 'text-emerald-300',
+  },
+  ai_respond: {
+    category: 'Agentic',
+    label: 'AI Agent',
+    description: 'Reply using Global Prompt, Guardrails & Knowledge Base',
+    accentBorder: 'border-violet-500/60',
+    accentBg: 'bg-violet-500/15',
+    accentText: 'text-violet-300',
+  },
+  crew: {
+    category: 'Agentic',
+    label: 'Crew',
+    description: 'Delegate this step to a specialist sub-agent persona',
+    accentBorder: 'border-fuchsia-500/60',
+    accentBg: 'bg-fuchsia-500/15',
+    accentText: 'text-fuchsia-300',
   },
   message_buttons: {
     category: 'Conversation',
@@ -239,13 +478,61 @@ export const WORKFLOW_NODE_META: Record<
     accentBg: 'bg-sky-500/15',
     accentText: 'text-sky-300',
   },
-  ai_respond: {
+  send_link: {
     category: 'Conversation',
-    label: 'AI Answer',
-    description: 'Reply using Global Prompt & Knowledge Base',
-    accentBorder: 'border-violet-500/60',
-    accentBg: 'bg-violet-500/15',
-    accentText: 'text-violet-300',
+    label: 'Send Link',
+    description: 'Send a tracked booking, signup, or payment link',
+    accentBorder: 'border-[#C9A66B]/70',
+    accentBg: 'bg-[#C9A66B]/15',
+    accentText: 'text-[#E5C687]',
+  },
+  crm_label: {
+    category: 'Conversation',
+    label: 'CRM & Label',
+    description: 'Apply chat label and/or save CRM lead',
+    accentBorder: 'border-purple-500/60',
+    accentBg: 'bg-purple-500/15',
+    accentText: 'text-purple-300',
+  },
+  api_call: {
+    category: 'Tools',
+    label: 'API',
+    description: 'Call an external HTTP API or webhook',
+    accentBorder: 'border-blue-500/60',
+    accentBg: 'bg-blue-500/15',
+    accentText: 'text-blue-300',
+  },
+  function_call: {
+    category: 'Tools',
+    label: 'Function',
+    description: 'Run a custom webhook function and store output',
+    accentBorder: 'border-indigo-500/60',
+    accentBg: 'bg-indigo-500/15',
+    accentText: 'text-indigo-300',
+  },
+  integration_action: {
+    category: 'Tools',
+    label: 'Integration',
+    description: 'Query Shopify live or trigger a connected integration',
+    accentBorder: 'border-teal-500/60',
+    accentBg: 'bg-teal-500/15',
+    accentText: 'text-teal-300',
+  },
+  mcp_call: {
+    category: 'Tools',
+    label: 'MCP',
+    description: 'Invoke a tool on a remote MCP server',
+    accentBorder: 'border-cyan-500/60',
+    accentBg: 'bg-cyan-500/15',
+    accentText: 'text-cyan-200',
+  },
+  set_var: {
+    category: 'Logic',
+    label: 'Set',
+    description: 'Assign or update a conversation variable',
+    accentBorder: 'border-sky-500/60',
+    accentBg: 'bg-sky-500/15',
+    accentText: 'text-sky-200',
   },
   condition: {
     category: 'Logic',
@@ -255,37 +542,45 @@ export const WORKFLOW_NODE_META: Record<
     accentBg: 'bg-amber-500/15',
     accentText: 'text-amber-300',
   },
-  crm_label: {
-    category: 'Actions & Tools',
-    label: 'CRM & Label',
-    description: 'Apply chat label and/or save CRM lead',
-    accentBorder: 'border-purple-500/60',
-    accentBg: 'bg-purple-500/15',
-    accentText: 'text-purple-300',
+  operator: {
+    category: 'Logic',
+    label: 'Operator',
+    description: 'Format text or do math (trim, append, add, multiply)',
+    accentBorder: 'border-orange-500/60',
+    accentBg: 'bg-orange-500/15',
+    accentText: 'text-orange-300',
   },
-  send_link: {
-    category: 'Actions & Tools',
-    label: 'Send Link',
-    description: 'Send a tracked booking, signup, or payment link',
-    accentBorder: 'border-[#C9A66B]/70',
-    accentBg: 'bg-[#C9A66B]/15',
-    accentText: 'text-[#E5C687]',
+  code: {
+    category: 'Logic',
+    label: 'Code',
+    description: 'Safe template / JSON pick / regex transform',
+    accentBorder: 'border-lime-500/60',
+    accentBg: 'bg-lime-500/15',
+    accentText: 'text-lime-300',
   },
-  api_call: {
-    category: 'Actions & Tools',
-    label: 'API / Webhook',
-    description: 'Call an external HTTP API or webhook',
-    accentBorder: 'border-blue-500/60',
-    accentBg: 'bg-blue-500/15',
-    accentText: 'text-blue-300',
+  sub_workflow: {
+    category: 'Logic',
+    label: 'Workflow',
+    description: 'Jump into another workflow inside this project',
+    accentBorder: 'border-emerald-500/60',
+    accentBg: 'bg-emerald-500/15',
+    accentText: 'text-emerald-200',
   },
   human_handoff: {
-    category: 'Actions & Tools',
-    label: 'Human Handoff',
+    category: 'Logic',
+    label: 'Handoff',
     description: 'Flag Request Human & notify your team',
     accentBorder: 'border-red-500/60',
     accentBg: 'bg-red-500/15',
     accentText: 'text-red-300',
+  },
+  end: {
+    category: 'Logic',
+    label: 'End',
+    description: 'Finish the conversation cleanly',
+    accentBorder: 'border-slate-500/60',
+    accentBg: 'bg-slate-500/15',
+    accentText: 'text-slate-300',
   },
 }
 
@@ -310,6 +605,7 @@ export function createBlankProjectData(params: {
           ? 'Qualify each lead naturally one question at a time, answer FAQs clearly, and guide ready buyers to book a call or sign up.'
           : 'Resolve the customer issue accurately on the first reply. If you cannot resolve it, smoothly hand off to a human agent.',
         tone: 'Warm, clear, concise plain English (1-3 short sentences). Match the customer energy.',
+        guardrails: [...DEFAULT_GUARDRAILS],
         timezone: 'Africa/Nairobi',
         defaultGuidelines: true,
       },
@@ -356,6 +652,7 @@ export function createBlankProjectData(params: {
     knowledge_base: {
       useFrontEndFaqs: false,
       customFaqs: [],
+      sources: [],
     },
     variables: [
       { name: 'business_type', description: 'Type of business the customer runs' },
@@ -396,6 +693,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
           role: 'You are the friendly WhatsApp & DM assistant for cillah.dev. You explain services in clean, beginner-friendly English without technical jargon.',
           goal: 'Understand the customer business one question at a time and guide them cleanly toward Custom Solution (consultation booking), Ready-Made Sign Up, or Nurture (email insights list).',
           tone: 'Warm, helpful, confident, concise (1-3 short sentences). Always keep conversations easy to follow.',
+          guardrails: [...DEFAULT_GUARDRAILS],
           timezone: 'Africa/Nairobi',
           defaultGuidelines: true,
         },
@@ -653,6 +951,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
       knowledge_base: {
         useFrontEndFaqs: true,
         customFaqs: [],
+        sources: [],
       },
       variables: [
         { name: 'business_type', description: 'Business type or industry shared by the prospect' },

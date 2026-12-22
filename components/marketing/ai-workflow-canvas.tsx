@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useMemo } from 'react'
+import { useState, useRef, useMemo, useEffect } from 'react'
 import {
   Play,
   MessageSquare,
@@ -17,9 +17,27 @@ import {
   ZoomOut,
   X,
   Unlink,
+  Maximize2,
+  Minimize2,
+  ArrowUpLeft,
+  Save,
+  Zap,
+  Users,
+  Braces,
+  Plug,
+  Cpu,
+  Sliders,
+  Calculator,
+  Code2,
+  Workflow,
+  LogOut,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import {
+  GLOBAL_TOOL_CATALOG,
   WORKFLOW_NODE_META,
+  type GlobalToolProvider,
   type ProjectVariable,
   type WorkflowDefinition,
   type WorkflowEdge,
@@ -32,40 +50,74 @@ interface AiWorkflowCanvasProps {
   variables: ProjectVariable[]
   visitedNodeIds: string[]
   onChange: (next: WorkflowDefinition) => void
+  isFullscreen?: boolean
+  onToggleFullscreen?: () => void
+  projectName?: string
+  workflows?: WorkflowDefinition[]
+  activeWorkflowId?: string
+  onSelectWorkflow?: (id: string) => void
+  onAddWorkflow?: () => void
+  onSave?: () => void
+  onRun?: () => void
+  onPublish?: () => void
+  saving?: boolean
+  canEdit?: boolean
 }
 
-const NODE_WIDTH = 228
+const NODE_WIDTH = 232
 
 const PALETTE_GROUPS: Array<{
   title: string
   items: WorkflowNodeType[]
 }> = [
   { title: 'Trigger', items: ['start'] },
-  { title: 'Conversation', items: ['message_buttons', 'capture_input', 'ai_respond'] },
-  { title: 'Logic', items: ['condition'] },
-  { title: 'Actions & Tools', items: ['crm_label', 'send_link', 'api_call', 'human_handoff'] },
+  { title: 'Agentic', items: ['ai_respond', 'crew'] },
+  { title: 'Conversation', items: ['message_buttons', 'capture_input', 'send_link', 'crm_label'] },
+  { title: 'Tools', items: ['api_call', 'function_call', 'integration_action', 'mcp_call'] },
+  {
+    title: 'Logic',
+    items: ['set_var', 'condition', 'operator', 'code', 'sub_workflow', 'human_handoff', 'end'],
+  },
 ]
 
 function renderNodeIcon(type: WorkflowNodeType, className = 'w-3.5 h-3.5') {
   switch (type) {
     case 'start':
       return <Play className={className} />
+    case 'ai_respond':
+      return <Sparkles className={className} />
+    case 'crew':
+      return <Users className={className} />
     case 'message_buttons':
       return <MessageSquare className={className} />
     case 'capture_input':
       return <HelpCircle className={className} />
-    case 'ai_respond':
-      return <Sparkles className={className} />
-    case 'condition':
-      return <GitBranch className={className} />
-    case 'crm_label':
-      return <Tag className={className} />
     case 'send_link':
       return <Link2 className={className} />
+    case 'crm_label':
+      return <Tag className={className} />
     case 'api_call':
       return <Globe className={className} />
+    case 'function_call':
+      return <Braces className={className} />
+    case 'integration_action':
+      return <Plug className={className} />
+    case 'mcp_call':
+      return <Cpu className={className} />
+    case 'set_var':
+      return <Sliders className={className} />
+    case 'condition':
+      return <GitBranch className={className} />
+    case 'operator':
+      return <Calculator className={className} />
+    case 'code':
+      return <Code2 className={className} />
+    case 'sub_workflow':
+      return <Workflow className={className} />
     case 'human_handoff':
       return <Hand className={className} />
+    case 'end':
+      return <LogOut className={className} />
   }
 }
 
@@ -83,7 +135,7 @@ function getOutputHandles(node: WorkflowNode): Array<{ id: string; label: string
       { id: 'false', label: 'False' },
     ]
   }
-  if (node.type === 'human_handoff') {
+  if (node.type === 'human_handoff' || node.type === 'end') {
     return []
   }
   return [{ id: 'next', label: 'Next' }]
@@ -91,7 +143,7 @@ function getOutputHandles(node: WorkflowNode): Array<{ id: string; label: string
 
 function getNodeHeightEstimate(node: WorkflowNode): number {
   const handles = getOutputHandles(node)
-  return 76 + handles.length * 24 + (node.data?.message ? 24 : 0)
+  return 78 + handles.length * 24 + (node.data?.message ? 24 : 0)
 }
 
 export default function AiWorkflowCanvas({
@@ -99,11 +151,24 @@ export default function AiWorkflowCanvas({
   variables,
   visitedNodeIds,
   onChange,
+  isFullscreen = false,
+  onToggleFullscreen,
+  projectName,
+  workflows = [],
+  activeWorkflowId,
+  onSelectWorkflow,
+  onAddWorkflow,
+  onSave,
+  onRun,
+  onPublish,
+  saving = false,
+  canEdit = true,
 }: AiWorkflowCanvasProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
     workflow.nodes[0]?.id || null
   )
   const [zoom, setZoom] = useState(0.85)
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [connecting, setConnecting] = useState<{
     sourceId: string
     sourceHandle: string
@@ -119,18 +184,27 @@ export default function AiWorkflowCanvas({
   const [canvasScrollRefEl, setCanvasScrollRefEl] = useState<HTMLDivElement | null>(null)
   const msgInputRef = useRef<HTMLTextAreaElement | null>(null)
 
+  useEffect(() => {
+    if (!isFullscreen || !onToggleFullscreen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onToggleFullscreen()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isFullscreen, onToggleFullscreen])
+
   const selectedNode = workflow.nodes.find((n) => n.id === selectedNodeId) || null
   const visitedSet = useMemo(() => new Set(visitedNodeIds), [visitedNodeIds])
 
   const canvasBounds = useMemo(() => {
-    let maxX = 1100
-    let maxY = 680
+    let maxX = isFullscreen ? 1600 : 1100
+    let maxY = isFullscreen ? 900 : 680
     for (const n of workflow.nodes) {
-      if (n.x + NODE_WIDTH + 180 > maxX) maxX = n.x + NODE_WIDTH + 180
-      if (n.y + 260 > maxY) maxY = n.y + 260
+      if (n.x + NODE_WIDTH + 220 > maxX) maxX = n.x + NODE_WIDTH + 220
+      if (n.y + 280 > maxY) maxY = n.y + 280
     }
     return { width: maxX, height: maxY }
-  }, [workflow.nodes])
+  }, [workflow.nodes, isFullscreen])
 
   const updateNode = (nodeId: string, updater: (node: WorkflowNode) => WorkflowNode) => {
     onChange({
@@ -163,25 +237,77 @@ export default function AiWorkflowCanvas({
             ? {
                 aiInstruction: 'Answer briefly from the Knowledge Base (max 1 question).',
               }
-            : type === 'condition'
+            : type === 'crew'
               ? {
-                  conditionVar: variables[0]?.name || 'business_type',
-                  conditionOp: 'not_empty',
-                  conditionValue: '',
+                  crewName: 'Sales Specialist',
+                  crewRole: 'Handles pricing questions and booking readiness.',
+                  crewInstruction: 'Guide the customer toward the best fit in 1-2 short sentences.',
                 }
-              : type === 'crm_label'
-                ? { labelId: 'hot_lead', saveToCrmStage: '' }
-                : type === 'send_link'
+              : type === 'condition'
+                ? {
+                    conditionVar: variables[0]?.name || 'business_type',
+                    conditionOp: 'not_empty',
+                    conditionValue: '',
+                  }
+                : type === 'set_var'
                   ? {
-                      message: 'Use this link to continue:',
-                      linkUrl:
-                        'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+                      variableName: variables[0]?.name || 'stage',
+                      setValue: '',
                     }
-                  : type === 'api_call'
-                    ? { apiMethod: 'POST', apiUrl: '', apiOutputVar: 'api_result' }
-                    : type === 'human_handoff'
-                      ? { handoffReason: 'Routed to human agent by workflow.' }
-                      : {}
+                  : type === 'operator'
+                    ? {
+                        operatorMode: 'trim',
+                        operatorSourceVar: variables[0]?.name || 'contact_name',
+                        operatorArg1: '',
+                        operatorArg2: '',
+                        operatorOutputVar: 'formatted_value',
+                      }
+                    : type === 'code'
+                      ? {
+                          codeExpression: '{{contact_name}}',
+                          codeOutputVar: 'code_result',
+                        }
+                      : type === 'sub_workflow'
+                        ? {
+                            targetWorkflowId:
+                              workflows.find((w) => w.id !== workflow.id)?.id || '',
+                          }
+                        : type === 'crm_label'
+                          ? { labelId: 'hot_lead', saveToCrmStage: '' }
+                          : type === 'send_link'
+                            ? {
+                                message: 'Use this link to continue:',
+                                linkUrl:
+                                  'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+                              }
+                            : type === 'api_call'
+                              ? { apiMethod: 'POST', apiUrl: '', apiOutputVar: 'api_result' }
+                              : type === 'function_call'
+                                ? {
+                                    functionName: 'custom_function',
+                                    functionEndpoint: '',
+                                    functionOutputVar: 'fn_result',
+                                  }
+                                : type === 'integration_action'
+                                  ? {
+                                      integrationProvider: 'shopify',
+                                      integrationAction: 'lookup_product',
+                                      integrationQuery: '{{user_query}}',
+                                      integrationEndpoint: '',
+                                      integrationOutputVar: 'integration_result',
+                                    }
+                                  : type === 'mcp_call'
+                                    ? {
+                                        mcpServerUrl: '',
+                                        mcpToolName: '',
+                                        mcpArgsJson: '{}',
+                                        mcpOutputVar: 'mcp_result',
+                                      }
+                                    : type === 'human_handoff'
+                                      ? { handoffReason: 'Routed to human agent by workflow.' }
+                                      : type === 'end'
+                                        ? { message: 'Thanks for chatting with us!', endLabelId: 'resolved' }
+                                        : {}
 
     const newNode: WorkflowNode = {
       id,
@@ -254,49 +380,80 @@ export default function AiWorkflowCanvas({
     }))
   }
 
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[190px_1fr_290px] gap-3 w-full min-w-0">
-      {/* LEFT PALETTE (Voiceflow-style node picker) */}
-      <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-3 space-y-3 max-h-[640px] overflow-y-auto [scrollbar-width:thin]">
-        <div className="flex items-center justify-between">
+  const gridBody = (
+    <div
+      className={`grid grid-cols-1 xl:grid-cols-[204px_1fr_300px] gap-3 w-full min-w-0 ${
+        isFullscreen ? 'flex-1 min-h-0' : ''
+      }`}
+    >
+      {/* LEFT PALETTE (Voiceflow-style categorized node picker) */}
+      <div
+        className={`rounded-2xl bg-[#0F1422] border border-white/10 p-3 space-y-2.5 overflow-y-auto [scrollbar-width:thin] ${
+          isFullscreen ? 'h-full min-h-0' : 'max-h-[640px]'
+        }`}
+      >
+        <div className="flex items-center justify-between px-1">
           <p className="text-[10px] font-black uppercase tracking-wider text-[#C9A66B]">
             Add Nodes
           </p>
         </div>
-        {PALETTE_GROUPS.map((group) => (
-          <div key={group.title} className="space-y-1.5">
-            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider px-1">
-              {group.title}
-            </p>
-            <div className="grid grid-cols-2 xl:grid-cols-1 gap-1.5">
-              {group.items.map((type) => {
-                const meta = WORKFLOW_NODE_META[type]
-                return (
-                  <button
-                    key={type}
-                    type="button"
-                    onClick={() => addNode(type)}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#090B12] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 text-left transition-colors cursor-pointer"
-                    title={meta.description}
-                  >
-                    <span
-                      className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${meta.accentBg} ${meta.accentText}`}
-                    >
-                      {renderNodeIcon(type, 'w-3.5 h-3.5')}
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-200 truncate">
-                      {meta.label}
-                    </span>
-                  </button>
-                )
-              })}
+        {PALETTE_GROUPS.map((group) => {
+          const isCollapsed = Boolean(collapsedGroups[group.title])
+          return (
+            <div key={group.title} className="space-y-1">
+              <button
+                type="button"
+                onClick={() =>
+                  setCollapsedGroups((prev) => ({
+                    ...prev,
+                    [group.title]: !prev[group.title],
+                  }))
+                }
+                className="w-full flex items-center justify-between px-1 py-0.5 text-[10px] font-bold text-slate-500 hover:text-slate-300 uppercase tracking-wider cursor-pointer"
+              >
+                <span>{group.title}</span>
+                {isCollapsed ? (
+                  <ChevronRight className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+              {!isCollapsed && (
+                <div className="grid grid-cols-2 xl:grid-cols-1 gap-1.5">
+                  {group.items.map((type) => {
+                    const meta = WORKFLOW_NODE_META[type]
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => addNode(type)}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-[#090B12] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/20 text-left transition-colors cursor-pointer"
+                        title={meta.description}
+                      >
+                        <span
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${meta.accentBg} ${meta.accentText}`}
+                        >
+                          {renderNodeIcon(type, 'w-3.5 h-3.5')}
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-200 truncate">
+                          {meta.label}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/* CENTER DOTTED DRAG-AND-DROP CANVAS */}
-      <div className="rounded-2xl bg-[#0B0F1A] border border-white/10 flex flex-col overflow-hidden min-h-[540px] max-h-[640px] min-w-0">
+      <div
+        className={`rounded-2xl bg-[#0B0F1A] border border-white/10 flex flex-col overflow-hidden min-w-0 ${
+          isFullscreen ? 'h-full min-h-0' : 'min-h-[540px] max-h-[640px]'
+        }`}
+      >
         {/* Canvas Toolbar */}
         <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0F1422] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -312,12 +469,12 @@ export default function AiWorkflowCanvas({
                 onClick={() => setConnecting(null)}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-bold cursor-pointer"
               >
-                <X className="w-3 h-3" /> Cancel link (click a target node)
+                <X className="w-3 h-3" /> Cancel link (click target node)
               </button>
             )}
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.1).toFixed(2))))}
               className="p-1.5 rounded-lg bg-[#090B12] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
               title="Zoom out"
             >
@@ -328,12 +485,30 @@ export default function AiWorkflowCanvas({
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(1.2, Number((z + 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 rounded-lg bg-[#090B12] border border-white/10 text-slate-300 hover:text-white cursor-pointer"
               title="Zoom in"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-[#C9A66B]/15 hover:bg-[#C9A66B]/25 border border-[#C9A66B]/45 text-[#E5C687] text-[10px] font-black cursor-pointer"
+                title={isFullscreen ? 'Exit full screen (Esc)' : 'Expand canvas full screen'}
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="w-3.5 h-3.5" /> Exit Fullscreen
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-3.5 h-3.5" /> Expand
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -523,6 +698,48 @@ export default function AiWorkflowCanvas({
                           Saves → {`{{${node.data.variableName}}}`}
                         </p>
                       )}
+                      {node.type === 'set_var' && (
+                        <p className="text-[10px] text-sky-200 font-semibold truncate">
+                          {`{{${node.data?.variableName || 'var'}}}`} = {node.data?.setValue || '""'}
+                        </p>
+                      )}
+                      {node.type === 'operator' && (
+                        <p className="text-[10px] text-orange-300 font-semibold truncate">
+                          {node.data?.operatorMode || 'trim'}({node.data?.operatorSourceVar || 'var'}) →{' '}
+                          {node.data?.operatorOutputVar || 'out'}
+                        </p>
+                      )}
+                      {node.type === 'code' && (
+                        <p className="text-[10px] text-lime-300 font-mono truncate">
+                          {node.data?.codeExpression || 'transform'} → {node.data?.codeOutputVar || 'out'}
+                        </p>
+                      )}
+                      {node.type === 'crew' && (
+                        <p className="text-[10px] text-fuchsia-300 line-clamp-2">
+                          {node.data?.crewName || 'Specialist'}: {node.data?.crewRole || 'Role'}
+                        </p>
+                      )}
+                      {node.type === 'integration_action' && (
+                        <p className="text-[10px] text-teal-300 font-semibold capitalize truncate">
+                          {node.data?.integrationProvider || 'shopify'} ·{' '}
+                          {node.data?.integrationAction || 'lookup'}
+                        </p>
+                      )}
+                      {node.type === 'function_call' && (
+                        <p className="text-[10px] text-indigo-300 font-semibold truncate">
+                          fn: {node.data?.functionName || 'custom_function'}
+                        </p>
+                      )}
+                      {node.type === 'mcp_call' && (
+                        <p className="text-[10px] text-cyan-200 font-semibold truncate">
+                          MCP: {node.data?.mcpToolName || 'select tool'}
+                        </p>
+                      )}
+                      {node.type === 'sub_workflow' && (
+                        <p className="text-[10px] text-emerald-200 font-semibold truncate">
+                          → {workflows.find((w) => w.id === node.data?.targetWorkflowId)?.name || 'Pick workflow'}
+                        </p>
+                      )}
                       {node.type === 'crm_label' && (
                         <p className="text-[10px] text-purple-300 font-semibold capitalize">
                           Label: {(node.data?.labelId || '').replace('_', ' ')}
@@ -538,6 +755,11 @@ export default function AiWorkflowCanvas({
                         <p className="text-[10px] text-amber-300 font-semibold">
                           If {`{{${node.data?.conditionVar || 'var'}}}`} {node.data?.conditionOp}{' '}
                           {node.data?.conditionValue}
+                        </p>
+                      )}
+                      {node.type === 'end' && (
+                        <p className="text-[10px] text-slate-400 font-semibold">
+                          Ends chat{node.data?.endLabelId ? ` · ${node.data.endLabelId}` : ''}
                         </p>
                       )}
 
@@ -590,10 +812,14 @@ export default function AiWorkflowCanvas({
       </div>
 
       {/* RIGHT INSPECTOR PANEL */}
-      <div className="rounded-2xl bg-[#0F1422] border border-white/10 p-3.5 space-y-3 max-h-[640px] overflow-y-auto [scrollbar-width:thin]">
+      <div
+        className={`rounded-2xl bg-[#0F1422] border border-white/10 p-3.5 space-y-3 overflow-y-auto [scrollbar-width:thin] ${
+          isFullscreen ? 'h-full min-h-0' : 'max-h-[640px]'
+        }`}
+      >
         {!selectedNode ? (
           <div className="py-12 text-center text-xs text-slate-400">
-            Click any node on the canvas to edit its message, buttons, variables, or connections.
+            Click any node on the canvas to edit its message, tools, variables, or connections.
           </div>
         ) : (
           <>
@@ -633,13 +859,14 @@ export default function AiWorkflowCanvas({
               />
             </div>
 
-            {/* Message text (for message_buttons, capture_input, send_link) */}
+            {/* Message text */}
             {(selectedNode.type === 'message_buttons' ||
               selectedNode.type === 'capture_input' ||
-              selectedNode.type === 'send_link') && (
+              selectedNode.type === 'send_link' ||
+              selectedNode.type === 'end') && (
               <div className="space-y-1.5">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Message Text
+                  {selectedNode.type === 'end' ? 'Closing Message (optional)' : 'Message Text'}
                 </label>
                 <textarea
                   ref={msgInputRef}
@@ -667,6 +894,30 @@ export default function AiWorkflowCanvas({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* End node label */}
+            {selectedNode.type === 'end' && (
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Apply Final Chat Label
+                </label>
+                <select
+                  value={selectedNode.data?.endLabelId || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, endLabelId: e.target.value as any },
+                    }))
+                  }
+                  className="w-full h-8 px-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                >
+                  <option value="">No label change</option>
+                  <option value="resolved">Resolved (Green)</option>
+                  <option value="booked">Booked (Purple)</option>
+                  <option value="nurture">Nurture (Blue)</option>
+                </select>
               </div>
             )}
 
@@ -775,7 +1026,7 @@ export default function AiWorkflowCanvas({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Optional Quick Button (e.g. Use This Number)
+                    Optional Quick Button
                   </label>
                   <input
                     type="text"
@@ -793,7 +1044,7 @@ export default function AiWorkflowCanvas({
               </div>
             )}
 
-            {/* AI Respond config */}
+            {/* AI Agent config */}
             {selectedNode.type === 'ai_respond' && (
               <div className="space-y-1">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -810,6 +1061,234 @@ export default function AiWorkflowCanvas({
                   }
                   className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
                 />
+              </div>
+            )}
+
+            {/* Crew specialist agent config */}
+            {selectedNode.type === 'crew' && (
+              <div className="space-y-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Specialist Name
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedNode.data?.crewName || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, crewName: e.target.value },
+                      }))
+                    }
+                    placeholder="e.g. Sales Specialist"
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Role Summary
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedNode.data?.crewRole || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, crewRole: e.target.value },
+                      }))
+                    }
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Task Instruction
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={selectedNode.data?.crewInstruction || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, crewInstruction: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Set Variable config */}
+            {selectedNode.type === 'set_var' && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="Variable name"
+                  value={selectedNode.data?.variableName || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, variableName: e.target.value.replace(/\s+/g, '_') },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-sky-300"
+                />
+                <input
+                  type="text"
+                  placeholder="Value (supports {{var}})"
+                  value={selectedNode.data?.setValue || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, setValue: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+              </div>
+            )}
+
+            {/* Operator config */}
+            {selectedNode.type === 'operator' && (
+              <div className="space-y-2">
+                <select
+                  value={selectedNode.data?.operatorMode || 'trim'}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, operatorMode: e.target.value as any },
+                    }))
+                  }
+                  className="w-full h-8 px-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                >
+                  <option value="trim">Trim whitespace</option>
+                  <option value="uppercase">Uppercase</option>
+                  <option value="lowercase">Lowercase</option>
+                  <option value="append">Append text</option>
+                  <option value="replace">Find &amp; Replace</option>
+                  <option value="add">Add number</option>
+                  <option value="multiply">Multiply number</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder="Source variable"
+                  value={selectedNode.data?.operatorSourceVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, operatorSourceVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-sky-300"
+                />
+                {(selectedNode.data?.operatorMode === 'append' ||
+                  selectedNode.data?.operatorMode === 'replace' ||
+                  selectedNode.data?.operatorMode === 'add' ||
+                  selectedNode.data?.operatorMode === 'multiply') && (
+                  <input
+                    type="text"
+                    placeholder={
+                      selectedNode.data?.operatorMode === 'replace' ? 'Find text' : 'Value / number'
+                    }
+                    value={selectedNode.data?.operatorArg1 || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, operatorArg1: e.target.value },
+                      }))
+                    }
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                  />
+                )}
+                {selectedNode.data?.operatorMode === 'replace' && (
+                  <input
+                    type="text"
+                    placeholder="Replace with"
+                    value={selectedNode.data?.operatorArg2 || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, operatorArg2: e.target.value },
+                      }))
+                    }
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                  />
+                )}
+                <input
+                  type="text"
+                  placeholder="Output variable"
+                  value={selectedNode.data?.operatorOutputVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, operatorOutputVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-orange-300"
+                />
+              </div>
+            )}
+
+            {/* Safe Code Transform config */}
+            {selectedNode.type === 'code' && (
+              <div className="space-y-2">
+                <p className="text-[10px] text-slate-400 leading-snug">
+                  Safe no-eval helpers: <code className="text-lime-300">pick:api_result:user.name</code>,{' '}
+                  <code className="text-lime-300">match:msg:\d+</code>, or template text with{' '}
+                  <code className="text-sky-300">{`{{var}}`}</code>.
+                </p>
+                <textarea
+                  rows={3}
+                  value={selectedNode.data?.codeExpression || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, codeExpression: e.target.value },
+                    }))
+                  }
+                  className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs font-mono text-lime-200"
+                />
+                <input
+                  type="text"
+                  placeholder="Save result to variable"
+                  value={selectedNode.data?.codeOutputVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, codeOutputVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-sky-300"
+                />
+              </div>
+            )}
+
+            {/* Sub-Workflow config */}
+            {selectedNode.type === 'sub_workflow' && (
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Target Workflow
+                </label>
+                <select
+                  value={selectedNode.data?.targetWorkflowId || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, targetWorkflowId: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                >
+                  <option value="">— Select workflow —</option>
+                  {workflows
+                    .filter((w) => w.id !== workflow.id)
+                    .map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                </select>
               </div>
             )}
 
@@ -971,6 +1450,176 @@ export default function AiWorkflowCanvas({
               </div>
             )}
 
+            {/* Function Call config */}
+            {selectedNode.type === 'function_call' && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="Function name"
+                  value={selectedNode.data?.functionName || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, functionName: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Endpoint URL (https://...)"
+                  value={selectedNode.data?.functionEndpoint || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, functionEndpoint: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Save output to variable"
+                  value={selectedNode.data?.functionOutputVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, functionOutputVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-sky-300"
+                />
+              </div>
+            )}
+
+            {/* Integration Action config */}
+            {selectedNode.type === 'integration_action' && (
+              <div className="space-y-2">
+                <select
+                  value={selectedNode.data?.integrationProvider || 'shopify'}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, integrationProvider: e.target.value as GlobalToolProvider },
+                    }))
+                  }
+                  className="w-full h-8 px-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                >
+                  {GLOBAL_TOOL_CATALOG.filter((g) => g.category === 'integration').map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Action (e.g. lookup_product)"
+                  value={selectedNode.data?.integrationAction || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, integrationAction: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder={
+                    selectedNode.data?.integrationProvider === 'shopify'
+                      ? 'Store domain (optional if in KB)'
+                      : 'Webhook / Endpoint URL'
+                  }
+                  value={selectedNode.data?.integrationEndpoint || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, integrationEndpoint: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Query (e.g. {{product_name}})"
+                  value={selectedNode.data?.integrationQuery || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, integrationQuery: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Save result to variable"
+                  value={selectedNode.data?.integrationOutputVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, integrationOutputVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-teal-300"
+                />
+              </div>
+            )}
+
+            {/* MCP Call config */}
+            {selectedNode.type === 'mcp_call' && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="MCP server RPC URL"
+                  value={selectedNode.data?.mcpServerUrl || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, mcpServerUrl: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Tool name"
+                  value={selectedNode.data?.mcpToolName || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, mcpToolName: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
+                />
+                <textarea
+                  rows={2}
+                  placeholder='{"query": "{{user_input}}"}'
+                  value={selectedNode.data?.mcpArgsJson || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, mcpArgsJson: e.target.value },
+                    }))
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#090B12] border border-white/10 text-xs font-mono text-white"
+                />
+                <input
+                  type="text"
+                  placeholder="Save result to variable"
+                  value={selectedNode.data?.mcpOutputVar || ''}
+                  onChange={(e) =>
+                    updateNode(selectedNode.id, (n) => ({
+                      ...n,
+                      data: { ...n.data, mcpOutputVar: e.target.value },
+                    }))
+                  }
+                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-xs text-cyan-200"
+                />
+              </div>
+            )}
+
             {/* Human Handoff config */}
             {selectedNode.type === 'human_handoff' && (
               <div className="space-y-1">
@@ -991,7 +1640,7 @@ export default function AiWorkflowCanvas({
               </div>
             )}
 
-            {/* Outgoing Connections (easy dropdown fallback for desktop & mobile!) */}
+            {/* Outgoing Connections */}
             {getOutputHandles(selectedNode).length > 0 && (
               <div className="pt-2 border-t border-white/[0.08] space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-[#C9A66B]">
@@ -1051,4 +1700,91 @@ export default function AiWorkflowCanvas({
       </div>
     </div>
   )
+
+  if (isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-[90] bg-[#070A12] flex flex-col p-3 gap-3">
+        {/* FULLSCREEN TOP BAR with outward-pointing Back arrow */}
+        <div className="rounded-2xl bg-[#0F1422] border border-white/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-black text-white cursor-pointer shrink-0"
+              title="Back to Studio (Esc)"
+            >
+              <ArrowUpLeft className="w-4 h-4 text-[#E5C687]" />
+              <span>Back</span>
+            </button>
+            {projectName && (
+              <span className="text-xs font-black text-white truncate hidden sm:inline">
+                {projectName}
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] max-w-[46vw]">
+              {workflows.map((wf) => (
+                <button
+                  key={wf.id}
+                  type="button"
+                  onClick={() => onSelectWorkflow?.(wf.id)}
+                  className={`px-2.5 h-7 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                    (activeWorkflowId || workflow.id) === wf.id
+                      ? 'bg-[#C9A66B]/20 border border-[#C9A66B]/55 text-[#E5C687]'
+                      : 'bg-white/[0.05] border border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {wf.name}
+                </button>
+              ))}
+              {onAddWorkflow && (
+                <button
+                  type="button"
+                  onClick={onAddWorkflow}
+                  className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[11px] font-bold text-slate-200 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3 h-3" /> Workflow
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {onSave && (
+              <button
+                type="button"
+                disabled={saving || !canEdit}
+                onClick={onSave}
+                className="inline-flex items-center gap-1.5 px-3 h-8 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" /> Save
+              </button>
+            )}
+            {onRun && (
+              <button
+                type="button"
+                onClick={onRun}
+                className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" /> Run
+              </button>
+            )}
+            {onPublish && (
+              <button
+                type="button"
+                disabled={!canEdit}
+                onClick={onPublish}
+                className="inline-flex items-center gap-1.5 px-3.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+              >
+                <Zap className="w-3.5 h-3.5 fill-current" /> Publish
+              </button>
+            )}
+          </div>
+        </div>
+
+        {gridBody}
+      </div>
+    )
+  }
+
+  return gridBody
 }

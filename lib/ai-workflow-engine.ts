@@ -5,11 +5,17 @@ import {
   upsertNurtureLeadToCrm,
   type PresetLabelSpec,
 } from '@/lib/ai-agent-playbook'
-import type {
-  AiAgentProjectRecord,
-  WorkflowDefinition,
-  WorkflowNode,
+import {
+  DEFAULT_GUARDRAILS,
+  type AiAgentProjectRecord,
+  type KnowledgeSourceItem,
+  type WorkflowDefinition,
+  type WorkflowNode,
 } from '@/lib/ai-workflow-types'
+import {
+  queryShopifyLive,
+  refreshStaleKnowledgeSources,
+} from '@/lib/ai-knowledge-sync'
 
 export interface WorkflowExecutionState {
   projectId?: string
@@ -85,12 +91,58 @@ function matchesEscalation(text: string, keywords: string[]): boolean {
   })
 }
 
-function buildKnowledgeContext(project: AiAgentProjectRecord): string {
+function selectRelevantSnippet(content: string, queryText: string, maxChars: number): string {
+  const clean = String(content || '').trim()
+  if (clean.length <= maxChars) return clean
+  const terms = String(queryText || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3)
+  if (terms.length === 0) return clean.slice(0, maxChars)
+
+  const blocks = clean.split(/\n{2,}|---/)
+  const scored = blocks.map((b, i) => {
+    const lower = b.toLowerCase()
+    const score = terms.reduce((acc, t) => acc + (lower.includes(t) ? 1 : 0), 0)
+    return { b, i, score }
+  })
+  const hits = scored.filter((x) => x.score > 0).sort((a, b) => b.score - a.score)
+  if (hits.length === 0) return clean.slice(0, maxChars)
+
+  const out: string[] = []
+  let len = 0
+  for (const h of hits) {
+    if (len + h.b.length + 2 > maxChars && out.length > 0) break
+    out.push(h.b.slice(0, Math.max(200, maxChars - len)))
+    len += h.b.length + 2
+  }
+  return out.join('\n\n')
+}
+
+function buildKnowledgeContext(
+  project: AiAgentProjectRecord,
+  latestText = '',
+  resolvedSources?: KnowledgeSourceItem[]
+): string {
   const lines: string[] = []
   const gp = project.agent_config?.globalPrompt
   if (gp?.role) lines.push(`Role: ${gp.role}`)
   if (gp?.goal) lines.push(`Goal: ${gp.goal}`)
   if (gp?.tone) lines.push(`Tone: ${gp.tone}`)
+
+  const guardrails =
+    Array.isArray(gp?.guardrails) && gp.guardrails.length > 0
+      ? gp.guardrails
+      : DEFAULT_GUARDRAILS
+  if (guardrails.length > 0) {
+    lines.push('\nGuardrails (MUST strictly obey):')
+    for (const g of guardrails) {
+      if (String(g || '').trim()) lines.push(`- ${g.trim()}`)
+    }
+  }
+
+  const kbEnabled = project.tools_config?.systemTools?.knowledgeBase !== false
+  if (!kbEnabled) return lines.join('\n')
 
   const kb = project.knowledge_base
   if (kb?.customFaqs?.length) {
@@ -105,7 +157,57 @@ function buildKnowledgeContext(project: AiAgentProjectRecord): string {
       lines.push(`Q: ${f.question}\nA: ${f.shortAnswer}`)
     }
   }
+
+  const sources = (resolvedSources ?? kb?.sources ?? []).filter(
+    (s) => s && s.status === 'ready' && s.content
+  )
+  if (sources.length > 0) {
+    const budgetTotal = 12000
+    const perSourceMax = Math.max(1800, Math.floor(budgetTotal / sources.length))
+    let used = 0
+    lines.push('\nConnected Knowledge Base Data Sources:')
+    for (const src of sources) {
+      if (used >= budgetTotal) break
+      const alloc = Math.min(perSourceMax, budgetTotal - used)
+      const snippet = selectRelevantSnippet(src.content, latestText, alloc)
+      const syncTag = src.lastSyncedAt ? ` (synced ${src.lastSyncedAt.slice(0, 16).replace('T', ' ')} UTC)` : ''
+      lines.push(
+        `\n[Source: ${src.type.toUpperCase()} — ${src.name}${src.url ? ` | ${src.url}` : ''}${syncTag}]\n${snippet}`
+      )
+      used += snippet.length
+    }
+  }
+
   return lines.join('\n')
+}
+
+function runSafeCodeTransform(expression: string, vars: Record<string, string>): string {
+  const expr = String(expression || '').trim()
+  if (!expr) return ''
+  // Safe, no-eval expression helpers:
+  // 1) json.path from {{var}}  e.g. "pick:api_result:user.name"
+  const pickMatch = expr.match(/^pick:([a-zA-Z0-9_]+):([a-zA-Z0-9_.]+)$/)
+  if (pickMatch) {
+    try {
+      const parsed = JSON.parse(vars[pickMatch[1]] || '{}')
+      const val = pickMatch[2].split('.').reduce((acc: any, k) => (acc ? acc[k] : undefined), parsed)
+      return val === undefined || val === null ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val)
+    } catch {
+      return ''
+    }
+  }
+  // 2) regex extract  e.g. "match:user_msg:\\d+"
+  const regexMatch = expr.match(/^match:([a-zA-Z0-9_]+):(.+)$/)
+  if (regexMatch) {
+    try {
+      const m = String(vars[regexMatch[1]] || '').match(new RegExp(regexMatch[2], 'i'))
+      return m ? (m[1] ?? m[0]) : ''
+    } catch {
+      return ''
+    }
+  }
+  // 3) default: interpolate {{vars}}
+  return interpolateVars(expr, vars)
 }
 
 async function runProjectOpenAi(params: {
@@ -115,6 +217,8 @@ async function runProjectOpenAi(params: {
   instruction: string
   recentTranscript: string
   latestText: string
+  simulate?: boolean
+  roleOverride?: string
 }): Promise<{ canHandle: boolean; reply: string; escalationReason?: string }> {
   const cfg = await getOrgOpenAiConfig(params.db, params.orgSlug)
   if (!cfg.apiKey) {
@@ -124,16 +228,29 @@ async function runProjectOpenAi(params: {
       escalationReason: 'OpenAI API key not configured for this organization yet.',
     }
   }
+
+  let resolvedSources: KnowledgeSourceItem[] | undefined
+  if (params.project.tools_config?.systemTools?.knowledgeBase !== false) {
+    resolvedSources = await refreshStaleKnowledgeSources({
+      db: params.db,
+      orgSlug: params.orgSlug,
+      project: params.project,
+      latestUserText: params.latestText,
+      simulate: params.simulate,
+    })
+  }
+
   const behaviour = params.project.agent_config?.behaviour
   const oneQ =
     behaviour?.oneQuestionAtATime !== false
       ? 'CRITICAL: Ask AT MOST ONE short question in your reply.'
       : ''
   const sys = [
-    buildKnowledgeContext(params.project),
+    buildKnowledgeContext(params.project, params.latestText, resolvedSources),
+    params.roleOverride ? `\nSpecialist Crew Role: ${params.roleOverride}` : '',
     params.instruction ? `\nNode Instruction: ${params.instruction}` : '',
     oneQ,
-    'Use ONLY facts from the Knowledge Base above. Never invent pricing or internal admin info.',
+    'Use ONLY facts from the Knowledge Base above. Never invent pricing, stock, or internal admin info.',
     'Return strict JSON: { "canHandle": boolean, "reply": string, "escalationReason": string }.',
   ]
     .filter(Boolean)
@@ -218,7 +335,7 @@ export async function runWorkflowTurn(params: {
     simulate = false,
   } = params
 
-  const wf: WorkflowDefinition | undefined =
+  let wf: WorkflowDefinition | undefined =
     (params.workflowId && project.workflows.find((w) => w.id === params.workflowId)) ||
     project.workflows[0]
 
@@ -377,7 +494,7 @@ export async function runWorkflowTurn(params: {
       const edge = getOutgoingEdge(wf, waitingNode.id, 'next')
       current = edge ? findNode(wf, edge.target) : undefined
       nextState.awaitingInput = false
-    } else if (waitingNode?.type === 'ai_respond') {
+    } else if (waitingNode?.type === 'ai_respond' || waitingNode?.type === 'crew') {
       current = waitingNode
       nextState.awaitingInput = false
     }
@@ -385,8 +502,8 @@ export async function runWorkflowTurn(params: {
     current = wf.nodes.find((n) => n.type === 'start') || wf.nodes[0]
   }
 
-  // Walk non-pausing nodes (max 10 hops to guard against cycles)
-  for (let hops = 0; hops < 10 && current; hops++) {
+  // Walk non-pausing nodes (max 16 hops to guard against cycles)
+  for (let hops = 0; hops < 16 && current; hops++) {
     visitedNodeIds.push(current.id)
 
     if (current.type === 'start') {
@@ -541,15 +658,23 @@ export async function runWorkflowTurn(params: {
       }
     }
 
-    if (current.type === 'ai_respond') {
+    if (current.type === 'ai_respond' || current.type === 'crew') {
       usedOpenAi = true
+      const isCrew = current.type === 'crew'
       const ai = await runProjectOpenAi({
         db,
         orgSlug,
         project,
-        instruction: interpolateVars(current.data?.aiInstruction || '', baseVars),
+        instruction: interpolateVars(
+          isCrew ? current.data?.crewInstruction || '' : current.data?.aiInstruction || '',
+          baseVars
+        ),
         recentTranscript,
         latestText,
+        simulate,
+        roleOverride: isCrew
+          ? `${current.data?.crewName || 'Specialist'}: ${current.data?.crewRole || ''}`
+          : undefined,
       })
       if (!ai.canHandle || !ai.reply) {
         return {
@@ -572,6 +697,205 @@ export async function runWorkflowTurn(params: {
       }
       nextState.currentNodeId = current.id
       nextState.awaitingInput = true
+      break
+    }
+
+    if (current.type === 'set_var') {
+      const k = String(current.data?.variableName || '').trim()
+      if (k) {
+        baseVars[k] = interpolateVars(current.data?.setValue || '', baseVars)
+        nextState.variables = baseVars
+        crmActionPreview = `Set {{${k}}} = "${baseVars[k].slice(0, 60)}"`
+      }
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'operator') {
+      const srcKey = String(current.data?.operatorSourceVar || '').trim()
+      const outKey = String(current.data?.operatorOutputVar || srcKey || 'result').trim()
+      const rawVal = String(baseVars[srcKey] || '')
+      const arg1 = interpolateVars(current.data?.operatorArg1 || '', baseVars)
+      const arg2 = interpolateVars(current.data?.operatorArg2 || '', baseVars)
+      const mode = current.data?.operatorMode || 'trim'
+      let out = rawVal
+      if (mode === 'uppercase') out = rawVal.toUpperCase()
+      else if (mode === 'lowercase') out = rawVal.toLowerCase()
+      else if (mode === 'trim') out = rawVal.trim()
+      else if (mode === 'append') out = `${rawVal}${arg1}`
+      else if (mode === 'replace') out = arg1 ? rawVal.split(arg1).join(arg2) : rawVal
+      else if (mode === 'add') out = String((Number(rawVal) || 0) + (Number(arg1) || 0))
+      else if (mode === 'multiply') out = String((Number(rawVal) || 0) * (Number(arg1) || 1))
+      baseVars[outKey] = out
+      nextState.variables = baseVars
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'code') {
+      const outKey = String(current.data?.codeOutputVar || 'code_result').trim()
+      const val = runSafeCodeTransform(current.data?.codeExpression || '', baseVars)
+      baseVars[outKey] = val.slice(0, 1000)
+      nextState.variables = baseVars
+      crmActionPreview = `Code → {{${outKey}}} = "${baseVars[outKey].slice(0, 60)}"`
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'function_call') {
+      const fnUrl = interpolateVars(current.data?.functionEndpoint || '', baseVars).trim()
+      const outKey = String(current.data?.functionOutputVar || 'fn_result').trim()
+      if (fnUrl && !simulate) {
+        try {
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 6000)
+          const res = await fetch(fnUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              functionName: current.data?.functionName || '',
+              variables: baseVars,
+              channel,
+              threadId,
+            }),
+            signal: controller.signal,
+          })
+          clearTimeout(timer)
+          baseVars[outKey] = (await res.text()).slice(0, 800)
+          nextState.variables = baseVars
+        } catch (err) {
+          console.warn('[Workflow Engine] Function call warning:', err)
+        }
+      } else if (simulate) {
+        crmActionPreview = `[Dry Run] Would run function "${current.data?.functionName || 'custom'}"${fnUrl ? ` → ${fnUrl}` : ''}`
+      }
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'integration_action') {
+      const provider = current.data?.integrationProvider || 'shopify'
+      const outKey = String(current.data?.integrationOutputVar || 'integration_result').trim()
+      const queryText = interpolateVars(current.data?.integrationQuery || latestText, baseVars)
+      if (provider === 'shopify') {
+        const shopSource = (project.knowledge_base?.sources || []).find((s) => s.type === 'shopify')
+        const domain =
+          current.data?.integrationEndpoint ||
+          shopSource?.metadata?.shopifyDomain ||
+          shopSource?.url ||
+          ''
+        if (domain) {
+          try {
+            const liveText = await queryShopifyLive(
+              domain,
+              queryText,
+              shopSource?.metadata?.storefrontToken
+            )
+            baseVars[outKey] = liveText
+            nextState.variables = baseVars
+            crmActionPreview = `Live Shopify lookup (${domain}): matched results saved to {{${outKey}}}`
+          } catch (err: any) {
+            crmActionPreview = `Shopify lookup failed: ${err?.message || 'error'}`
+          }
+        } else {
+          crmActionPreview = 'Shopify integration: add a store domain in Knowledge Base or node settings.'
+        }
+      } else {
+        const ep = interpolateVars(current.data?.integrationEndpoint || '', baseVars).trim()
+        if (ep && !simulate) {
+          try {
+            const controller = new AbortController()
+            const timer = setTimeout(() => controller.abort(), 6000)
+            const res = await fetch(ep, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                provider,
+                action: current.data?.integrationAction || 'trigger',
+                query: queryText,
+                variables: baseVars,
+              }),
+              signal: controller.signal,
+            })
+            clearTimeout(timer)
+            baseVars[outKey] = (await res.text()).slice(0, 800)
+            nextState.variables = baseVars
+          } catch (err) {
+            console.warn('[Workflow Engine] Integration action warning:', err)
+          }
+        } else {
+          crmActionPreview = `[Dry Run] Would trigger ${provider} (${current.data?.integrationAction || 'action'})`
+        }
+      }
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'mcp_call') {
+      const mcpUrl = interpolateVars(current.data?.mcpServerUrl || '', baseVars).trim()
+      const mcpTool = interpolateVars(current.data?.mcpToolName || '', baseVars).trim()
+      const outKey = String(current.data?.mcpOutputVar || 'mcp_result').trim()
+      if (mcpUrl && mcpTool && !simulate) {
+        try {
+          let argsObj: Record<string, any> = {}
+          try {
+            argsObj = JSON.parse(interpolateVars(current.data?.mcpArgsJson || '{}', baseVars))
+          } catch {
+            argsObj = { query: latestText }
+          }
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 7000)
+          const res = await fetch(mcpUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: Date.now(),
+              method: 'tools/call',
+              params: { name: mcpTool, arguments: argsObj },
+            }),
+            signal: controller.signal,
+          })
+          clearTimeout(timer)
+          baseVars[outKey] = (await res.text()).slice(0, 1000)
+          nextState.variables = baseVars
+        } catch (err) {
+          console.warn('[Workflow Engine] MCP call warning:', err)
+        }
+      } else {
+        crmActionPreview = `[Dry Run] Would call MCP tool "${mcpTool || 'tool'}" on ${mcpUrl || '(no URL)'}`
+      }
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'sub_workflow') {
+      const targetWf = project.workflows.find((w) => w.id === current?.data?.targetWorkflowId)
+      if (targetWf && targetWf.id !== wf.id) {
+        wf = targetWf
+        nextState.workflowId = targetWf.id
+        current = targetWf.nodes.find((n) => n.type === 'start') || targetWf.nodes[0]
+        crmActionPreview = `Jumped into workflow "${targetWf.name}"`
+        continue
+      }
+      const edge = getOutgoingEdge(wf, current.id, 'next')
+      current = edge ? findNode(wf, edge.target) : undefined
+      continue
+    }
+
+    if (current.type === 'end') {
+      const closing = interpolateVars(current.data?.message || '', baseVars).trim()
+      if (closing) replyParts.push(closing)
+      if (current.data?.endLabelId) labelsToAdd.push(current.data.endLabelId)
+      nextState.currentNodeId = null
+      nextState.awaitingInput = false
+      crmActionPreview = crmActionPreview || 'Conversation ended cleanly.'
       break
     }
   }
