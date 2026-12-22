@@ -475,12 +475,27 @@ export async function processWhatsAppWebhookPayload(
               continue
             }
 
+            let hasPublishedWaProject = false
+            if (!aiAutoReplyEnabled && !isOwnNumber) {
+              const { data: pubRows } = await db
+                .from('marketing_ai_projects')
+                .select('id, published_channels')
+                .eq('organization_slug', orgSlug)
+                .eq('status', 'published')
+                .limit(10)
+              hasPublishedWaProject = (pubRows || []).some(
+                (p: any) =>
+                  Array.isArray(p.published_channels) &&
+                  p.published_channels.includes('whatsapp')
+              )
+            }
             const playbook =
-              !aiAutoReplyEnabled && !isOwnNumber
+              !aiAutoReplyEnabled && !hasPublishedWaProject && !isOwnNumber
                 ? await getOrgPlaybook(db, orgSlug)
                 : null
             const shouldRunAi =
               aiAutoReplyEnabled === true ||
+              hasPublishedWaProject ||
               Boolean(playbook?.enabled && playbook?.channels?.whatsapp)
 
             if (

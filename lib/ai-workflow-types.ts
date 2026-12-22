@@ -1,0 +1,902 @@
+export type ProjectType = 'chat' | 'voice'
+export type ProjectObjective = 'resolution' | 'conversion'
+export type ProjectStatus = 'draft' | 'published'
+export type PublishChannelId = 'whatsapp' | 'instagram' | 'facebook' | 'tiktok' | 'email'
+
+export type WorkflowNodeType =
+  | 'start'
+  | 'message_buttons'
+  | 'capture_input'
+  | 'ai_respond'
+  | 'condition'
+  | 'crm_label'
+  | 'send_link'
+  | 'api_call'
+  | 'human_handoff'
+
+export interface WorkflowButtonOption {
+  id: string
+  label: string // Max 20 chars for WhatsApp reply buttons
+}
+
+export interface WorkflowNode {
+  id: string
+  type: WorkflowNodeType
+  title: string
+  x: number
+  y: number
+  data: {
+    message?: string
+    buttons?: WorkflowButtonOption[]
+    variableName?: string
+    validation?: 'text' | 'email' | 'phone'
+    quickButtonLabel?: string
+    invalidMessage?: string
+    aiInstruction?: string
+    conditionVar?: string
+    conditionOp?: 'equals' | 'contains' | 'not_empty' | 'is_empty'
+    conditionValue?: string
+    labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up'
+    saveToCrmStage?: '' | 'nurture' | 'hot_lead'
+    linkUrl?: string
+    apiUrl?: string
+    apiMethod?: 'GET' | 'POST'
+    apiOutputVar?: string
+    handoffReason?: string
+  }
+}
+
+export interface WorkflowEdge {
+  id: string
+  source: string
+  sourceHandle: string
+  target: string
+  label?: string
+}
+
+export interface WorkflowDefinition {
+  id: string
+  name: string
+  triggerDescription: string
+  nodes: WorkflowNode[]
+  edges: WorkflowEdge[]
+}
+
+export interface AgentGlobalPrompt {
+  role: string
+  goal: string
+  tone: string
+  timezone: string
+  defaultGuidelines: boolean
+}
+
+export interface AgentInstructions {
+  startingMessage: string
+  toolRules: string[]
+}
+
+export interface AgentBehaviour {
+  model: string
+  temperature: number
+  oneQuestionAtATime: boolean
+  escalationKeywords: string[]
+  fallbackMessage: string
+}
+
+export interface AgentProjectConfig {
+  globalPrompt: AgentGlobalPrompt
+  instructions: AgentInstructions
+  behaviour: AgentBehaviour
+}
+
+export interface SystemToolsConfig {
+  createCrmLead: boolean
+  draftPreCallNotes: boolean
+  roundRobinAssign: boolean
+  autoLabelChats: boolean
+  sendReminderPrefButtons: boolean
+  trackedLinks: boolean
+}
+
+export interface GlobalCustomTool {
+  id: string
+  kind: 'api' | 'function' | 'mcp'
+  name: string
+  description: string
+  endpoint: string
+  method: 'GET' | 'POST'
+  enabled: boolean
+}
+
+export interface ProjectToolsConfig {
+  systemTools: SystemToolsConfig
+  globalTools: GlobalCustomTool[]
+}
+
+export interface ProjectCustomFaq {
+  id: string
+  question: string
+  answer: string
+}
+
+export interface ProjectKnowledgeBase {
+  useFrontEndFaqs: boolean
+  customFaqs: ProjectCustomFaq[]
+}
+
+export interface ProjectVariable {
+  name: string
+  description: string
+  defaultValue?: string
+  isSystem?: boolean
+}
+
+export interface AiAgentProjectRecord {
+  id: string
+  organization_slug: string
+  name: string
+  type: ProjectType
+  objective: ProjectObjective
+  status: ProjectStatus
+  published_channels: PublishChannelId[]
+  agent_config: AgentProjectConfig
+  workflows: WorkflowDefinition[]
+  tools_config: ProjectToolsConfig
+  knowledge_base: ProjectKnowledgeBase
+  variables: ProjectVariable[]
+  created_by?: string | null
+  updated_by?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export const SYSTEM_VARIABLES: ProjectVariable[] = [
+  { name: 'contact_name', description: 'Customer name from WhatsApp / Social profile', isSystem: true },
+  { name: 'contact_phone', description: 'Customer phone number', isSystem: true },
+  { name: 'channel', description: 'Originating channel (whatsapp, instagram, facebook, email)', isSystem: true },
+  { name: 'thread_id', description: 'Unique Unified Chats thread ID for attribution', isSystem: true },
+]
+
+export const DEFAULT_SYSTEM_TOOLS: SystemToolsConfig = {
+  createCrmLead: true,
+  draftPreCallNotes: true,
+  roundRobinAssign: true,
+  autoLabelChats: true,
+  sendReminderPrefButtons: true,
+  trackedLinks: true,
+}
+
+export const PUBLISH_CHANNEL_META: Array<{
+  id: PublishChannelId
+  label: string
+  subtitle: string
+  hasWebhook: boolean
+}> = [
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp',
+    subtitle: 'Meta Cloud API & Business App Coexistence',
+    hasWebhook: true,
+  },
+  {
+    id: 'instagram',
+    label: 'Instagram',
+    subtitle: 'DMs & Comment automation',
+    hasWebhook: true,
+  },
+  {
+    id: 'facebook',
+    label: 'Facebook',
+    subtitle: 'Messenger DMs & Page comments',
+    hasWebhook: true,
+  },
+  {
+    id: 'tiktok',
+    label: 'TikTok',
+    subtitle: 'Publishing & insights (DM webhook gated by TikTok)',
+    hasWebhook: false,
+  },
+  {
+    id: 'email',
+    label: 'Email',
+    subtitle: 'Gmail & Outlook inbox drafting',
+    hasWebhook: false,
+  },
+]
+
+export const WORKFLOW_NODE_META: Record<
+  WorkflowNodeType,
+  {
+    category: 'Trigger' | 'Conversation' | 'Logic' | 'Actions & Tools'
+    label: string
+    description: string
+    accentBorder: string
+    accentBg: string
+    accentText: string
+  }
+> = {
+  start: {
+    category: 'Trigger',
+    label: 'Start',
+    description: 'Entry point when a new chat arrives',
+    accentBorder: 'border-emerald-500/60',
+    accentBg: 'bg-emerald-500/15',
+    accentText: 'text-emerald-300',
+  },
+  message_buttons: {
+    category: 'Conversation',
+    label: 'Message & Buttons',
+    description: 'Send text with up to 3 quick-tap buttons',
+    accentBorder: 'border-cyan-500/60',
+    accentBg: 'bg-cyan-500/15',
+    accentText: 'text-cyan-300',
+  },
+  capture_input: {
+    category: 'Conversation',
+    label: 'Ask & Capture',
+    description: 'Ask 1 question and save answer to a variable',
+    accentBorder: 'border-sky-500/60',
+    accentBg: 'bg-sky-500/15',
+    accentText: 'text-sky-300',
+  },
+  ai_respond: {
+    category: 'Conversation',
+    label: 'AI Answer',
+    description: 'Reply using Global Prompt & Knowledge Base',
+    accentBorder: 'border-violet-500/60',
+    accentBg: 'bg-violet-500/15',
+    accentText: 'text-violet-300',
+  },
+  condition: {
+    category: 'Logic',
+    label: 'Condition',
+    description: 'Branch True / False based on a variable',
+    accentBorder: 'border-amber-500/60',
+    accentBg: 'bg-amber-500/15',
+    accentText: 'text-amber-300',
+  },
+  crm_label: {
+    category: 'Actions & Tools',
+    label: 'CRM & Label',
+    description: 'Apply chat label and/or save CRM lead',
+    accentBorder: 'border-purple-500/60',
+    accentBg: 'bg-purple-500/15',
+    accentText: 'text-purple-300',
+  },
+  send_link: {
+    category: 'Actions & Tools',
+    label: 'Send Link',
+    description: 'Send a tracked booking, signup, or payment link',
+    accentBorder: 'border-[#C9A66B]/70',
+    accentBg: 'bg-[#C9A66B]/15',
+    accentText: 'text-[#E5C687]',
+  },
+  api_call: {
+    category: 'Actions & Tools',
+    label: 'API / Webhook',
+    description: 'Call an external HTTP API or webhook',
+    accentBorder: 'border-blue-500/60',
+    accentBg: 'bg-blue-500/15',
+    accentText: 'text-blue-300',
+  },
+  human_handoff: {
+    category: 'Actions & Tools',
+    label: 'Human Handoff',
+    description: 'Flag Request Human & notify your team',
+    accentBorder: 'border-red-500/60',
+    accentBg: 'bg-red-500/15',
+    accentText: 'text-red-300',
+  },
+}
+
+export function createBlankProjectData(params: {
+  name: string
+  type: ProjectType
+  objective: ProjectObjective
+}): Omit<AiAgentProjectRecord, 'id' | 'organization_slug'> {
+  const isConversion = params.objective === 'conversion'
+  return {
+    name: params.name.trim() || 'Untitled Agent',
+    type: params.type,
+    objective: params.objective,
+    status: 'draft',
+    published_channels: [],
+    agent_config: {
+      globalPrompt: {
+        role: isConversion
+          ? 'You are a friendly sales & qualification specialist helping prospective customers find the right solution.'
+          : 'You are a patient customer support specialist helping customers resolve questions and issues quickly.',
+        goal: isConversion
+          ? 'Qualify each lead naturally one question at a time, answer FAQs clearly, and guide ready buyers to book a call or sign up.'
+          : 'Resolve the customer issue accurately on the first reply. If you cannot resolve it, smoothly hand off to a human agent.',
+        tone: 'Warm, clear, concise plain English (1-3 short sentences). Match the customer energy.',
+        timezone: 'Africa/Nairobi',
+        defaultGuidelines: true,
+      },
+      instructions: {
+        startingMessage:
+          'Greet the user concisely and offer quick-tap buttons so they can pick what they need right away.',
+        toolRules: [
+          'Use /crm_label when a lead qualifies as Hot Lead, Nurture, or Request Human.',
+          'Use /send_link for bookings, signups, or payment links instead of typing long instructions.',
+          'Use /human_handoff immediately when the customer asks for a real person or has a billing dispute.',
+        ],
+      },
+      behaviour: {
+        model: 'gpt-4o-mini',
+        temperature: 0.35,
+        oneQuestionAtATime: true,
+        escalationKeywords: ['speak to human', 'real person', 'agent please', 'refund', 'complaint'],
+        fallbackMessage:
+          'I want to make sure you get the exact right help — let me bring in a member of our team.',
+      },
+    },
+    workflows: [
+      {
+        id: 'wf_main',
+        name: 'Main Conversation Flow',
+        triggerDescription: 'Runs automatically when a new customer sends a message.',
+        nodes: [
+          {
+            id: 'start',
+            type: 'start',
+            title: 'Start',
+            x: 120,
+            y: 160,
+            data: {},
+          },
+        ],
+        edges: [],
+      },
+    ],
+    tools_config: {
+      systemTools: { ...DEFAULT_SYSTEM_TOOLS },
+      globalTools: [],
+    },
+    knowledge_base: {
+      useFrontEndFaqs: false,
+      customFaqs: [],
+    },
+    variables: [
+      { name: 'business_type', description: 'Type of business the customer runs' },
+      { name: 'lead_name', description: 'Captured full name for CRM / Nurture' },
+      { name: 'lead_email', description: 'Captured email address' },
+      { name: 'lead_phone', description: 'Captured phone number' },
+    ],
+  }
+}
+
+export interface WorkflowTemplateDef {
+  id: 'cillah_agency' | 'ecommerce_store' | 'real_estate' | 'service_business'
+  name: string
+  tagline: string
+  objective: ProjectObjective
+  type: ProjectType
+  channelsHint: PublishChannelId[]
+  build: (customName?: string) => Omit<AiAgentProjectRecord, 'id' | 'organization_slug'>
+}
+
+export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
+  {
+    id: 'cillah_agency',
+    name: 'Cillah WhatsApp Conversion & Nurture',
+    tagline:
+      'Complete visual flow: 3 service buttons → business discovery → Custom (KES 5,000 link) / Sign Up / 1-by-1 Nurture CRM.',
+    objective: 'conversion',
+    type: 'chat',
+    channelsHint: ['whatsapp', 'instagram', 'facebook'],
+    build: (customName) => ({
+      name: customName?.trim() || 'Cillah WhatsApp Agent',
+      type: 'chat',
+      objective: 'conversion',
+      status: 'draft',
+      published_channels: ['whatsapp'],
+      agent_config: {
+        globalPrompt: {
+          role: 'You are the friendly WhatsApp & DM assistant for cillah.dev. You explain services in clean, beginner-friendly English without technical jargon.',
+          goal: 'Understand the customer business one question at a time and guide them cleanly toward Custom Solution (consultation booking), Ready-Made Sign Up, or Nurture (email insights list).',
+          tone: 'Warm, helpful, confident, concise (1-3 short sentences). Always keep conversations easy to follow.',
+          timezone: 'Africa/Nairobi',
+          defaultGuidelines: true,
+        },
+        instructions: {
+          startingMessage:
+            'Welcome to cillah.dev! Offer 3 clear buttons: Websites & Payments, 24/7 AI Inbox Agent, and CRM & Automation.',
+          toolRules: [
+            'Use /send_link for consultations (KES 5,000 M-Pesa/Card on website) and signups to save AI tokens.',
+            'Use /crm_label to tag Hot Lead, Nurture, or Request Human while keeping AI Bot active.',
+            'Ask strictly one question per message so customers are never overwhelmed.',
+          ],
+        },
+        behaviour: {
+          model: 'gpt-4o-mini',
+          temperature: 0.35,
+          oneQuestionAtATime: true,
+          escalationKeywords: ['speak to human', 'real person', 'agent please', 'refund', 'complaint'],
+          fallbackMessage: 'Let me bring in a member of our team to help you personally.',
+        },
+      },
+      workflows: [
+        {
+          id: 'wf_cillah_main',
+          name: 'Main WhatsApp Lead Flow',
+          triggerDescription: 'Starts on every new WhatsApp or social inquiry.',
+          nodes: [
+            {
+              id: 'start',
+              type: 'start',
+              title: 'Start',
+              x: 40,
+              y: 260,
+              data: {},
+            },
+            {
+              id: 'welcome',
+              type: 'message_buttons',
+              title: 'Welcome & Services',
+              x: 280,
+              y: 200,
+              data: {
+                message: 'Welcome to cillah.dev! How can I help your business grow today?',
+                buttons: [
+                  { id: 'svc_website', label: 'Websites & Payments' },
+                  { id: 'svc_ai_inbox', label: '24/7 AI Inbox Agent' },
+                  { id: 'svc_automation', label: 'CRM & Automation' },
+                ],
+              },
+            },
+            {
+              id: 'ask_business',
+              type: 'capture_input',
+              title: 'Ask Business Details',
+              x: 580,
+              y: 220,
+              data: {
+                message: 'Great choice! What kind of business are you running right now?',
+                variableName: 'business_type',
+                validation: 'text',
+              },
+            },
+            {
+              id: 'offer_fork',
+              type: 'message_buttons',
+              title: '2-Option Offer Fork',
+              x: 860,
+              y: 200,
+              data: {
+                message:
+                  'We have 2 ways to get started for {{business_type}} — which option are you leaning towards?',
+                buttons: [
+                  { id: 'offer_custom', label: 'Custom Solution' },
+                  { id: 'offer_signup', label: 'Ready-Made Sign Up' },
+                  { id: 'offer_nurture', label: 'Just Exploring' },
+                ],
+              },
+            },
+            {
+              id: 'custom_pitch',
+              type: 'message_buttons',
+              title: 'Consultation Pitch',
+              x: 1170,
+              y: 40,
+              data: {
+                message:
+                  'To build a custom solution tailored to your business, we start with a 1-on-1 strategy consultation (KES 5,000). Would you like me to send you a booking link?',
+                buttons: [
+                  { id: 'custom_yes', label: 'Yes, Send Link' },
+                  { id: 'custom_questions', label: 'Ask a Question' },
+                ],
+              },
+            },
+            {
+              id: 'label_hot',
+              type: 'crm_label',
+              title: 'Label Hot Lead',
+              x: 1470,
+              y: 20,
+              data: {
+                labelId: 'hot_lead',
+                saveToCrmStage: '',
+              },
+            },
+            {
+              id: 'send_consult_link',
+              type: 'send_link',
+              title: 'Send Booking Link',
+              x: 1740,
+              y: 20,
+              data: {
+                message:
+                  'Here is your booking link — pick your date & time and pay KES 5,000 securely via M-Pesa or Card:',
+                linkUrl:
+                  'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}&company={{business_type}}&phone={{contact_phone}}',
+              },
+            },
+            {
+              id: 'ai_faq',
+              type: 'ai_respond',
+              title: 'Answer FAQ (AI)',
+              x: 1470,
+              y: 160,
+              data: {
+                aiInstruction:
+                  'Answer the user question briefly from the Knowledge Base (max 1 question at a time) and invite them to book or sign up when ready.',
+              },
+            },
+            {
+              id: 'send_signup_link',
+              type: 'send_link',
+              title: 'Send Signup Link',
+              x: 1170,
+              y: 270,
+              data: {
+                message:
+                  'Awesome! You can create your account and start using our ready-made features right away here:',
+                linkUrl:
+                  'https://www.cillah.dev/go/{{channel}}/signup?thread={{thread_id}}&biz={{business_type}}',
+              },
+            },
+            {
+              id: 'nurture_optin',
+              type: 'message_buttons',
+              title: 'Nurture Opt-In',
+              x: 1170,
+              y: 440,
+              data: {
+                message:
+                  'Totally fine! Would you like me to add you to our email list for practical insights on how AI can help {{business_type}} whenever you are ready?',
+                buttons: [
+                  { id: 'nurture_yes', label: 'Yes, Add Me' },
+                  { id: 'nurture_no', label: 'No Thanks' },
+                ],
+              },
+            },
+            {
+              id: 'nurture_name',
+              type: 'capture_input',
+              title: 'Capture Name',
+              x: 1470,
+              y: 400,
+              data: {
+                message: 'Great! What is your full name?',
+                variableName: 'lead_name',
+                validation: 'text',
+              },
+            },
+            {
+              id: 'nurture_email',
+              type: 'capture_input',
+              title: 'Capture Email',
+              x: 1740,
+              y: 400,
+              data: {
+                message: 'Thanks {{lead_name}}! What email address should we send the insights to?',
+                variableName: 'lead_email',
+                validation: 'email',
+                invalidMessage: "That doesn't look like a valid email — which email should we use?",
+              },
+            },
+            {
+              id: 'nurture_phone',
+              type: 'capture_input',
+              title: 'Capture Phone',
+              x: 2010,
+              y: 400,
+              data: {
+                message:
+                  'Got it! Should we save this WhatsApp number ({{contact_phone}}), or would you prefer another phone number?',
+                variableName: 'lead_phone',
+                validation: 'phone',
+                quickButtonLabel: 'Use This Number',
+              },
+            },
+            {
+              id: 'save_nurture_crm',
+              type: 'crm_label',
+              title: 'Save Nurture CRM',
+              x: 2280,
+              y: 400,
+              data: {
+                labelId: 'nurture',
+                saveToCrmStage: 'nurture',
+              },
+            },
+            {
+              id: 'nurture_done',
+              type: 'message_buttons',
+              title: 'Nurture Confirmation',
+              x: 2550,
+              y: 400,
+              data: {
+                message:
+                  "You're all set, {{lead_name}}! We've added you to our insights list — message us anytime you're ready.",
+                buttons: [],
+              },
+            },
+            {
+              id: 'nurture_bye',
+              type: 'message_buttons',
+              title: 'Warm Close',
+              x: 1470,
+              y: 580,
+              data: {
+                message: 'No problem at all! Reach out anytime you want to automate your business.',
+                buttons: [],
+              },
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'start', sourceHandle: 'next', target: 'welcome' },
+            { id: 'e2', source: 'welcome', sourceHandle: 'svc_website', target: 'ask_business', label: 'Websites & Payments' },
+            { id: 'e3', source: 'welcome', sourceHandle: 'svc_ai_inbox', target: 'ask_business', label: '24/7 AI Inbox Agent' },
+            { id: 'e4', source: 'welcome', sourceHandle: 'svc_automation', target: 'ask_business', label: 'CRM & Automation' },
+            { id: 'e5', source: 'ask_business', sourceHandle: 'next', target: 'offer_fork' },
+            { id: 'e6', source: 'offer_fork', sourceHandle: 'offer_custom', target: 'custom_pitch', label: 'Custom Solution' },
+            { id: 'e7', source: 'offer_fork', sourceHandle: 'offer_signup', target: 'send_signup_link', label: 'Ready-Made Sign Up' },
+            { id: 'e8', source: 'offer_fork', sourceHandle: 'offer_nurture', target: 'nurture_optin', label: 'Just Exploring' },
+            { id: 'e9', source: 'custom_pitch', sourceHandle: 'custom_yes', target: 'label_hot', label: 'Yes, Send Link' },
+            { id: 'e10', source: 'label_hot', sourceHandle: 'next', target: 'send_consult_link' },
+            { id: 'e11', source: 'custom_pitch', sourceHandle: 'custom_questions', target: 'ai_faq', label: 'Ask a Question' },
+            { id: 'e12', source: 'nurture_optin', sourceHandle: 'nurture_yes', target: 'nurture_name', label: 'Yes, Add Me' },
+            { id: 'e13', source: 'nurture_optin', sourceHandle: 'nurture_no', target: 'nurture_bye', label: 'No Thanks' },
+            { id: 'e14', source: 'nurture_name', sourceHandle: 'next', target: 'nurture_email' },
+            { id: 'e15', source: 'nurture_email', sourceHandle: 'next', target: 'nurture_phone' },
+            { id: 'e16', source: 'nurture_phone', sourceHandle: 'next', target: 'save_nurture_crm' },
+            { id: 'e17', source: 'save_nurture_crm', sourceHandle: 'next', target: 'nurture_done' },
+          ],
+        },
+      ],
+      tools_config: {
+        systemTools: { ...DEFAULT_SYSTEM_TOOLS },
+        globalTools: [],
+      },
+      knowledge_base: {
+        useFrontEndFaqs: true,
+        customFaqs: [],
+      },
+      variables: [
+        { name: 'business_type', description: 'Business type or industry shared by the prospect' },
+        { name: 'lead_name', description: 'Full name captured during nurture opt-in' },
+        { name: 'lead_email', description: 'Email captured during nurture opt-in' },
+        { name: 'lead_phone', description: 'Preferred phone number captured during nurture opt-in' },
+      ],
+    }),
+  },
+  {
+    id: 'ecommerce_store',
+    name: 'E-Commerce Order & Support Bot',
+    tagline: 'Resolves order tracking, product inquiries, and bulk quote requests in seconds.',
+    objective: 'resolution',
+    type: 'chat',
+    channelsHint: ['whatsapp', 'instagram', 'facebook'],
+    build: (customName) => {
+      const base = createBlankProjectData({
+        name: customName?.trim() || 'E-Commerce Assistant',
+        type: 'chat',
+        objective: 'resolution',
+      })
+      base.workflows = [
+        {
+          id: 'wf_ecom_main',
+          name: 'Shopper Support & Orders',
+          triggerDescription: 'Starts when a shopper messages about products or orders.',
+          nodes: [
+            { id: 'start', type: 'start', title: 'Start', x: 60, y: 200, data: {} },
+            {
+              id: 'welcome',
+              type: 'message_buttons',
+              title: 'Shop Menu',
+              x: 320,
+              y: 160,
+              data: {
+                message: 'Welcome! How can I help you with your order today?',
+                buttons: [
+                  { id: 'browse', label: 'Browse Products' },
+                  { id: 'track', label: 'Track My Order' },
+                  { id: 'bulk', label: 'Bulk Order' },
+                ],
+              },
+            },
+            {
+              id: 'ask_item',
+              type: 'capture_input',
+              title: 'Ask Item Name',
+              x: 620,
+              y: 100,
+              data: {
+                message: 'Which product are you looking for?',
+                variableName: 'product_name',
+                validation: 'text',
+              },
+            },
+            {
+              id: 'ai_help',
+              type: 'ai_respond',
+              title: 'Answer Product FAQ',
+              x: 900,
+              y: 100,
+              data: {
+                aiInstruction: 'Help the customer with {{product_name}} using store FAQs.',
+              },
+            },
+            {
+              id: 'handoff',
+              type: 'human_handoff',
+              title: 'Support Agent',
+              x: 620,
+              y: 280,
+              data: { handoffReason: 'Order tracking or bulk pricing request.' },
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'start', sourceHandle: 'next', target: 'welcome' },
+            { id: 'e2', source: 'welcome', sourceHandle: 'browse', target: 'ask_item', label: 'Browse Products' },
+            { id: 'e3', source: 'ask_item', sourceHandle: 'next', target: 'ai_help' },
+            { id: 'e4', source: 'welcome', sourceHandle: 'track', target: 'handoff', label: 'Track My Order' },
+            { id: 'e5', source: 'welcome', sourceHandle: 'bulk', target: 'handoff', label: 'Bulk Order' },
+          ],
+        },
+      ]
+      return base
+    },
+  },
+  {
+    id: 'real_estate',
+    name: 'Real Estate Buyer Qualifier',
+    tagline: 'Qualifies buyers & renters, captures preferred area, and routes leads Round-Robin.',
+    objective: 'conversion',
+    type: 'chat',
+    channelsHint: ['whatsapp', 'instagram', 'facebook'],
+    build: (customName) => {
+      const base = createBlankProjectData({
+        name: customName?.trim() || 'Real Estate Qualifier',
+        type: 'chat',
+        objective: 'conversion',
+      })
+      base.workflows = [
+        {
+          id: 'wf_re_main',
+          name: 'Property Inquiry Flow',
+          triggerDescription: 'Starts when a buyer or renter asks about listings.',
+          nodes: [
+            { id: 'start', type: 'start', title: 'Start', x: 60, y: 200, data: {} },
+            {
+              id: 'welcome',
+              type: 'message_buttons',
+              title: 'Buy / Rent / List',
+              x: 320,
+              y: 160,
+              data: {
+                message: 'Welcome! How can our property team help you today?',
+                buttons: [
+                  { id: 'buy', label: 'Buy a Property' },
+                  { id: 'rent', label: 'Rent a Home' },
+                  { id: 'list', label: 'List Property' },
+                ],
+              },
+            },
+            {
+              id: 'area',
+              type: 'capture_input',
+              title: 'Preferred Area',
+              x: 620,
+              y: 160,
+              data: {
+                message: 'Which neighborhood or area are you looking at?',
+                variableName: 'preferred_area',
+                validation: 'text',
+              },
+            },
+            {
+              id: 'budget',
+              type: 'capture_input',
+              title: 'Budget Range',
+              x: 900,
+              y: 160,
+              data: {
+                message: 'Great area! What budget range are you comfortable with?',
+                variableName: 'budget',
+                validation: 'text',
+              },
+            },
+            {
+              id: 'hot',
+              type: 'crm_label',
+              title: 'Mark Hot Lead',
+              x: 1180,
+              y: 160,
+              data: { labelId: 'hot_lead', saveToCrmStage: 'hot_lead' },
+            },
+            {
+              id: 'book',
+              type: 'send_link',
+              title: 'Send Viewing Link',
+              x: 1450,
+              y: 160,
+              data: {
+                message: 'Here is our link to book a private viewing with our advisor:',
+                linkUrl: 'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+              },
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'start', sourceHandle: 'next', target: 'welcome' },
+            { id: 'e2', source: 'welcome', sourceHandle: 'buy', target: 'area', label: 'Buy a Property' },
+            { id: 'e3', source: 'welcome', sourceHandle: 'rent', target: 'area', label: 'Rent a Home' },
+            { id: 'e4', source: 'welcome', sourceHandle: 'list', target: 'area', label: 'List Property' },
+            { id: 'e5', source: 'area', sourceHandle: 'next', target: 'budget' },
+            { id: 'e6', source: 'budget', sourceHandle: 'next', target: 'hot' },
+            { id: 'e7', source: 'hot', sourceHandle: 'next', target: 'book' },
+          ],
+        },
+      ]
+      return base
+    },
+  },
+  {
+    id: 'service_business',
+    name: 'Clinic & Service Booking Desk',
+    tagline: 'Resolves common questions, shares hours/pricing, and sends appointment links.',
+    objective: 'resolution',
+    type: 'chat',
+    channelsHint: ['whatsapp', 'instagram'],
+    build: (customName) => {
+      const base = createBlankProjectData({
+        name: customName?.trim() || 'Service Booking Desk',
+        type: 'chat',
+        objective: 'resolution',
+      })
+      base.workflows = [
+        {
+          id: 'wf_svc_main',
+          name: 'Appointment & FAQ Flow',
+          triggerDescription: 'Starts on every incoming customer chat.',
+          nodes: [
+            { id: 'start', type: 'start', title: 'Start', x: 60, y: 180, data: {} },
+            {
+              id: 'welcome',
+              type: 'message_buttons',
+              title: 'Main Menu',
+              x: 320,
+              y: 160,
+              data: {
+                message: 'Hello! How can our team help you today?',
+                buttons: [
+                  { id: 'book', label: 'Book Appointment' },
+                  { id: 'faq', label: 'Ask a Question' },
+                ],
+              },
+            },
+            {
+              id: 'link',
+              type: 'send_link',
+              title: 'Send Booking Link',
+              x: 620,
+              y: 90,
+              data: {
+                message: 'Pick your preferred date and time right here:',
+                linkUrl: 'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+              },
+            },
+            {
+              id: 'ai',
+              type: 'ai_respond',
+              title: 'AI FAQ Support',
+              x: 620,
+              y: 250,
+              data: {
+                aiInstruction: 'Answer the customer question clearly and concisely.',
+              },
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'start', sourceHandle: 'next', target: 'welcome' },
+            { id: 'e2', source: 'welcome', sourceHandle: 'book', target: 'link', label: 'Book Appointment' },
+            { id: 'e3', source: 'welcome', sourceHandle: 'faq', target: 'ai', label: 'Ask a Question' },
+          ],
+        },
+      ]
+      return base
+    },
+  },
+]

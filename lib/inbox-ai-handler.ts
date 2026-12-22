@@ -12,6 +12,8 @@ import {
   type PresetLabelSpec,
 } from '@/lib/ai-agent-playbook'
 import { sendWhatsAppReplyButtons } from '@/lib/whatsapp'
+import { runWorkflowTurn, type WorkflowExecutionState } from '@/lib/ai-workflow-engine'
+import type { AiAgentProjectRecord } from '@/lib/ai-workflow-types'
 
 export type InboxHandlerMode = 'ai' | 'request_human' | 'human'
 
@@ -952,12 +954,161 @@ export async function evaluateAndHandleInboxWithAI(params: {
   ])
 
   const prevMeta = (thread.metadata || {}) as Record<string, any>
-  const flowState = (prevMeta.ai_flow_state || {}) as AiFlowState
-  const outboundCount = recentMessages.filter((m) => m.direction === 'outbound').length
   const transcript = recentMessages
     .slice(-12)
     .map((m) => `${m.direction === 'inbound' ? 'Client' : m.sender_name}: ${m.body}`)
     .join('\n')
+
+  // Prefer any PUBLISHED visual workflow project for this org + channel!
+  let publishedProject: AiAgentProjectRecord | null = null
+  try {
+    const { data: projRows } = await db
+      .from('marketing_ai_projects')
+      .select('*')
+      .eq('organization_slug', thread.organization_slug)
+      .eq('status', 'published')
+      .order('updated_at', { ascending: false })
+      .limit(10)
+
+    if (Array.isArray(projRows)) {
+      publishedProject =
+        (projRows.find(
+          (p: any) =>
+            Array.isArray(p.published_channels) && p.published_channels.includes(thread.channel)
+        ) as AiAgentProjectRecord) || null
+    }
+  } catch {
+    publishedProject = null
+  }
+
+  if (publishedProject) {
+    const prevWfState = (prevMeta.ai_workflow_state || { variables: {} }) as WorkflowExecutionState
+    const wfResult = await runWorkflowTurn({
+      db,
+      orgSlug: thread.organization_slug,
+      project: publishedProject,
+      state: prevWfState,
+      latestText,
+      interactiveId,
+      recentTranscript: transcript,
+      contactName: thread.contact_name || 'Friend',
+      contactPhone: thread.contact_handle || thread.contact_id || '',
+      channel: thread.channel,
+      threadId: thread.id,
+      simulate: false,
+    })
+
+    const autoLabelEnabled = publishedProject.tools_config?.systemTools?.autoLabelChats !== false
+
+    if (wfResult.escalate || !wfResult.reply) {
+      const updated = await applyChatLabelsToThread(
+        db,
+        thread.id,
+        autoLabelEnabled ? ['request_human'] : [],
+        {
+          setHandlerMode: 'request_human',
+          humanRequestedReason:
+            wfResult.escalationReason || 'Workflow routed this chat to a human team member.',
+          extraMeta: { ai_workflow_state: wfResult.nextState },
+        }
+      )
+      return {
+        action: 'escalated_human',
+        reason: wfResult.escalationReason || 'Escalated to human team member.',
+        thread: updated || thread,
+      }
+    }
+
+    let externalMessageId = `ai-wf-${Date.now()}`
+    let deliveryStatus: 'sent' | 'delivered' | 'failed' | 'local_only' = 'local_only'
+    let errorMessage: string | null = null
+
+    if (thread.channel === 'whatsapp' && wfResult.buttons.length > 0) {
+      const waCreds = await resolveOrgWhatsAppCredentials(
+        db,
+        thread.organization_slug,
+        thread.external_account_id
+      )
+      const recipient = String(thread.contact_id || thread.contact_handle || '').trim()
+      const waRes = await sendWhatsAppReplyButtons({
+        to: recipient,
+        bodyText: wfResult.reply,
+        buttons: wfResult.buttons,
+        phoneNumberId: waCreds.phoneNumberId,
+        accessToken: waCreds.accessToken,
+      })
+      if (waRes.success) {
+        deliveryStatus = 'sent'
+        externalMessageId = String((waRes as any)?.data?.messages?.[0]?.id || externalMessageId)
+      } else {
+        deliveryStatus = 'failed'
+        errorMessage = waRes.error || 'Could not send interactive buttons.'
+      }
+    } else {
+      const dispatch = await dispatchInboxReply(db, thread, wfResult.reply)
+      externalMessageId = dispatch.externalMessageId
+      deliveryStatus = dispatch.deliveryStatus
+      errorMessage = dispatch.errorMessage || null
+    }
+
+    const { data: savedMsg } = await db
+      .from('marketing_inbox_messages')
+      .insert({
+        thread_id: thread.id,
+        organization_slug: thread.organization_slug,
+        channel: thread.channel,
+        external_message_id: externalMessageId,
+        direction: 'outbound',
+        sender_name: 'AI Bot',
+        sender_id: 'ai-bot',
+        body:
+          wfResult.buttons.length > 0
+            ? `${wfResult.reply}\n\n[Options: ${wfResult.buttons.map((b) => b.title).join(' | ')}]`
+            : wfResult.reply,
+        sent_at: nowIso,
+        sent_by_email: 'ai-bot@cillah.dev',
+        delivery_status: deliveryStatus,
+        error_message: errorMessage,
+      })
+      .select('*')
+      .single()
+
+    const labeledThread = await applyChatLabelsToThread(
+      db,
+      thread.id,
+      autoLabelEnabled ? wfResult.labelsToAdd : [],
+      {
+        setHandlerMode: 'ai',
+        extraMeta: {
+          ai_workflow_state: wfResult.nextState,
+          assigned_to_name: null,
+          human_requested_reason: null,
+        },
+      }
+    )
+
+    const { data: updatedThread } = await db
+      .from('marketing_inbox_threads')
+      .update({
+        assigned_to_email: null,
+        last_message_preview: wfResult.reply.slice(0, 280),
+        last_message_at: nowIso,
+        unread_count: 0,
+        updated_at: nowIso,
+      })
+      .eq('id', thread.id)
+      .select('*')
+      .single()
+
+    return {
+      action: 'replied',
+      message: savedMsg as InboxMessageRecord,
+      thread: (updatedThread as InboxThreadRecord) || labeledThread || thread,
+    }
+  }
+
+  const flowState = (prevMeta.ai_flow_state || {}) as AiFlowState
+  const outboundCount = recentMessages.filter((m) => m.direction === 'outbound').length
 
   const result = await computeAiPlaybookTurn({
     config: playbook.config,
