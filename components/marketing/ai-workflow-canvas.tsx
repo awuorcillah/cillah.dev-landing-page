@@ -38,6 +38,7 @@ import {
   PanelRight,
 } from 'lucide-react'
 import {
+  CILLAH_QUICK_LINKS,
   GLOBAL_TOOL_CATALOG,
   PUBLISH_CHANNEL_META,
   WORKFLOW_NODE_META,
@@ -459,9 +460,11 @@ export default function AiWorkflowCanvas({
                         ? { labelId: 'hot_lead', saveToCrmStage: '' }
                         : type === 'send_link'
                           ? {
-                              message: 'Use this link to continue:',
+                              message:
+                                'Tap the button below to pick your date & time and pay KES 5,000 securely via M-Pesa or Card:',
+                              linkButtonLabel: 'Book Consultation',
                               linkUrl:
-                                'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}',
+                                'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}&company={{business_type}}&phone={{contact_phone}}',
                             }
                           : type === 'api_call'
                             ? { apiMethod: 'POST', apiUrl: '', apiOutputVar: 'api_result' }
@@ -487,7 +490,14 @@ export default function AiWorkflowCanvas({
                                       mcpOutputVar: 'mcp_result',
                                     }
                                   : type === 'human_handoff'
-                                    ? { handoffReason: 'Routed to human agent by workflow.' }
+                                    ? {
+                                        isGlobalTrigger: true,
+                                        handoffReason: 'Routed to human agent by workflow.',
+                                        handoffAskMessage:
+                                          "Of course! Before I bring in a human team member, please share in detail what you'd like to discuss so the right person can help you right away.",
+                                        handoffConfirmMessage:
+                                          "Thank you! I've shared your details with our team and tagged this chat for a human agent — someone will jump in shortly.",
+                                      }
                                     : type === 'end'
                                       ? { message: 'Thanks for chatting with us!', endLabelId: 'resolved' }
                                       : {}
@@ -1221,6 +1231,24 @@ export default function AiWorkflowCanvas({
                           {node.data.message}
                         </p>
                       )}
+                      {node.type === 'send_link' && (
+                        <div className="space-y-1">
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#C9A66B]/20 border border-[#C9A66B]/45 text-[#E5C687] text-[10px] font-bold">
+                            <Link2 className="w-2.5 h-2.5" />
+                            <span>{node.data?.linkButtonLabel || 'Book Consultation'}</span>
+                          </div>
+                          {node.data?.linkUrl && (
+                            <p className="text-[9px] text-slate-400 truncate font-mono">
+                              {node.data.linkUrl}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {node.type === 'human_handoff' && node.data?.isGlobalTrigger !== false && (
+                        <p className="text-[9px] font-black uppercase tracking-wide text-red-300">
+                          🌐 Global Trigger · Captures Details
+                        </p>
+                      )}
                       {(node.type === 'capture_input' || node.type === 'message_buttons') &&
                         node.data?.variableName && (
                           <p className="text-[10px] text-sky-300 font-semibold truncate">
@@ -1553,6 +1581,7 @@ export default function AiWorkflowCanvas({
                   <option value="">No label change</option>
                   <option value="resolved">Resolved (Green)</option>
                   <option value="booked">Booked (Purple)</option>
+                  <option value="paid">Paid (Gold)</option>
                   <option value="nurture">Nurture (Blue)</option>
                   <option value="spam">Spam (Pink)</option>
                 </select>
@@ -2105,6 +2134,7 @@ export default function AiWorkflowCanvas({
                   >
                     <option value="hot_lead">Hot Lead (Orange)</option>
                     <option value="booked">Booked (Purple)</option>
+                    <option value="paid">Paid (Gold)</option>
                     <option value="signed_up">Signed Up (Teal)</option>
                     <option value="nurture">Nurture (Blue)</option>
                     <option value="resolved">Resolved (Green)</option>
@@ -2134,23 +2164,70 @@ export default function AiWorkflowCanvas({
               </div>
             )}
 
-            {/* Send Link config */}
+            {/* Send Link config (CTA Button + Spacious Actual URL underneath) */}
             {selectedNode.type === 'send_link' && (
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Tracked Link URL
-                </label>
-                <input
-                  type="text"
-                  value={selectedNode.data?.linkUrl || ''}
-                  onChange={(e) =>
-                    updateNode(selectedNode.id, (n) => ({
-                      ...n,
-                      data: { ...n.data, linkUrl: e.target.value },
-                    }))
-                  }
-                  className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-white/10 text-[11px] text-[#E5C687]"
-                />
+              <div className="space-y-2.5">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Link Button Label (max 20 chars)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={20}
+                    placeholder="e.g. Book Consultation"
+                    value={selectedNode.data?.linkButtonLabel || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, linkButtonLabel: e.target.value },
+                      }))
+                    }
+                    className="w-full h-8 px-2.5 rounded-lg bg-[#090B12] border border-[#C9A66B]/45 text-xs font-bold text-[#E5C687]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Actual Link URL (opens when button is tapped)
+                  </label>
+                  <textarea
+                    rows={3}
+                    placeholder="https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}&company={{business_type}}&phone={{contact_phone}}"
+                    value={selectedNode.data?.linkUrl || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, linkUrl: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/15 text-[11px] text-slate-100 font-mono break-all resize-none focus:outline-none focus:border-[#C9A66B]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                    Auto-Fill Cillah.dev Links
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CILLAH_QUICK_LINKS.map((ql) => (
+                      <button
+                        key={ql.id}
+                        type="button"
+                        onClick={() =>
+                          updateNode(selectedNode.id, (n) => ({
+                            ...n,
+                            data: {
+                              ...n.data,
+                              linkButtonLabel: ql.buttonLabel,
+                              linkUrl: ql.url,
+                            },
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-[#C9A66B]/15 hover:bg-[#C9A66B]/25 border border-[#C9A66B]/40 text-[#E5C687] text-[10px] font-bold cursor-pointer"
+                      >
+                        {ql.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -2367,23 +2444,62 @@ export default function AiWorkflowCanvas({
               </div>
             )}
 
-            {/* Human Handoff config */}
+            {/* Global Human Handoff config */}
             {selectedNode.type === 'human_handoff' && (
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Escalation Note
+              <div className="space-y-2.5">
+                <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer p-2 rounded-lg bg-red-500/10 border border-red-500/25">
+                  <input
+                    type="checkbox"
+                    checked={selectedNode.data?.isGlobalTrigger !== false}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, isGlobalTrigger: e.target.checked },
+                      }))
+                    }
+                    className="mt-0.5 accent-red-400"
+                  />
+                  <span>
+                    <strong className="text-red-200">🌐 Global Trigger</strong>
+                    <span className="block text-[9px] text-slate-300">
+                      Runs from ANY step whenever a client asks to chat with a human instead of a bot.
+                    </span>
+                  </span>
                 </label>
-                <textarea
-                  rows={2}
-                  value={selectedNode.data?.handoffReason || ''}
-                  onChange={(e) =>
-                    updateNode(selectedNode.id, (n) => ({
-                      ...n,
-                      data: { ...n.data, handoffReason: e.target.value },
-                    }))
-                  }
-                  className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white"
-                />
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Step 1: Ask User for Details
+                  </label>
+                  <textarea
+                    rows={3}
+                    placeholder="Ask what they would like to discuss in detail..."
+                    value={selectedNode.data?.handoffAskMessage || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, handoffAskMessage: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white resize-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Step 2: Confirmation After Tagging Request Human
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Confirm their details were sent to a human team member..."
+                    value={selectedNode.data?.handoffConfirmMessage || ''}
+                    onChange={(e) =>
+                      updateNode(selectedNode.id, (n) => ({
+                        ...n,
+                        data: { ...n.data, handoffConfirmMessage: e.target.value },
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#090B12] border border-white/10 text-xs text-white resize-none"
+                  />
+                </div>
               </div>
             )}
 

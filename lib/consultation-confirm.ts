@@ -391,7 +391,7 @@ export async function finalizeConfirmedConsultation(
       try {
         const playbook = await getOrgPlaybook(supabase, orgSlug)
         if (playbook.config.tools.autoLabelChats) {
-          await applyChatLabelsToThread(supabase, linkedWaThread.id, ["booked"], {
+          await applyChatLabelsToThread(supabase, linkedWaThread.id, ["booked", "paid"], {
             setHandlerMode: "ai",
           })
         }

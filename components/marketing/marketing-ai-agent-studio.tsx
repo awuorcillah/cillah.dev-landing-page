@@ -90,11 +90,13 @@ interface SimMsg {
   role: 'user' | 'bot'
   text: string
   buttons?: Array<{ id: string; title: string }>
+  ctaLink?: { label: string; url: string } | null
   note?: string | null
 }
 
 const LABEL_PILL_CLASSES: Record<string, string> = {
   booked: 'bg-purple-500/20 border-purple-400/50 text-purple-200',
+  paid: 'bg-amber-500/20 border-amber-400/55 text-amber-200',
   signed_up: 'bg-teal-500/20 border-teal-400/50 text-teal-200',
   nurture: 'bg-blue-500/20 border-blue-400/50 text-blue-200',
   hot_lead: 'bg-orange-500/20 border-orange-400/55 text-orange-200',
@@ -535,10 +537,17 @@ export default function MarketingAiAgentStudio({
         setSimLabels((prev) => Array.from(new Set([...prev, ...json.labelsToAdd])))
       }
       const botText = json.escalate
-        ? `🚨 Handed off to human team: ${json.escalationReason || 'Escalated'}`
+        ? json.reply
+          ? String(json.reply)
+          : `🚨 Handed off to human team: ${json.escalationReason || 'Escalated'}`
         : json.stoppedAsSpam && !json.reply
           ? '🔇 Chat labeled Spam — AI stopped replying (0 tokens used).'
           : String(json.reply || '')
+      const noteText = json.openAiMissingWarning
+        ? '⚠️ Add your OpenAI API key in Channels & Webhooks to enable full 24/7 Global Prompt AI reasoning.'
+        : json.escalate && json.reply
+          ? `🚨 Tagged Request Human — Details captured: ${json.escalationReason || ''}`
+          : json.crmActionPreview || null
       setSimMessages((prev) => [
         ...prev,
         {
@@ -546,7 +555,8 @@ export default function MarketingAiAgentStudio({
           role: 'bot',
           text: botText,
           buttons: Array.isArray(json.buttons) ? json.buttons : [],
-          note: json.crmActionPreview || null,
+          ctaLink: json.ctaLink || null,
+          note: noteText,
         },
       ])
     } catch {
@@ -2899,6 +2909,22 @@ export default function MarketingAiAgentStudio({
                             {b.title}
                           </button>
                         ))}
+                      </div>
+                    )}
+                    {m.ctaLink?.url && (
+                      <div className="max-w-[90%] space-y-1">
+                        <a
+                          href={m.ctaLink.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C9A66B] hover:bg-[#D9B97E] text-[#090B12] text-xs font-black shadow-lg"
+                        >
+                          <span>🔗 {m.ctaLink.label}</span>
+                          <span>↗</span>
+                        </a>
+                        <p className="text-[10px] text-slate-400 font-mono break-all px-1">
+                          {m.ctaLink.url}
+                        </p>
                       </div>
                     )}
                     {m.note && (

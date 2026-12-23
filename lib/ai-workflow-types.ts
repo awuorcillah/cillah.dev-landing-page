@@ -110,9 +110,10 @@ export interface WorkflowNode {
     codeExpression?: string
     codeOutputVar?: string
     targetWorkflowId?: string
-    labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up' | 'spam'
+    labelId?: 'resolved' | 'request_human' | 'nurture' | 'hot_lead' | 'booked' | 'signed_up' | 'paid' | 'spam'
     saveToCrmStage?: '' | 'nurture' | 'hot_lead'
     linkUrl?: string
+    linkButtonLabel?: string
     apiUrl?: string
     apiMethod?: 'GET' | 'POST'
     apiOutputVar?: string
@@ -129,7 +130,10 @@ export interface WorkflowNode {
     mcpArgsJson?: string
     mcpOutputVar?: string
     handoffReason?: string
-    endLabelId?: '' | 'resolved' | 'booked' | 'nurture' | 'spam'
+    handoffAskMessage?: string
+    handoffConfirmMessage?: string
+    isGlobalTrigger?: boolean
+    endLabelId?: '' | 'resolved' | 'booked' | 'nurture' | 'paid' | 'spam'
   }
 }
 
@@ -688,12 +692,32 @@ export interface WorkflowTemplateDef {
   build: (customName?: string) => Omit<AiAgentProjectRecord, 'id' | 'organization_slug'>
 }
 
+export const CILLAH_QUICK_LINKS: Array<{
+  id: string
+  label: string
+  buttonLabel: string
+  url: string
+}> = [
+  {
+    id: 'consultation',
+    label: 'Consultation (KES 5,000)',
+    buttonLabel: 'Book Consultation',
+    url: 'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}&company={{business_type}}&phone={{contact_phone}}',
+  },
+  {
+    id: 'website',
+    label: 'Cillah.dev Website',
+    buttonLabel: 'Visit cillah.dev',
+    url: 'https://www.cillah.dev',
+  },
+]
+
 export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
   {
     id: 'cillah_agency',
-    name: 'Cillah WhatsApp Conversion & Nurture',
+    name: 'Cillah WhatsApp Consultation & Nurture',
     tagline:
-      'Complete visual flow: 3 service buttons → business discovery → Custom (KES 5,000 link) / Sign Up / 1-by-1 Nurture CRM.',
+      'Consultation-only funnel: 3 service buttons → AI business check → KES 5,000 CTA booking button / 1-by-1 Nurture CRM + Global Human Handoff.',
     objective: 'conversion',
     type: 'chat',
     channelsHint: ['whatsapp', 'instagram', 'facebook'],
@@ -705,20 +729,22 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
       published_channels: ['whatsapp'],
       agent_config: {
         globalPrompt: {
-          role: 'You are the friendly WhatsApp & DM assistant for cillah.dev. You explain services in clean, beginner-friendly English without technical jargon.',
-          goal: 'Understand the customer business one question at a time and guide them cleanly toward Custom Solution (consultation booking), Ready-Made Sign Up, or Nurture (email insights list).',
-          tone: 'Warm, helpful, confident, concise (1-3 short sentences). Always keep conversations easy to follow.',
+          role: 'You are the official WhatsApp & DM business assistant for cillah.dev — a Nairobi, Kenya-based software and AI automation agency serving clients globally. You communicate in clean, friendly, jargon-free English.',
+          goal: 'Conduct strict business inquiries only. Guide qualified business owners one question at a time to book our KES 5,000 1-on-1 strategy consultation — where we diagnose their exact business challenges first, and only move to a done-for-you onboarding/setup if our services are the right fit. Evaluate every off-script reply: answer genuine business questions using our Knowledge Base and guide them back to the current step; label non-business/spam/job-seeker messages as Spam and stop engaging.',
+          tone: 'Warm, sharp, professional, and concise (1-3 short sentences). Never overwhelm the customer — ask at most 1 question per message.',
           guardrails: [...DEFAULT_GUARDRAILS],
           timezone: 'Africa/Nairobi',
           defaultGuidelines: true,
         },
         instructions: {
           startingMessage:
-            'Welcome to cillah.dev! Offer 3 clear buttons: Websites & Payments, 24/7 AI Inbox Agent, and CRM & Automation.',
+            'Welcome prospective business clients concisely and let them pick what they need help with using quick-tap buttons.',
           toolRules: [
-            'Use /send_link for consultations (KES 5,000 M-Pesa/Card on website) and signups to save AI tokens.',
-            'Use /crm_label to tag Hot Lead, Nurture, or Request Human while keeping AI Bot active.',
-            'Ask strictly one question per message so customers are never overwhelmed.',
+            'Always follow the active workflow step order, while using the Global Prompt to evaluate any off-script reply.',
+            'If a client asks a genuine question about cillah.dev services, location (Nairobi, serving globally), or the KES 5,000 consultation, answer briefly from the Knowledge Base and guide them back to the current workflow step.',
+            'If a message is NOT a business inquiry for what we offer (e.g., job seekers, employment, personal chat, spam/scams), tag as Spam and stop replying.',
+            'If the client explicitly asks for a human instead of a bot, trigger the Global Human Handoff node to collect their details before tagging Request Human.',
+            'Present booking links via the clickable CTA URL button with tracked attribution parameters — never ask for card details inside chat.',
           ],
         },
         behaviour: {
@@ -769,7 +795,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               x: 580,
               y: 220,
               data: {
-                message: 'Great choice! What kind of business are you running right now?',
+                message: 'Got it — {{problem}}! What kind of business are you running right now?',
                 variableName: 'business_type',
                 validation: 'text',
                 aiSmartCapture: true,
@@ -780,31 +806,15 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
             {
               id: 'offer_fork',
               type: 'message_buttons',
-              title: '2-Option Offer Fork',
+              title: 'Consultation Offer',
               x: 860,
               y: 200,
               data: {
                 message:
-                  'We have 2 ways to get started for {{business_type}} — which option are you leaning towards?',
+                  'Thanks! For {{business_type}}, our first step is a 1-on-1 strategy consultation (KES 5,000) where we dig into your exact business challenges and map out the right solution before any done-for-you setup. Ready to book your slot?',
                 buttons: [
-                  { id: 'offer_custom', label: 'Custom Solution' },
-                  { id: 'offer_signup', label: 'Ready-Made Sign Up' },
+                  { id: 'offer_custom', label: 'Book Consultation' },
                   { id: 'offer_nurture', label: 'Just Exploring' },
-                ],
-              },
-            },
-            {
-              id: 'custom_pitch',
-              type: 'message_buttons',
-              title: 'Consultation Pitch',
-              x: 1170,
-              y: 40,
-              data: {
-                message:
-                  'To build a custom solution tailored to your business, we start with a 1-on-1 strategy consultation (KES 5,000). Would you like me to send you a booking link?',
-                buttons: [
-                  { id: 'custom_yes', label: 'Yes, Send Link' },
-                  { id: 'custom_questions', label: 'Ask a Question' },
                 ],
               },
             },
@@ -812,8 +822,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'label_hot',
               type: 'crm_label',
               title: 'Label Hot Lead',
-              x: 1470,
-              y: 20,
+              x: 1180,
+              y: 60,
               data: {
                 labelId: 'hot_lead',
                 saveToCrmStage: '',
@@ -823,45 +833,22 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'send_consult_link',
               type: 'send_link',
               title: 'Send Booking Link',
-              x: 1740,
-              y: 20,
+              x: 1460,
+              y: 60,
               data: {
                 message:
-                  'Here is your booking link — pick your date & time and pay KES 5,000 securely via M-Pesa or Card:',
+                  'Tap the button below to pick your date & time and pay KES 5,000 securely via M-Pesa or Card. Once paid, you will receive your confirmation and reminders right here:',
+                linkButtonLabel: 'Book Consultation',
                 linkUrl:
                   'https://www.cillah.dev/go/{{channel}}/consultation?thread={{thread_id}}&company={{business_type}}&phone={{contact_phone}}',
-              },
-            },
-            {
-              id: 'ai_faq',
-              type: 'ai_respond',
-              title: 'Answer FAQ (AI)',
-              x: 1470,
-              y: 160,
-              data: {
-                aiInstruction:
-                  'Answer the user question briefly from the Knowledge Base (max 1 question at a time) and invite them to book or sign up when ready.',
-              },
-            },
-            {
-              id: 'send_signup_link',
-              type: 'send_link',
-              title: 'Send Signup Link',
-              x: 1170,
-              y: 270,
-              data: {
-                message:
-                  'Awesome! You can create your account and start using our ready-made features right away here:',
-                linkUrl:
-                  'https://www.cillah.dev/go/{{channel}}/signup?thread={{thread_id}}&biz={{business_type}}',
               },
             },
             {
               id: 'nurture_optin',
               type: 'message_buttons',
               title: 'Nurture Opt-In',
-              x: 1170,
-              y: 440,
+              x: 1180,
+              y: 340,
               data: {
                 message:
                   'Totally fine! Would you like me to add you to our email list for practical insights on how AI can help {{business_type}} whenever you are ready?',
@@ -875,12 +862,14 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'nurture_name',
               type: 'capture_input',
               title: 'Capture Name',
-              x: 1470,
-              y: 400,
+              x: 1460,
+              y: 300,
               data: {
                 message: 'Great! What is your full name?',
                 variableName: 'lead_name',
                 validation: 'text',
+                aiSmartCapture: true,
+                captureCriteria: 'Must be a person name (reject gibberish, spam, or job requests).',
               },
             },
             {
@@ -888,7 +877,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               type: 'capture_input',
               title: 'Capture Email',
               x: 1740,
-              y: 400,
+              y: 300,
               data: {
                 message: 'Thanks {{lead_name}}! What email address should we send the insights to?',
                 variableName: 'lead_email',
@@ -900,8 +889,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'nurture_phone',
               type: 'capture_input',
               title: 'Capture Phone',
-              x: 2010,
-              y: 400,
+              x: 2020,
+              y: 300,
               data: {
                 message:
                   'Got it! Should we save this WhatsApp number ({{contact_phone}}), or would you prefer another phone number?',
@@ -914,8 +903,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'save_nurture_crm',
               type: 'crm_label',
               title: 'Save Nurture CRM',
-              x: 2280,
-              y: 400,
+              x: 2300,
+              y: 300,
               data: {
                 labelId: 'nurture',
                 saveToCrmStage: 'nurture',
@@ -925,8 +914,8 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'nurture_done',
               type: 'message_buttons',
               title: 'Nurture Confirmation',
-              x: 2550,
-              y: 400,
+              x: 2580,
+              y: 300,
               data: {
                 message:
                   "You're all set, {{lead_name}}! We've added you to our insights list — message us anytime you're ready.",
@@ -937,11 +926,26 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
               id: 'nurture_bye',
               type: 'message_buttons',
               title: 'Warm Close',
-              x: 1470,
-              y: 580,
+              x: 1460,
+              y: 500,
               data: {
                 message: 'No problem at all! Reach out anytime you want to automate your business.',
                 buttons: [],
+              },
+            },
+            {
+              id: 'global_handoff',
+              type: 'human_handoff',
+              title: 'Global Human Handoff',
+              x: 280,
+              y: 540,
+              data: {
+                isGlobalTrigger: true,
+                handoffReason: 'Client requested to speak with a human team member.',
+                handoffAskMessage:
+                  "Of course! Before I bring in a human team member, please share in detail what you'd like to discuss so the right person can help you right away.",
+                handoffConfirmMessage:
+                  "Thank you! I've shared your details with our team and tagged this chat for a human agent — someone will jump in shortly.",
               },
             },
           ],
@@ -951,18 +955,15 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
             { id: 'e3', source: 'welcome', sourceHandle: 'svc_ai_inbox', target: 'ask_business', label: '24/7 AI Inbox Agent' },
             { id: 'e4', source: 'welcome', sourceHandle: 'svc_automation', target: 'ask_business', label: 'CRM & Automation' },
             { id: 'e5', source: 'ask_business', sourceHandle: 'next', target: 'offer_fork' },
-            { id: 'e6', source: 'offer_fork', sourceHandle: 'offer_custom', target: 'custom_pitch', label: 'Custom Solution' },
-            { id: 'e7', source: 'offer_fork', sourceHandle: 'offer_signup', target: 'send_signup_link', label: 'Ready-Made Sign Up' },
-            { id: 'e8', source: 'offer_fork', sourceHandle: 'offer_nurture', target: 'nurture_optin', label: 'Just Exploring' },
-            { id: 'e9', source: 'custom_pitch', sourceHandle: 'custom_yes', target: 'label_hot', label: 'Yes, Send Link' },
-            { id: 'e10', source: 'label_hot', sourceHandle: 'next', target: 'send_consult_link' },
-            { id: 'e11', source: 'custom_pitch', sourceHandle: 'custom_questions', target: 'ai_faq', label: 'Ask a Question' },
-            { id: 'e12', source: 'nurture_optin', sourceHandle: 'nurture_yes', target: 'nurture_name', label: 'Yes, Add Me' },
-            { id: 'e13', source: 'nurture_optin', sourceHandle: 'nurture_no', target: 'nurture_bye', label: 'No Thanks' },
-            { id: 'e14', source: 'nurture_name', sourceHandle: 'next', target: 'nurture_email' },
-            { id: 'e15', source: 'nurture_email', sourceHandle: 'next', target: 'nurture_phone' },
-            { id: 'e16', source: 'nurture_phone', sourceHandle: 'next', target: 'save_nurture_crm' },
-            { id: 'e17', source: 'save_nurture_crm', sourceHandle: 'next', target: 'nurture_done' },
+            { id: 'e6', source: 'offer_fork', sourceHandle: 'offer_custom', target: 'label_hot', label: 'Book Consultation' },
+            { id: 'e7', source: 'offer_fork', sourceHandle: 'offer_nurture', target: 'nurture_optin', label: 'Just Exploring' },
+            { id: 'e8', source: 'label_hot', sourceHandle: 'next', target: 'send_consult_link' },
+            { id: 'e9', source: 'nurture_optin', sourceHandle: 'nurture_yes', target: 'nurture_name', label: 'Yes, Add Me' },
+            { id: 'e10', source: 'nurture_optin', sourceHandle: 'nurture_no', target: 'nurture_bye', label: 'No Thanks' },
+            { id: 'e11', source: 'nurture_name', sourceHandle: 'next', target: 'nurture_email' },
+            { id: 'e12', source: 'nurture_email', sourceHandle: 'next', target: 'nurture_phone' },
+            { id: 'e13', source: 'nurture_phone', sourceHandle: 'next', target: 'save_nurture_crm' },
+            { id: 'e14', source: 'save_nurture_crm', sourceHandle: 'next', target: 'nurture_done' },
           ],
         },
       ],
@@ -981,6 +982,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplateDef[] = [
         { name: 'lead_name', description: 'Full name captured during nurture opt-in' },
         { name: 'lead_email', description: 'Email captured during nurture opt-in' },
         { name: 'lead_phone', description: 'Preferred phone number captured during nurture opt-in' },
+        { name: 'human_handoff_details', description: 'Detailed reason captured when a user requests a human agent' },
       ],
     }),
   },

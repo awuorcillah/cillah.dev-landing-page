@@ -801,3 +801,87 @@ export async function sendWhatsAppListMessage({
     return { success: false, error: err?.message || 'Network error sending list' }
   }
 }
+
+/**
+ * Sends a clickable WhatsApp CTA URL button (with automatic plain-link fallback).
+ */
+export async function sendWhatsAppCtaUrlButton({
+  to,
+  bodyText,
+  buttonText,
+  url,
+  footerText,
+  phoneNumberId: overridePhoneNumberId,
+  accessToken: overrideAccessToken,
+}: {
+  to: string
+  bodyText: string
+  buttonText: string
+  url: string
+  footerText?: string
+  phoneNumberId?: string | null
+  accessToken?: string | null
+}) {
+  const phoneNumberId = (overridePhoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim()
+  const accessToken = (overrideAccessToken || process.env.WHATSAPP_ACCESS_TOKEN || '').trim()
+
+  if (!phoneNumberId || !accessToken) {
+    return { success: false, error: 'WhatsApp API credentials missing' }
+  }
+
+  const cleanPhone = normalizeWhatsAppRecipient(to)
+  const safeBody = (bodyText || 'Tap the button below to continue:').slice(0, 1024)
+  const safeLabel = (buttonText || 'Open Link').trim().slice(0, 20)
+  const safeUrl = String(url || '').trim()
+
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: cleanPhone,
+    type: 'interactive',
+    interactive: {
+      type: 'cta_url',
+      body: { text: safeBody },
+      ...(footerText ? { footer: { text: String(footerText).slice(0, 60) } } : {}),
+      action: {
+        name: 'cta_url',
+        parameters: {
+          display_text: safeLabel,
+          url: safeUrl,
+        },
+      },
+    },
+  }
+
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || data?.error) {
+      // Fallback cleanly to plain link text message so client ALWAYS receives the link
+      return await sendWhatsAppTextMessage({
+        to: cleanPhone,
+        text: `${safeBody}\n\n${safeLabel}:\n${safeUrl}`,
+        phoneNumberId,
+        accessToken,
+      })
+    }
+    return { success: true, data }
+  } catch {
+    return await sendWhatsAppTextMessage({
+      to: cleanPhone,
+      text: `${safeBody}\n\n${safeLabel}:\n${safeUrl}`,
+      phoneNumberId,
+      accessToken,
+    })
+  }
+}

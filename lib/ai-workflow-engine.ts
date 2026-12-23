@@ -24,6 +24,8 @@ export interface WorkflowExecutionState {
   workflowId?: string
   currentNodeId?: string | null
   awaitingInput?: boolean
+  awaitingHandoffDetails?: boolean
+  handoffNodeId?: string | null
   stoppedAsSpam?: boolean
   variables: Record<string, string>
 }
@@ -31,12 +33,14 @@ export interface WorkflowExecutionState {
 export interface WorkflowTurnResult {
   reply: string
   buttons: Array<{ id: string; title: string }>
+  ctaLink?: { label: string; url: string } | null
   nextState: WorkflowExecutionState
   labelsToAdd: PresetLabelSpec['id'][]
   visitedNodeIds: string[]
   escalate: boolean
   escalationReason?: string
   stoppedAsSpam?: boolean
+  openAiMissingWarning?: boolean
   crmActionPreview?: string | null
   usedOpenAi: boolean
 }
@@ -81,24 +85,33 @@ async function evaluateSmartCapture(params: {
     }
   }
 
+  let resolvedSources: KnowledgeSourceItem[] | undefined
+  if (params.project.tools_config?.systemTools?.knowledgeBase !== false) {
+    resolvedSources = await refreshStaleKnowledgeSources({
+      db: params.db,
+      orgSlug: params.orgSlug,
+      project: params.project,
+      latestUserText: params.latestText,
+      simulate: true,
+    })
+  }
+
   const behaviour = params.project.agent_config?.behaviour
-  const gp = params.project.agent_config?.globalPrompt
   const spamRules = behaviour?.spamRules?.trim() || DEFAULT_SPAM_RULES
   const spamEnabled = behaviour?.spamGuardEnabled !== false
 
   const sys = [
-    `You are the intelligent input validator for "${gp?.role || 'a business assistant'}".`,
-    gp?.goal ? `Business Goal: ${gp.goal}` : '',
-    `You just asked the customer: "${params.questionAsked}"`,
+    buildKnowledgeContext(params.project, params.latestText, resolvedSources),
+    `\nActive Step: You just asked the customer: "${params.questionAsked}"`,
     `Target variable to capture: "${params.variableName}"`,
     params.captureCriteria ? `Valid answer criteria: ${params.captureCriteria}` : '',
     spamEnabled
       ? `Non-customer / Spam / Disqualified rules: ${spamRules}`
       : 'Only classify as off_topic_spam if clearly abusive or random spam.',
     'Classify the user message strictly into ONE status:',
-    '1. "valid": The user genuinely answered the question with relevant information matching the business context. Set "extractedValue" to a clean, short, natural phrase (e.g., "real estate agency", "clothing boutique").',
+    '1. "valid": The user genuinely answered the question with relevant information matching our business context. Set "extractedValue" to a clean, short, natural phrase (e.g., "real estate agency", "clothing boutique").',
     '2. "off_topic_spam": The user is NOT a prospective customer (e.g., looking for employment/a job/internship/CV, personal chat, crypto spam, begging, loans, gibberish, or completely unrelated to buying our services). Leave "extractedValue" empty.',
-    '3. "unclear_or_question": The user is asking a genuine question about our services, OR gave a vague answer that needs one polite clarifying question. Set "reply" to a brief warm response ending with at most ONE short question to get their real answer.',
+    '3. "unclear_or_question": The user is asking a genuine question about our services/location/pricing, OR gave a vague answer that needs clarification. Answer briefly using ONLY facts from the Knowledge Base above, then end with at most ONE short question to get their real answer for this step.',
     'Return STRICT JSON only: { "status": "valid" | "off_topic_spam" | "unclear_or_question", "extractedValue": string, "reply": string }',
   ]
     .filter(Boolean)
@@ -248,6 +261,15 @@ function buildKnowledgeContext(
     lines.push('\nGuardrails (MUST strictly obey):')
     for (const g of guardrails) {
       if (String(g || '').trim()) lines.push(`- ${g.trim()}`)
+    }
+  }
+
+  const inst = project.agent_config?.instructions
+  if (inst?.startingMessage || (Array.isArray(inst?.toolRules) && inst.toolRules.length > 0)) {
+    lines.push('\nInstructions (HOW TO ACT):')
+    if (inst?.startingMessage) lines.push(`Opening guidance: ${inst.startingMessage}`)
+    for (const r of inst?.toolRules || []) {
+      if (String(r || '').trim()) lines.push(`- ${r.trim()}`)
     }
   }
 
@@ -416,6 +438,117 @@ function findNode(wf: WorkflowDefinition, nodeId?: string | null): WorkflowNode 
   return wf.nodes.find((n) => n.id === nodeId)
 }
 
+function findGlobalHandoffNode(wf: WorkflowDefinition | undefined): WorkflowNode | undefined {
+  if (!wf) return undefined
+  return (
+    wf.nodes.find((n) => n.type === 'human_handoff' && n.data?.isGlobalTrigger !== false) ||
+    wf.nodes.find((n) => n.type === 'human_handoff')
+  )
+}
+
+function isSimpleGreeting(text: string): boolean {
+  return /^(hi|hello|hey|good\s+(morning|afternoon|evening)|sasa|mambo|niaje|start|menu|yo|hola)[!.\s]*$/i.test(
+    text.trim()
+  )
+}
+
+async function evaluateOffScriptMessage(params: {
+  db: SupabaseClient
+  orgSlug: string
+  project: AiAgentProjectRecord
+  stepContext: string
+  latestText: string
+  recentTranscript: string
+  simulate?: boolean
+}): Promise<{
+  decision: 'on_topic_answer' | 'spam' | 'human_handoff'
+  reply: string
+  usedOpenAi: boolean
+  missingKey: boolean
+}> {
+  const cfg = await getOrgOpenAiConfig(params.db, params.orgSlug)
+  if (!cfg.apiKey) {
+    return {
+      decision: 'on_topic_answer',
+      reply: '',
+      usedOpenAi: false,
+      missingKey: true,
+    }
+  }
+
+  let resolvedSources: KnowledgeSourceItem[] | undefined
+  if (params.project.tools_config?.systemTools?.knowledgeBase !== false) {
+    resolvedSources = await refreshStaleKnowledgeSources({
+      db: params.db,
+      orgSlug: params.orgSlug,
+      project: params.project,
+      latestUserText: params.latestText,
+      simulate: params.simulate,
+    })
+  }
+
+  const behaviour = params.project.agent_config?.behaviour
+  const spamRules = behaviour?.spamRules?.trim() || DEFAULT_SPAM_RULES
+  const spamEnabled = behaviour?.spamGuardEnabled !== false
+
+  const sys = [
+    buildKnowledgeContext(params.project, params.latestText, resolvedSources),
+    `\nCurrent Workflow Step: ${params.stepContext}`,
+    spamEnabled
+      ? `\nStrict Non-Customer / Spam Rules: ${spamRules}`
+      : '',
+    '\nThe customer sent an off-script message (did not tap a button or gave a free-form message). Decide STRICTLY using the Global Prompt, Instructions, and Knowledge Base above:',
+    '1. "spam": If the message is NOT a genuine business inquiry for what we offer (e.g., job seeker, employment, internship, CV, personal/flirty chat, crypto/forex promo, begging, loans, gibberish, unrelated topic).',
+    '2. "human_handoff": If the user asks to talk to a real human/person/staff/agent instead of a bot, or reports an urgent refund/billing dispute.',
+    '3. "on_topic_answer": If the user is a genuine business prospect asking a question or sharing something relevant. Write a short, warm, accurate reply (1-3 sentences) using ONLY facts from the Knowledge Base above, ending by smoothly pointing them back to the current step options.',
+    'Return STRICT JSON only: { "decision": "on_topic_answer" | "spam" | "human_handoff", "reply": string }',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cfg.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: behaviour?.model || cfg.model || 'gpt-4o-mini',
+        temperature: 0.2,
+        max_tokens: 240,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: sys },
+          {
+            role: 'user',
+            content: `Recent chat:\n${params.recentTranscript.slice(-900)}\n\nCustomer message: ${params.latestText}`,
+          },
+        ],
+      }),
+    })
+    const json = await res.json().catch(() => ({}))
+    const parsed = JSON.parse(json?.choices?.[0]?.message?.content || '{}')
+    const raw = String(parsed.decision || 'on_topic_answer')
+    const decision: 'on_topic_answer' | 'spam' | 'human_handoff' =
+      raw === 'spam' || raw === 'human_handoff' ? raw : 'on_topic_answer'
+    return {
+      decision,
+      reply: String(parsed.reply || '').trim(),
+      usedOpenAi: true,
+      missingKey: false,
+    }
+  } catch (err) {
+    console.warn('[Workflow Engine] Off-script evaluation error:', err)
+    return {
+      decision: 'on_topic_answer',
+      reply: '',
+      usedOpenAi: true,
+      missingKey: false,
+    }
+  }
+}
+
 export async function runWorkflowTurn(params: {
   db: SupabaseClient
   orgSlug: string
@@ -462,6 +595,8 @@ export async function runWorkflowTurn(params: {
     workflowId: wf?.id,
     currentNodeId: params.state?.currentNodeId || null,
     awaitingInput: Boolean(params.state?.awaitingInput),
+    awaitingHandoffDetails: Boolean(params.state?.awaitingHandoffDetails),
+    handoffNodeId: params.state?.handoffNodeId || null,
     stoppedAsSpam: Boolean(params.state?.stoppedAsSpam),
     variables: baseVars,
   }
@@ -470,8 +605,31 @@ export async function runWorkflowTurn(params: {
   const visitedNodeIds: string[] = []
   const replyParts: string[] = []
   let outButtons: Array<{ id: string; title: string }> = []
+  let ctaLink: { label: string; url: string } | null = null
   let crmActionPreview: string | null = null
   let usedOpenAi = false
+  let openAiMissingWarning = false
+
+  const startGlobalHandoff = (node?: WorkflowNode): WorkflowTurnResult => {
+    const askText =
+      node?.data?.handoffAskMessage?.trim() ||
+      "Of course! Before I bring in a human team member, please share in detail what you'd like to discuss so the right person can help you right away."
+    return {
+      reply: askText,
+      buttons: [],
+      nextState: {
+        ...nextState,
+        awaitingHandoffDetails: true,
+        handoffNodeId: node?.id || null,
+        awaitingInput: true,
+      },
+      labelsToAdd: [],
+      visitedNodeIds: node ? [node.id] : visitedNodeIds,
+      escalate: false,
+      crmActionPreview: 'Global Human Handoff triggered — collecting details before tagging Request Human.',
+      usedOpenAi,
+    }
+  }
 
   const spamGuardEnabled = project.agent_config?.behaviour?.spamGuardEnabled !== false
   const spamReplyMessage =
@@ -509,18 +667,37 @@ export async function runWorkflowTurn(params: {
     }
   }
 
-  // Always check explicit human escalation first
-  if (matchesEscalation(latestText, project.agent_config?.behaviour?.escalationKeywords || [])) {
+  // Step 2 of Global Human Handoff: capture user's detailed explanation & tag Request Human!
+  if (params.state?.awaitingHandoffDetails) {
+    const hNode = findNode(wf, params.state.handoffNodeId) || findGlobalHandoffNode(wf)
+    const details = latestText.trim()
+    baseVars.human_handoff_details = details
+    nextState.variables = baseVars
+    const confirmMsg =
+      hNode?.data?.handoffConfirmMessage?.trim() ||
+      "Thank you! I've shared your details with our team and tagged this chat for a human agent — someone will jump in shortly."
     return {
-      reply: '',
+      reply: confirmMsg,
       buttons: [],
-      nextState,
+      nextState: {
+        ...nextState,
+        currentNodeId: null,
+        awaitingInput: false,
+        awaitingHandoffDetails: false,
+        handoffNodeId: null,
+      },
       labelsToAdd: ['request_human'],
-      visitedNodeIds,
+      visitedNodeIds: hNode ? [hNode.id] : [],
       escalate: true,
-      escalationReason: 'Client requested a human agent or matched an escalation keyword.',
+      escalationReason: details.slice(0, 300) || 'Client requested a human team member.',
+      crmActionPreview: `Saved {{human_handoff_details}} & tagged Request Human.`,
       usedOpenAi: false,
     }
+  }
+
+  // Always check explicit human escalation first → triggers 2-step Global Human Handoff node!
+  if (matchesEscalation(latestText, project.agent_config?.behaviour?.escalationKeywords || [])) {
+    return startGlobalHandoff(findGlobalHandoffNode(wf))
   }
 
   // Fast 0-token Spam / Job-Seeker guard before running welcome or fallback steps
@@ -575,52 +752,53 @@ export async function runWorkflowTurn(params: {
         const edge = getOutgoingEdge(wf, waitingNode.id, matchedBtn.id)
         current = edge ? findNode(wf, edge.target) : undefined
         nextState.awaitingInput = false
-      } else if (looksLikeQuestion(latestText)) {
-        usedOpenAi = true
-        const ai = await runProjectOpenAi({
+      } else {
+        // 24/7 Global Prompt Reasoning for ANY off-script message (no `?` required!)
+        const judge = await evaluateOffScriptMessage({
           db,
           orgSlug,
           project,
-          instruction: 'Answer the user question briefly, then invite them to pick one of the buttons.',
-          recentTranscript,
+          stepContext: `We just showed "${interpolateVars(waitingNode.data?.message || '', baseVars)}" with buttons: ${btns.map((b) => b.label).join(', ')}`,
           latestText,
+          recentTranscript,
+          simulate,
         })
-        if (!ai.canHandle || !ai.reply) {
+        usedOpenAi = judge.usedOpenAi
+        if (judge.missingKey) openAiMissingWarning = true
+
+        if (judge.decision === 'spam' && spamGuardEnabled) {
+          visitedNodeIds.push(waitingNode.id)
+          return makeSpamStopResult(judge.usedOpenAi)
+        }
+        if (judge.decision === 'human_handoff') {
+          return startGlobalHandoff(findGlobalHandoffNode(wf))
+        }
+        if (judge.reply) {
           return {
-            reply: '',
-            buttons: [],
+            reply: `${judge.reply}\n\n${interpolateVars(waitingNode.data?.message || '', baseVars)}`,
+            buttons: btns.slice(0, 3).map((b) => ({ id: b.id, title: b.label.slice(0, 20) })),
             nextState,
-            labelsToAdd: ['request_human'],
+            labelsToAdd,
             visitedNodeIds: [waitingNode.id],
-            escalate: true,
-            escalationReason: ai.escalationReason || 'Question needs a human team member.',
-            usedOpenAi: true,
+            escalate: false,
+            openAiMissingWarning,
+            crmActionPreview: 'Global Prompt handled off-script reply & guided user back to this step.',
+            usedOpenAi: judge.usedOpenAi,
           }
         }
+        // Fallback only if OpenAI key missing / failed: re-show buttons safely instead of wrongly advancing
         return {
-          reply: `${ai.reply}\n\n${interpolateVars(waitingNode.data?.message || '', baseVars)}`,
+          reply: interpolateVars(waitingNode.data?.message || 'Please pick one of the options below:', baseVars),
           buttons: btns.slice(0, 3).map((b) => ({ id: b.id, title: b.label.slice(0, 20) })),
           nextState,
           labelsToAdd,
           visitedNodeIds: [waitingNode.id],
           escalate: false,
-          usedOpenAi: true,
-        }
-      } else {
-        // Fallback: follow first outgoing edge if user typed free text
-        const fallbackEdge =
-          getOutgoingEdge(wf, waitingNode.id, 'next') ||
-          (btns[0] ? getOutgoingEdge(wf, waitingNode.id, btns[0].id) : undefined)
-        if (fallbackEdge) {
-          const saveVar = String(waitingNode.data?.variableName || '').trim()
-          if (saveVar && latestText.trim()) {
-            baseVars[saveVar] = latestText.trim()
-            nextState.variables = baseVars
-            crmActionPreview = `Saved {{${saveVar}}} = "${latestText.trim().slice(0, 60)}"`
-          }
-          visitedNodeIds.push(waitingNode.id)
-          current = findNode(wf, fallbackEdge.target)
-          nextState.awaitingInput = false
+          openAiMissingWarning,
+          crmActionPreview: openAiMissingWarning
+            ? 'OpenAI key missing — kept user on current buttons (configure key in Channels & Webhooks).'
+            : crmActionPreview,
+          usedOpenAi: judge.usedOpenAi,
         }
       }
     } else if (waitingNode?.type === 'capture_input') {
@@ -701,6 +879,29 @@ export async function runWorkflowTurn(params: {
       nextState.awaitingInput = false
     }
   } else {
+    // First message in thread: if it's NOT a simple greeting, let the Global Prompt screen for spam / answer first!
+    if (latestText.trim() && !isSimpleGreeting(latestText)) {
+      const judge = await evaluateOffScriptMessage({
+        db,
+        orgSlug,
+        project,
+        stepContext: 'New incoming conversation — decide if this is a genuine business inquiry, spam, or request for a human.',
+        latestText,
+        recentTranscript,
+        simulate,
+      })
+      usedOpenAi = judge.usedOpenAi
+      if (judge.missingKey) openAiMissingWarning = true
+      if (judge.decision === 'spam' && spamGuardEnabled) {
+        return makeSpamStopResult(judge.usedOpenAi)
+      }
+      if (judge.decision === 'human_handoff') {
+        return startGlobalHandoff(findGlobalHandoffNode(wf))
+      }
+      if (judge.reply) {
+        replyParts.push(judge.reply)
+      }
+    }
     current = wf.nodes.find((n) => n.type === 'start') || wf.nodes[0]
   }
 
@@ -756,8 +957,17 @@ export async function runWorkflowTurn(params: {
     if (current.type === 'send_link') {
       const intro = interpolateVars(current.data?.message || '', baseVars).trim()
       const url = interpolateVars(current.data?.linkUrl || '', baseVars).trim()
-      replyParts.push([intro, url].filter(Boolean).join('\n\n'))
-      crmActionPreview = url ? `Sent tracked link: ${url}` : crmActionPreview
+      const btnLabel = interpolateVars(
+        current.data?.linkButtonLabel || 'Book Consultation',
+        baseVars
+      )
+        .trim()
+        .slice(0, 20)
+      if (intro) replyParts.push(intro)
+      if (url) {
+        ctaLink = { label: btnLabel || 'Open Link', url }
+        crmActionPreview = `Sent clickable link button "${ctaLink.label}" → ${url}`
+      }
       const edge = getOutgoingEdge(wf, current.id, 'next')
       if (edge) {
         current = findNode(wf, edge.target)
@@ -846,18 +1056,7 @@ export async function runWorkflowTurn(params: {
     }
 
     if (current.type === 'human_handoff') {
-      return {
-        reply: replyParts.join('\n\n'),
-        buttons: [],
-        nextState: { ...nextState, currentNodeId: null, awaitingInput: false },
-        labelsToAdd: [...labelsToAdd, 'request_human'],
-        visitedNodeIds,
-        escalate: true,
-        escalationReason:
-          current.data?.handoffReason || 'Workflow routed this chat to a human team member.',
-        crmActionPreview,
-        usedOpenAi,
-      }
+      return startGlobalHandoff(current)
     }
 
     if (current.type === 'ai_respond' || current.type === 'crew') {
@@ -1105,10 +1304,12 @@ export async function runWorkflowTurn(params: {
   return {
     reply: replyParts.join('\n\n').trim() || project.agent_config?.behaviour?.fallbackMessage || '',
     buttons: outButtons,
+    ctaLink,
     nextState,
     labelsToAdd,
     visitedNodeIds,
     escalate: false,
+    openAiMissingWarning,
     crmActionPreview,
     usedOpenAi,
   }

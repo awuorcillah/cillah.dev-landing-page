@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
           tiktok: 0,
           linkedin: 0,
         },
-        handlerCounts: { all: 0, ai: 0, request_human: 0, human: 0 },
+        handlerCounts: { all: 0, ai: 0, request_human: 0, human: 0, spam: 0 },
         unreadTotal: 0,
         connectedAccounts,
         schema_pending: true,
@@ -110,8 +110,14 @@ export async function GET(request: NextRequest) {
     ai: 0,
     request_human: 0,
     human: 0,
+    spam: 0,
   }
   let unreadTotal = 0
+
+  const isSpamThread = (t: any) =>
+    t?.metadata?.ai_stopped_spam === true ||
+    (Array.isArray(t?.metadata?.chat_labels) &&
+      t.metadata.chat_labels.some((l: any) => String(l?.id || '').toLowerCase() === 'spam'))
 
   for (const t of rawThreads) {
     const hInfo = getThreadHandlerInfo(t)
@@ -126,6 +132,7 @@ export async function GET(request: NextRequest) {
       }
       handlerCounts.all += 1
       handlerCounts[hInfo.mode] += 1
+      if (isSpamThread(t)) handlerCounts.spam += 1
     }
     if (
       t.status === 'open' &&
@@ -152,7 +159,11 @@ export async function GET(request: NextRequest) {
       return false
     }
 
-    if (handlerFilter !== 'all' && hInfo.mode !== handlerFilter) return false
+    if (handlerFilter === 'spam') {
+      if (!isSpamThread(t)) return false
+    } else if (handlerFilter !== 'all' && hInfo.mode !== handlerFilter) {
+      return false
+    }
     if (agentFilter !== 'all') {
       const assignedLower = (hInfo.assignedToEmail || '').toLowerCase()
       const lastLower = (hInfo.lastHandledByEmail || '').toLowerCase()

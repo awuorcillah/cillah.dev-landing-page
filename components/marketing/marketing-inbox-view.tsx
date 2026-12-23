@@ -381,6 +381,7 @@ const PRESET_CHAT_LABELS: ChatLabelItem[] = [
   { id: 'nurture', name: 'Nurture', color: 'blue', isPreset: true },
   { id: 'hot_lead', name: 'Hot Lead', color: 'orange', isPreset: true },
   { id: 'booked', name: 'Booked', color: 'purple', isPreset: true },
+  { id: 'paid', name: 'Paid', color: 'amber', isPreset: true },
   { id: 'signed_up', name: 'Signed Up', color: 'teal', isPreset: true },
   { id: 'spam', name: 'Spam', color: 'pink', isPreset: true },
 ]
@@ -684,6 +685,7 @@ export default function MarketingInboxView({
     ai: 0,
     request_human: 0,
     human: 0,
+    spam: 0,
   })
   const [connectedAccounts, setConnectedAccounts] = useState<ConnectedInboxAccount[]>([])
   const [schemaPending, setSchemaPending] = useState(false)
@@ -696,7 +698,7 @@ export default function MarketingInboxView({
   const [filterDropdownOpen, setFilterDropdownOpen] = useState(false)
   const filterMenuRef = useRef<HTMLDivElement>(null)
 
-  const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode>('all')
+  const [handlerFilter, setHandlerFilter] = useState<'all' | InboxHandlerMode | 'spam'>('all')
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'all'>('open')
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all')
   const [customDate, setCustomDate] = useState<string>('')
@@ -867,7 +869,7 @@ export default function MarketingInboxView({
           )
           setAccountCounts(json.accountCounts || {})
           setHandlerCounts(
-            json.handlerCounts || { all: 0, ai: 0, request_human: 0, human: 0 }
+            json.handlerCounts || { all: 0, ai: 0, request_human: 0, human: 0, spam: 0 }
           )
           setConnectedAccounts(json.connectedAccounts || [])
           setSchemaPending(Boolean(json.schema_pending))
@@ -2155,6 +2157,20 @@ export default function MarketingInboxView({
               <User className="w-3 h-3 text-emerald-400" />
               <span>Human Taken Over</span>
               <span className="text-[10px] opacity-80">({handlerCounts.human})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHandlerFilter('spam')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${handlerFilter === 'spam'
+                  ? 'bg-pink-500/20 border-pink-400/60 text-pink-200'
+                  : 'bg-[#090B12] border-white/10 text-slate-400 hover:text-pink-200'
+                }`}
+              title="Non-customer / Spam chats silenced from AI"
+            >
+              <span className="w-2 h-2 rounded-full bg-pink-400" />
+              <span>Spam</span>
+              <span className="text-[10px] opacity-80">({handlerCounts.spam || 0})</span>
             </button>
           </div>
 

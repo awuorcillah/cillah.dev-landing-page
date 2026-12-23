@@ -11,7 +11,7 @@ import {
   type AiPlaybookConfig,
   type PresetLabelSpec,
 } from '@/lib/ai-agent-playbook'
-import { sendWhatsAppReplyButtons } from '@/lib/whatsapp'
+import { sendWhatsAppCtaUrlButton, sendWhatsAppReplyButtons } from '@/lib/whatsapp'
 import { runWorkflowTurn, type WorkflowExecutionState } from '@/lib/ai-workflow-engine'
 import type { AiAgentProjectRecord } from '@/lib/ai-workflow-types'
 
@@ -1016,6 +1016,24 @@ export async function evaluateAndHandleInboxWithAI(params: {
     }
 
     if (wfResult.escalate || !wfResult.reply) {
+      // If Global Human Handoff returned a confirmation reply, send it before pausing AI!
+      if (wfResult.reply) {
+        const dispatch = await dispatchInboxReply(db, thread, wfResult.reply)
+        await db.from('marketing_inbox_messages').insert({
+          thread_id: thread.id,
+          organization_slug: thread.organization_slug,
+          channel: thread.channel,
+          external_message_id: dispatch.externalMessageId,
+          direction: 'outbound',
+          sender_name: 'AI Bot',
+          sender_id: 'ai-bot',
+          body: wfResult.reply,
+          sent_at: nowIso,
+          sent_by_email: 'ai-bot@cillah.dev',
+          delivery_status: dispatch.deliveryStatus,
+          error_message: dispatch.errorMessage || null,
+        })
+      }
       const updated = await applyChatLabelsToThread(
         db,
         thread.id,
@@ -1038,7 +1056,30 @@ export async function evaluateAndHandleInboxWithAI(params: {
     let deliveryStatus: 'sent' | 'delivered' | 'failed' | 'local_only' = 'local_only'
     let errorMessage: string | null = null
 
-    if (thread.channel === 'whatsapp' && wfResult.buttons.length > 0) {
+    if (thread.channel === 'whatsapp' && wfResult.ctaLink?.url) {
+      const waCreds = await resolveOrgWhatsAppCredentials(
+        db,
+        thread.organization_slug,
+        thread.external_account_id
+      )
+      const recipient = String(thread.contact_id || thread.contact_handle || '').trim()
+      const waRes = await sendWhatsAppCtaUrlButton({
+        to: recipient,
+        bodyText: wfResult.reply || 'Tap the button below to continue:',
+        buttonText: wfResult.ctaLink.label,
+        url: wfResult.ctaLink.url,
+        footerText: wfResult.ctaLink.url.slice(0, 60),
+        phoneNumberId: waCreds.phoneNumberId,
+        accessToken: waCreds.accessToken,
+      })
+      if (waRes.success) {
+        deliveryStatus = 'sent'
+        externalMessageId = String((waRes as any)?.data?.messages?.[0]?.id || externalMessageId)
+      } else {
+        deliveryStatus = 'failed'
+        errorMessage = waRes.error || 'Could not send CTA link button.'
+      }
+    } else if (thread.channel === 'whatsapp' && wfResult.buttons.length > 0) {
       const waCreds = await resolveOrgWhatsAppCredentials(
         db,
         thread.organization_slug,
@@ -1060,7 +1101,10 @@ export async function evaluateAndHandleInboxWithAI(params: {
         errorMessage = waRes.error || 'Could not send interactive buttons.'
       }
     } else {
-      const dispatch = await dispatchInboxReply(db, thread, wfResult.reply)
+      const outText = wfResult.ctaLink?.url
+        ? `${wfResult.reply}\n\n${wfResult.ctaLink.label}:\n${wfResult.ctaLink.url}`.trim()
+        : wfResult.reply
+      const dispatch = await dispatchInboxReply(db, thread, outText)
       externalMessageId = dispatch.externalMessageId
       deliveryStatus = dispatch.deliveryStatus
       errorMessage = dispatch.errorMessage || null
@@ -1076,8 +1120,9 @@ export async function evaluateAndHandleInboxWithAI(params: {
         direction: 'outbound',
         sender_name: 'AI Bot',
         sender_id: 'ai-bot',
-        body:
-          wfResult.buttons.length > 0
+        body: wfResult.ctaLink?.url
+          ? `${wfResult.reply}\n\n[Button: ${wfResult.ctaLink.label}]\n${wfResult.ctaLink.url}`
+          : wfResult.buttons.length > 0
             ? `${wfResult.reply}\n\n[Options: ${wfResult.buttons.map((b) => b.title).join(' | ')}]`
             : wfResult.reply,
         sent_at: nowIso,
