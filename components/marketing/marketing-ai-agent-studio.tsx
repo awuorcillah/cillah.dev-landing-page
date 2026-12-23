@@ -183,6 +183,7 @@ export default function MarketingAiAgentStudio({
   const [simMessages, setSimMessages] = useState<SimMsg[]>([])
   const [simState, setSimState] = useState<WorkflowExecutionState>({ variables: {} })
   const [simVisited, setSimVisited] = useState<string[]>([])
+  const [simActiveNodeId, setSimActiveNodeId] = useState<string | null>(null)
   const [simLabels, setSimLabels] = useState<string[]>([])
   const [simInput, setSimInput] = useState('')
   const [simRunning, setSimRunning] = useState(false)
@@ -229,6 +230,7 @@ export default function MarketingAiAgentStudio({
     setSimMessages([])
     setSimState({ variables: {} })
     setSimVisited([])
+    setSimActiveNodeId(null)
     setSimLabels([])
   }
 
@@ -530,9 +532,17 @@ export default function MarketingAiAgentStudio({
         return
       }
       setSimState(json.nextState || { variables: {} })
-      if (Array.isArray(json.visitedNodeIds)) {
-        setSimVisited(json.visitedNodeIds)
+      if (Array.isArray(json.visitedNodeIds) && json.visitedNodeIds.length > 0) {
+        setSimVisited((prev) => Array.from(new Set([...prev, ...json.visitedNodeIds])))
       }
+      const nextActiveId: string | null = json.nextState?.awaitingHandoffDetails
+        ? json.nextState?.handoffNodeId ||
+          json.visitedNodeIds?.[json.visitedNodeIds.length - 1] ||
+          null
+        : json.nextState?.currentNodeId ||
+          json.visitedNodeIds?.[json.visitedNodeIds.length - 1] ||
+          null
+      setSimActiveNodeId(nextActiveId)
       if (Array.isArray(json.labelsToAdd) && json.labelsToAdd.length > 0) {
         setSimLabels((prev) => Array.from(new Set([...prev, ...json.labelsToAdd])))
       }
@@ -1591,6 +1601,8 @@ export default function MarketingAiAgentStudio({
                   workflow={activeWf}
                   variables={[...SYSTEM_VARIABLES, ...(activeProject.variables || [])]}
                   visitedNodeIds={simVisited}
+                  activeNodeId={runOpen ? simActiveNodeId : null}
+                  simOpen={runOpen}
                   targetChannels={activeProject.published_channels || []}
                   onEnsureVariable={(varName) => {
                     const clean = varName.trim().replace(/[^a-zA-Z0-9_]/g, '_')
@@ -2794,30 +2806,34 @@ export default function MarketingAiAgentStudio({
         </div>
       )}
 
-      {/* SLIDE-OVER ▶ RUN TEST SIMULATOR DRAWER */}
+      {/* SIDE-BY-SIDE ▶ RUN TEST SIMULATOR DRAWER (no backdrop blur so audience sees glowing nodes live!) */}
       {runOpen && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-sm flex justify-end"
-          onClick={() => setRunOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md h-[100dvh] bg-[#0B141A] border-l border-white/10 shadow-2xl flex flex-col overflow-hidden"
-          >
+        <div className="fixed inset-y-0 right-0 z-[100] w-full sm:w-[390px] flex shadow-[0_0_50px_rgba(0,0,0,0.65)] pointer-events-auto">
+          <div className="w-full h-[100dvh] bg-[#0B141A] border-l border-cyan-400/35 flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0F1422] flex items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs font-black text-white">Run &amp; Test Workflow</p>
-                <p className="text-[10px] text-slate-400">
-                  Live preview of unsaved changes · visited nodes glow green
-                </p>
+                {simActiveNodeId && activeWf?.nodes.find((n) => n.id === simActiveNodeId) ? (
+                  <p className="text-[10px] font-bold text-cyan-300 flex items-center gap-1.5 mt-0.5 truncate">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
+                    <span className="truncate">
+                      Now at: {activeWf.nodes.find((n) => n.id === simActiveNodeId)?.title}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-slate-400">
+                    Side-by-side live test · active node glows cyan
+                  </p>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     setSimMessages([])
                     setSimState({ variables: {} })
                     setSimVisited([])
+                    setSimActiveNodeId(null)
                     setSimLabels([])
                   }}
                   className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-white/[0.07] text-slate-200 text-[10px] font-bold cursor-pointer"

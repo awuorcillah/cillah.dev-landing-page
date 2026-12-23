@@ -55,6 +55,8 @@ interface AiWorkflowCanvasProps {
   workflow: WorkflowDefinition
   variables: ProjectVariable[]
   visitedNodeIds: string[]
+  activeNodeId?: string | null
+  simOpen?: boolean
   targetChannels?: PublishChannelId[]
   onEnsureVariable?: (varName: string) => void
   onChange: (next: WorkflowDefinition) => void
@@ -177,6 +179,8 @@ export default function AiWorkflowCanvas({
   workflow,
   variables,
   visitedNodeIds,
+  activeNodeId = null,
+  simOpen = false,
   targetChannels = [],
   onEnsureVariable,
   onChange,
@@ -309,6 +313,26 @@ export default function AiWorkflowCanvas({
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFullscreen])
+
+  // Auto-pan smoothly onto the currently active node while testing with ▶ Run
+  useEffect(() => {
+    if (!activeNodeId) return
+    const target = nodesRef.current.find((n) => n.id === activeNodeId)
+    const el = viewportRef.current
+    if (!target || !el) return
+    const rect = el.getBoundingClientRect()
+    const currentZoom = zoomRef.current
+    const nodeCenterX = target.x + NODE_WIDTH / 2
+    const nodeCenterY = target.y + getNodeHeightEstimate(target) / 2
+    // Offset slightly left when the right-side Run drawer is open so node stays in clear view
+    const rightObstacle = simOpen && isFullscreen && rect.width > 700 ? 200 : 0
+    const visibleCenterX = (rect.width - rightObstacle) / 2
+    const visibleCenterY = rect.height / 2
+    setPan({
+      x: Math.round(visibleCenterX - nodeCenterX * currentZoom),
+      y: Math.round(visibleCenterY - nodeCenterY * currentZoom),
+    })
+  }, [activeNodeId, simOpen, isFullscreen])
 
   // Smooth proportional mouse-wheel panning & Ctrl/Cmd+wheel (or trackpad pinch) zooming around cursor
   useEffect(() => {
@@ -1034,6 +1058,7 @@ export default function AiWorkflowCanvas({
                   const curve = Math.max(60, Math.abs(x2 - x1) * 0.45)
                   const d = `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`
                   const isVisited = visitedSet.has(src.id) && visitedSet.has(dst.id)
+                  const isActiveEdge = Boolean(activeNodeId && dst.id === activeNodeId && visitedSet.has(src.id))
                   const isHovered = hoveredEdgeId === edge.id
                   const isEndpointSelected = selectedNodeId === src.id || selectedNodeId === dst.id
                   const midX = (x1 + x2) / 2
@@ -1052,15 +1077,31 @@ export default function AiWorkflowCanvas({
                       <path
                         d={d}
                         fill="none"
-                        stroke={isHovered ? '#f87171' : isVisited ? '#34d399' : '#64748b'}
-                        strokeWidth={isHovered ? 3 : isVisited ? 2.5 : 1.75}
-                        strokeOpacity={isHovered || isVisited ? 0.95 : 0.7}
+                        stroke={
+                          isHovered
+                            ? '#f87171'
+                            : isActiveEdge
+                              ? '#22d3ee'
+                              : isVisited
+                                ? '#34d399'
+                                : '#64748b'
+                        }
+                        strokeWidth={isHovered || isActiveEdge ? 3 : isVisited ? 2.5 : 1.75}
+                        strokeOpacity={isHovered || isActiveEdge || isVisited ? 0.95 : 0.7}
                       />
                       <circle
                         cx={x2}
                         cy={y2}
-                        r={3.5}
-                        fill={isHovered ? '#f87171' : isVisited ? '#34d399' : '#C9A66B'}
+                        r={isActiveEdge ? 4.5 : 3.5}
+                        fill={
+                          isHovered
+                            ? '#f87171'
+                            : isActiveEdge
+                              ? '#22d3ee'
+                              : isVisited
+                                ? '#34d399'
+                                : '#C9A66B'
+                        }
                       />
                       {edge.label && (
                         <g>
@@ -1071,8 +1112,16 @@ export default function AiWorkflowCanvas({
                             height={18}
                             rx={9}
                             fill="#090B12"
-                            stroke={isHovered ? '#f87171' : isVisited ? '#34d399' : '#334155'}
-                            strokeWidth={1}
+                            stroke={
+                              isHovered
+                                ? '#f87171'
+                                : isActiveEdge
+                                  ? '#22d3ee'
+                                  : isVisited
+                                    ? '#34d399'
+                                    : '#334155'
+                            }
+                            strokeWidth={isActiveEdge ? 1.5 : 1}
                           />
                           <text
                             x={midX}
@@ -1141,6 +1190,7 @@ export default function AiWorkflowCanvas({
               {workflow.nodes.map((node) => {
                 const meta = WORKFLOW_NODE_META[node.type]
                 const isSelected = selectedNodeId === node.id
+                const isActiveNow = Boolean(activeNodeId && activeNodeId === node.id)
                 const isVisited = visitedSet.has(node.id)
                 const handles = getOutputHandles(node)
 
@@ -1189,16 +1239,25 @@ export default function AiWorkflowCanvas({
                       setSelectedNodeId(node.id)
                       setShowInspector(true)
                     }}
-                    className={`rounded-2xl bg-[#111726] border-2 shadow-xl transition-shadow select-none cursor-grab active:cursor-grabbing ${
-                      isSelected
-                        ? 'border-[#C9A66B] shadow-[#C9A66B]/20'
-                        : isVisited
-                          ? 'border-emerald-400 shadow-emerald-500/20'
-                          : wireDrag && wireDrag.sourceId !== node.id
-                            ? 'border-amber-400/80 cursor-crosshair'
-                            : `${meta.accentBorder}`
+                    className={`rounded-2xl bg-[#111726] border-2 shadow-xl transition-all select-none cursor-grab active:cursor-grabbing ${
+                      isActiveNow
+                        ? 'border-cyan-300 ring-4 ring-cyan-400/45 shadow-[0_0_32px_rgba(34,211,238,0.45)] z-20'
+                        : isSelected
+                          ? 'border-[#C9A66B] shadow-[#C9A66B]/20'
+                          : isVisited
+                            ? 'border-emerald-400/80 shadow-emerald-500/20'
+                            : wireDrag && wireDrag.sourceId !== node.id
+                              ? 'border-amber-400/80 cursor-crosshair'
+                              : `${meta.accentBorder}`
                     }`}
                   >
+                    {/* Live Active Now pill badge while testing in ▶ Run */}
+                    {isActiveNow && (
+                      <div className="absolute -top-3.5 left-3 px-2 py-0.5 rounded-full bg-cyan-400 text-[#070A12] text-[9px] font-black uppercase tracking-wider shadow-lg flex items-center gap-1 pointer-events-none whitespace-nowrap">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#070A12] animate-ping" />
+                        <span>Active Now</span>
+                      </div>
+                    )}
                     {/* Input dot */}
                     {node.type !== 'start' && (
                       <div
