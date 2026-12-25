@@ -110,8 +110,8 @@ async function evaluateSmartCapture(params: {
       : 'Only classify as off_topic_spam if clearly abusive or random spam.',
     'Classify the user message strictly into ONE status:',
     '1. "valid": The user genuinely answered the question with relevant information matching our business context. Set "extractedValue" to a clean, short, natural phrase (e.g., "real estate agency", "clothing boutique").',
-    '2. "off_topic_spam": The user is NOT a prospective customer (e.g., looking for employment/a job/internship/CV, personal chat, crypto spam, begging, loans, gibberish, or completely unrelated to buying our services). Leave "extractedValue" empty.',
-    '3. "unclear_or_question": The user is asking a genuine question about our services/location/pricing, OR gave a vague answer that needs clarification. Answer briefly using ONLY facts from the Knowledge Base above, then end with at most ONE short question to get their real answer for this step.',
+    '2. "off_topic_spam": Strictly reserved for true non-customers (looking for employment/a job/internship/CV, scams, crypto/forex promos, begging/loans, flirty/personal chat, abuse, or random gibberish). NEVER classify polite browsing, exploring, hesitating, or declining phrases (e.g., "just exploring", "just browsing", "just looking", "not ready yet", "maybe later", "no thanks") as "off_topic_spam". Leave "extractedValue" empty.',
+    '3. "unclear_or_question": The user is asking a genuine question about our services/location/pricing, gave a vague answer that needs clarification, OR sent a polite browsing/hesitation/decline phrase (e.g., "just exploring", "just browsing", "just looking", "not ready yet", "maybe later", "no thanks"). Answer briefly using ONLY facts from the Knowledge Base above, then end with at most ONE short question to get their real answer for this step.',
     'Return STRICT JSON only: { "status": "valid" | "off_topic_spam" | "unclear_or_question", "extractedValue": string, "reply": string }',
   ]
     .filter(Boolean)
@@ -446,6 +446,50 @@ function findGlobalHandoffNode(wf: WorkflowDefinition | undefined): WorkflowNode
   )
 }
 
+function findButtonMatchInProject(
+  project: AiAgentProjectRecord,
+  activeWf: WorkflowDefinition,
+  interactiveId?: string | null,
+  exactText?: string
+): { wf: WorkflowDefinition; node: WorkflowNode; button: { id: string; label: string } } | null {
+  const orderedWorkflows = [
+    activeWf,
+    ...(project.workflows || []).filter((candidate) => candidate.id !== activeWf.id),
+  ]
+
+  const cleanId = String(interactiveId || '').trim()
+  if (cleanId) {
+    for (const candidateWf of orderedWorkflows) {
+      for (const node of candidateWf.nodes || []) {
+        if (node.type !== 'message_buttons') continue
+        const btns = Array.isArray(node.data?.buttons) ? node.data.buttons : []
+        const matched = btns.find((b) => String(b.id) === cleanId)
+        if (matched) {
+          return { wf: candidateWf, node, button: matched }
+        }
+      }
+    }
+  }
+
+  const lowerText = String(exactText || '').toLowerCase().trim()
+  if (lowerText) {
+    for (const candidateWf of orderedWorkflows) {
+      for (const node of candidateWf.nodes || []) {
+        if (node.type !== 'message_buttons') continue
+        const btns = Array.isArray(node.data?.buttons) ? node.data.buttons : []
+        const matched = btns.find(
+          (b) => String(b.label || '').toLowerCase().trim() === lowerText
+        )
+        if (matched) {
+          return { wf: candidateWf, node, button: matched }
+        }
+      }
+    }
+  }
+
+  return null
+}
+
 function isSimpleGreeting(text: string): boolean {
   return /^(hi|hello|hey|good\s+(morning|afternoon|evening)|sasa|mambo|niaje|start|menu|yo|hola)[!.\s]*$/i.test(
     text.trim()
@@ -498,9 +542,9 @@ async function evaluateOffScriptMessage(params: {
       ? `\nStrict Non-Customer / Spam Rules: ${spamRules}`
       : '',
     '\nThe customer sent an off-script message (did not tap a button or gave a free-form message). Decide STRICTLY using the Global Prompt, Instructions, and Knowledge Base above:',
-    '1. "spam": If the message is NOT a genuine business inquiry for what we offer (e.g., job seeker, employment, internship, CV, personal/flirty chat, crypto/forex promo, begging, loans, gibberish, unrelated topic).',
+    '1. "spam": Strictly reserved for true non-customers (job seeker, employment, internship, CV, personal/flirty chat, scams, crypto/forex promo, begging, loans, abuse, or random gibberish). Polite browsing, exploring, hesitating, or declining phrases (e.g., "just exploring", "just browsing", "just looking", "not ready yet", "maybe later", "no thanks") are legitimate prospects and must NEVER be classified as "spam".',
     '2. "human_handoff": If the user asks to talk to a real human/person/staff/agent instead of a bot, or reports an urgent refund/billing dispute.',
-    '3. "on_topic_answer": If the user is a genuine business prospect asking a question or sharing something relevant. Write a short, warm, accurate reply (1-3 sentences) using ONLY facts from the Knowledge Base above, ending by smoothly pointing them back to the current step options.',
+    '3. "on_topic_answer": If the user is a genuine business prospect asking a question, sharing something relevant, or politely browsing/hesitating/declining (e.g., "just exploring", "just browsing", "just looking", "not ready yet", "maybe later", "no thanks"). Write a short, warm, accurate reply (1-3 sentences) using ONLY facts from the Knowledge Base above, ending by smoothly pointing them back to the current step options.',
     'Return STRICT JSON only: { "decision": "on_topic_answer" | "spam" | "human_handoff", "reply": string }',
   ]
     .filter(Boolean)
@@ -701,7 +745,11 @@ export async function runWorkflowTurn(params: {
   }
 
   // Fast 0-token Spam / Job-Seeker guard before running welcome or fallback steps
-  if (spamGuardEnabled && detectObviousNonCustomer(latestText)) {
+  const isKnownWorkflowButtonTap =
+    Boolean(interactiveId) &&
+    (interactiveId === 'use_same_phone' ||
+      Boolean(wf && findButtonMatchInProject(project, wf, interactiveId)))
+  if (spamGuardEnabled && !isKnownWorkflowButtonTap && detectObviousNonCustomer(latestText)) {
     return makeSpamStopResult(false)
   }
 
@@ -730,10 +778,33 @@ export async function runWorkflowTurn(params: {
   // Decide which node we enter on this user message
   let current: WorkflowNode | undefined
 
-  if (nextState.awaitingInput && nextState.currentNodeId) {
-    const waitingNode = findNode(wf, nextState.currentNodeId)
+  const applyMatchedButton = (
+    targetWf: WorkflowDefinition,
+    ownerNode: WorkflowNode,
+    matchedBtn: { id: string; label: string }
+  ) => {
+    wf = targetWf
+    nextState.workflowId = targetWf.id
+    const saveVar = String(ownerNode.data?.variableName || '').trim()
+    if (saveVar) {
+      baseVars[saveVar] = matchedBtn.label
+      nextState.variables = baseVars
+      crmActionPreview = `Saved {{${saveVar}}} = "${matchedBtn.label}"`
+    }
+    visitedNodeIds.push(ownerNode.id)
+    const edge = getOutgoingEdge(targetWf, ownerNode.id, matchedBtn.id)
+    current = edge ? findNode(targetWf, edge.target) : undefined
+    nextState.awaitingInput = false
+    nextState.currentNodeId = null
+  }
 
-    if (waitingNode?.type === 'message_buttons') {
+  const waitingNode =
+    nextState.awaitingInput && nextState.currentNodeId
+      ? findNode(wf, nextState.currentNodeId)
+      : undefined
+
+  if (waitingNode) {
+    if (waitingNode.type === 'message_buttons') {
       const btns = Array.isArray(waitingNode.data?.buttons) ? waitingNode.data.buttons : []
       const lower = latestText.toLowerCase().trim()
       const matchedBtn =
@@ -742,167 +813,183 @@ export async function runWorkflowTurn(params: {
         btns.find((b) => lower.includes(b.label.toLowerCase().trim()))
 
       if (matchedBtn) {
-        const saveVar = String(waitingNode.data?.variableName || '').trim()
-        if (saveVar) {
-          baseVars[saveVar] = matchedBtn.label
-          nextState.variables = baseVars
-          crmActionPreview = `Saved {{${saveVar}}} = "${matchedBtn.label}"`
-        }
-        visitedNodeIds.push(waitingNode.id)
-        const edge = getOutgoingEdge(wf, waitingNode.id, matchedBtn.id)
-        current = edge ? findNode(wf, edge.target) : undefined
-        nextState.awaitingInput = false
+        applyMatchedButton(wf, waitingNode, matchedBtn)
       } else {
-        // 24/7 Global Prompt Reasoning for ANY off-script message (no `?` required!)
-        const judge = await evaluateOffScriptMessage({
-          db,
-          orgSlug,
-          project,
-          stepContext: `We just showed "${interpolateVars(waitingNode.data?.message || '', baseVars)}" with buttons: ${btns.map((b) => b.label).join(', ')}`,
-          latestText,
-          recentTranscript,
-          simulate,
-        })
-        usedOpenAi = judge.usedOpenAi
-        if (judge.missingKey) openAiMissingWarning = true
+        const jump = interactiveId ? findButtonMatchInProject(project, wf, interactiveId) : null
+        if (jump) {
+          applyMatchedButton(jump.wf, jump.node, jump.button)
+        } else {
+          // 24/7 Global Prompt Reasoning for ANY off-script message (no `?` required!)
+          const judge = await evaluateOffScriptMessage({
+            db,
+            orgSlug,
+            project,
+            stepContext: `We just showed "${interpolateVars(waitingNode.data?.message || '', baseVars)}" with buttons: ${btns.map((b) => b.label).join(', ')}`,
+            latestText,
+            recentTranscript,
+            simulate,
+          })
+          usedOpenAi = judge.usedOpenAi
+          if (judge.missingKey) openAiMissingWarning = true
 
-        if (judge.decision === 'spam' && spamGuardEnabled) {
-          visitedNodeIds.push(waitingNode.id)
-          return makeSpamStopResult(judge.usedOpenAi)
-        }
-        if (judge.decision === 'human_handoff') {
-          return startGlobalHandoff(findGlobalHandoffNode(wf))
-        }
-        if (judge.reply) {
+          if (judge.decision === 'spam' && spamGuardEnabled) {
+            visitedNodeIds.push(waitingNode.id)
+            return makeSpamStopResult(judge.usedOpenAi)
+          }
+          if (judge.decision === 'human_handoff') {
+            return startGlobalHandoff(findGlobalHandoffNode(wf))
+          }
+          if (judge.reply) {
+            return {
+              reply: `${judge.reply}\n\n${interpolateVars(waitingNode.data?.message || '', baseVars)}`,
+              buttons: btns.slice(0, 3).map((b) => ({ id: b.id, title: b.label.slice(0, 20) })),
+              nextState,
+              labelsToAdd,
+              visitedNodeIds: [waitingNode.id],
+              escalate: false,
+              openAiMissingWarning,
+              crmActionPreview: 'Global Prompt handled off-script reply & guided user back to this step.',
+              usedOpenAi: judge.usedOpenAi,
+            }
+          }
+          // Fallback only if OpenAI key missing / failed: re-show buttons safely instead of wrongly advancing
           return {
-            reply: `${judge.reply}\n\n${interpolateVars(waitingNode.data?.message || '', baseVars)}`,
+            reply: interpolateVars(waitingNode.data?.message || 'Please pick one of the options below:', baseVars),
             buttons: btns.slice(0, 3).map((b) => ({ id: b.id, title: b.label.slice(0, 20) })),
             nextState,
             labelsToAdd,
             visitedNodeIds: [waitingNode.id],
             escalate: false,
             openAiMissingWarning,
-            crmActionPreview: 'Global Prompt handled off-script reply & guided user back to this step.',
+            crmActionPreview: openAiMissingWarning
+              ? 'OpenAI key missing — kept user on current buttons (configure key in Channels & Webhooks).'
+              : crmActionPreview,
             usedOpenAi: judge.usedOpenAi,
           }
         }
-        // Fallback only if OpenAI key missing / failed: re-show buttons safely instead of wrongly advancing
-        return {
-          reply: interpolateVars(waitingNode.data?.message || 'Please pick one of the options below:', baseVars),
-          buttons: btns.slice(0, 3).map((b) => ({ id: b.id, title: b.label.slice(0, 20) })),
-          nextState,
-          labelsToAdd,
-          visitedNodeIds: [waitingNode.id],
-          escalate: false,
-          openAiMissingWarning,
-          crmActionPreview: openAiMissingWarning
-            ? 'OpenAI key missing — kept user on current buttons (configure key in Channels & Webhooks).'
-            : crmActionPreview,
-          usedOpenAi: judge.usedOpenAi,
-        }
       }
-    } else if (waitingNode?.type === 'capture_input') {
-      const varName = String(waitingNode.data?.variableName || 'user_input').trim()
-      const validation = waitingNode.data?.validation || 'text'
-      let capturedVal = latestText.trim()
+    } else if (waitingNode.type === 'capture_input') {
+      const jump =
+        interactiveId && interactiveId !== 'use_same_phone'
+          ? findButtonMatchInProject(project, wf, interactiveId)
+          : null
+      if (jump) {
+        applyMatchedButton(jump.wf, jump.node, jump.button)
+      } else {
+        const varName = String(waitingNode.data?.variableName || 'user_input').trim()
+        const validation = waitingNode.data?.validation || 'text'
+        let capturedVal = latestText.trim()
 
-      if (validation === 'email') {
-        const em = extractEmail(capturedVal)
-        if (!em) {
-          return {
-            reply:
-              waitingNode.data?.invalidMessage ||
-              "That doesn't look like a valid email address — could you share a valid email?",
-            buttons: [],
-            nextState,
-            labelsToAdd,
-            visitedNodeIds: [waitingNode.id],
-            escalate: false,
-            usedOpenAi: false,
+        if (validation === 'email') {
+          const em = extractEmail(capturedVal)
+          if (!em) {
+            return {
+              reply:
+                waitingNode.data?.invalidMessage ||
+                "That doesn't look like a valid email address — could you share a valid email?",
+              buttons: [],
+              nextState,
+              labelsToAdd,
+              visitedNodeIds: [waitingNode.id],
+              escalate: false,
+              usedOpenAi: false,
+            }
           }
+          capturedVal = em
+        } else if (validation === 'phone') {
+          if (interactiveId === 'use_same_phone' || isAffirmative(capturedVal)) {
+            capturedVal = baseVars.contact_phone || capturedVal
+          } else {
+            capturedVal = extractPhone(capturedVal) || baseVars.contact_phone || capturedVal
+          }
+        } else if (waitingNode.data?.aiSmartCapture !== false) {
+          // AI Smart Check & Clean Extract (enabled by default for text captures)
+          const check = await evaluateSmartCapture({
+            db,
+            orgSlug,
+            project,
+            questionAsked: interpolateVars(waitingNode.data?.message || '', baseVars),
+            variableName: varName,
+            captureCriteria: waitingNode.data?.captureCriteria,
+            latestText: capturedVal,
+            recentTranscript,
+          })
+          usedOpenAi = check.usedOpenAi
+
+          if (check.status === 'off_topic_spam' && spamGuardEnabled) {
+            visitedNodeIds.push(waitingNode.id)
+            return makeSpamStopResult(check.usedOpenAi)
+          }
+          if (check.status === 'unclear_or_question') {
+            return {
+              reply:
+                check.reply ||
+                waitingNode.data?.repromptMessage ||
+                `Just to make sure I help you accurately — ${interpolateVars(
+                  waitingNode.data?.message || 'could you clarify your answer?',
+                  baseVars
+                )}`,
+              buttons: [],
+              nextState,
+              labelsToAdd,
+              visitedNodeIds: [waitingNode.id],
+              escalate: false,
+              crmActionPreview: `Held on "${waitingNode.title}" — reply didn't answer {{${varName}}} yet.`,
+              usedOpenAi: check.usedOpenAi,
+            }
+          }
+          capturedVal = check.extractedValue || capturedVal
         }
-        capturedVal = em
-      } else if (validation === 'phone') {
-        if (interactiveId === 'use_same_phone' || isAffirmative(capturedVal)) {
-          capturedVal = baseVars.contact_phone || capturedVal
-        } else {
-          capturedVal = extractPhone(capturedVal) || baseVars.contact_phone || capturedVal
-        }
-      } else if (waitingNode.data?.aiSmartCapture !== false) {
-        // AI Smart Check & Clean Extract (enabled by default for text captures)
-        const check = await evaluateSmartCapture({
+
+        baseVars[varName] = capturedVal
+        nextState.variables = baseVars
+        crmActionPreview = `Saved {{${varName}}} = "${capturedVal.slice(0, 60)}"`
+        visitedNodeIds.push(waitingNode.id)
+        const edge = getOutgoingEdge(wf, waitingNode.id, 'next')
+        current = edge ? findNode(wf, edge.target) : undefined
+        nextState.awaitingInput = false
+      }
+    } else if (waitingNode.type === 'ai_respond' || waitingNode.type === 'crew') {
+      const jump = interactiveId ? findButtonMatchInProject(project, wf, interactiveId) : null
+      if (jump) {
+        applyMatchedButton(jump.wf, jump.node, jump.button)
+      } else {
+        current = waitingNode
+        nextState.awaitingInput = false
+      }
+    }
+  } else {
+    const btnJump = findButtonMatchInProject(project, wf, interactiveId, latestText)
+    if (btnJump) {
+      applyMatchedButton(btnJump.wf, btnJump.node, btnJump.button)
+    } else if (interactiveId === 'use_same_phone') {
+      current = wf.nodes.find((n) => n.type === 'start') || wf.nodes[0]
+    } else {
+      // First message in thread: if it's NOT a simple greeting, let the Global Prompt screen for spam / answer first!
+      if (latestText.trim() && !isSimpleGreeting(latestText)) {
+        const judge = await evaluateOffScriptMessage({
           db,
           orgSlug,
           project,
-          questionAsked: interpolateVars(waitingNode.data?.message || '', baseVars),
-          variableName: varName,
-          captureCriteria: waitingNode.data?.captureCriteria,
-          latestText: capturedVal,
+          stepContext: 'New incoming conversation — decide if this is a genuine business inquiry, spam, or request for a human.',
+          latestText,
           recentTranscript,
+          simulate,
         })
-        usedOpenAi = check.usedOpenAi
-
-        if (check.status === 'off_topic_spam' && spamGuardEnabled) {
-          visitedNodeIds.push(waitingNode.id)
-          return makeSpamStopResult(check.usedOpenAi)
+        usedOpenAi = judge.usedOpenAi
+        if (judge.missingKey) openAiMissingWarning = true
+        if (judge.decision === 'spam' && spamGuardEnabled) {
+          return makeSpamStopResult(judge.usedOpenAi)
         }
-        if (check.status === 'unclear_or_question') {
-          return {
-            reply:
-              check.reply ||
-              waitingNode.data?.repromptMessage ||
-              `Just to make sure I help you accurately — ${interpolateVars(
-                waitingNode.data?.message || 'could you clarify your answer?',
-                baseVars
-              )}`,
-            buttons: [],
-            nextState,
-            labelsToAdd,
-            visitedNodeIds: [waitingNode.id],
-            escalate: false,
-            crmActionPreview: `Held on "${waitingNode.title}" — reply didn't answer {{${varName}}} yet.`,
-            usedOpenAi: check.usedOpenAi,
-          }
+        if (judge.decision === 'human_handoff') {
+          return startGlobalHandoff(findGlobalHandoffNode(wf))
         }
-        capturedVal = check.extractedValue || capturedVal
+        if (judge.reply) {
+          replyParts.push(judge.reply)
+        }
       }
-
-      baseVars[varName] = capturedVal
-      nextState.variables = baseVars
-      crmActionPreview = `Saved {{${varName}}} = "${capturedVal.slice(0, 60)}"`
-      visitedNodeIds.push(waitingNode.id)
-      const edge = getOutgoingEdge(wf, waitingNode.id, 'next')
-      current = edge ? findNode(wf, edge.target) : undefined
-      nextState.awaitingInput = false
-    } else if (waitingNode?.type === 'ai_respond' || waitingNode?.type === 'crew') {
-      current = waitingNode
-      nextState.awaitingInput = false
+      current = wf.nodes.find((n) => n.type === 'start') || wf.nodes[0]
     }
-  } else {
-    // First message in thread: if it's NOT a simple greeting, let the Global Prompt screen for spam / answer first!
-    if (latestText.trim() && !isSimpleGreeting(latestText)) {
-      const judge = await evaluateOffScriptMessage({
-        db,
-        orgSlug,
-        project,
-        stepContext: 'New incoming conversation — decide if this is a genuine business inquiry, spam, or request for a human.',
-        latestText,
-        recentTranscript,
-        simulate,
-      })
-      usedOpenAi = judge.usedOpenAi
-      if (judge.missingKey) openAiMissingWarning = true
-      if (judge.decision === 'spam' && spamGuardEnabled) {
-        return makeSpamStopResult(judge.usedOpenAi)
-      }
-      if (judge.decision === 'human_handoff') {
-        return startGlobalHandoff(findGlobalHandoffNode(wf))
-      }
-      if (judge.reply) {
-        replyParts.push(judge.reply)
-      }
-    }
-    current = wf.nodes.find((n) => n.type === 'start') || wf.nodes[0]
   }
 
   // Walk non-pausing nodes (max 16 hops to guard against cycles)

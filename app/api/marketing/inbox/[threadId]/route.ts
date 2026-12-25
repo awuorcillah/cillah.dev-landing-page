@@ -156,12 +156,35 @@ export async function PATCH(
 
     if (nextHandlerMode === 'ai') {
       // Hand back to AI Bot symbol while preserving last_handled_by audit trail
+      const { data: latestInboundRow } = await db
+        .from('marketing_inbox_messages')
+        .select('id')
+        .eq('thread_id', threadId)
+        .eq('organization_slug', orgSlug)
+        .eq('direction', 'inbound')
+        .order('sent_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+
       updatePayload.assigned_to_email = null
       mergedMeta.handler_mode = 'ai'
       mergedMeta.assigned_to_name = null
       mergedMeta.human_requested_reason = null
       mergedMeta.handed_back_to_ai_by = context.email
       mergedMeta.handed_back_to_ai_at = nowIso
+      mergedMeta.handed_back_to_ai_last_inbound_id = latestInboundRow?.id || null
+      mergedMeta.ai_stopped_spam = false
+      if (mergedMeta.ai_workflow_state && typeof mergedMeta.ai_workflow_state === 'object') {
+        mergedMeta.ai_workflow_state = {
+          ...mergedMeta.ai_workflow_state,
+          stoppedAsSpam: false,
+        }
+      }
+      if (Array.isArray(mergedMeta.chat_labels)) {
+        mergedMeta.chat_labels = mergedMeta.chat_labels.filter(
+          (l: any) => String(l?.id || '').toLowerCase() !== 'spam'
+        )
+      }
     } else if (nextHandlerMode === 'request_human') {
       updatePayload.assigned_to_email = null
       mergedMeta.handler_mode = 'request_human'

@@ -717,7 +717,6 @@ export default function MarketingInboxView({
   const [commentReplyText, setCommentReplyText] = useState('')
   const [commentEditTargetId, setCommentEditTargetId] = useState<string | null>(null)
   const [commentEditText, setCommentEditText] = useState('')
-  const [runningAi, setRunningAi] = useState(false)
   const [updatingMode, setUpdatingMode] = useState(false)
   const [togglingPinId, setTogglingPinId] = useState<string | null>(null)
   const [customChatLabels, setCustomChatLabels] = useState<ChatLabelItem[]>([])
@@ -1686,52 +1685,14 @@ export default function MarketingInboxView({
       setThreads((prev) =>
         prev.map((t) => (t.id === activeThread.id ? json.thread : t))
       )
-      if (nextMode === 'ai') toast.success('Handed back to AI Bot.')
+      if (nextMode === 'ai')
+        toast.success("Handed back to AI — it will reply on the customer's next message.")
       else if (nextMode === 'request_human') toast.success('Flagged as Request Human.')
       fetchThreads(true)
     } catch {
       toast.error('Failed to update chat handler.')
     } finally {
       setUpdatingMode(false)
-    }
-  }
-
-  const handleRunAiReply = async () => {
-    if (!activeThread || runningAi) return
-    setRunningAi(true)
-    try {
-      const res = await fetch(
-        `/api/marketing/inbox/${encodeURIComponent(activeThread.id)}/ai-respond`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ organization_slug: organizationSlug }),
-        }
-      )
-      const json = await res.json()
-      if (!res.ok) {
-        toast.error(json.error || 'AI could not respond.')
-        return
-      }
-      if (json.thread) {
-        setActiveThread(json.thread)
-        setThreads((prev) =>
-          prev.map((t) => (t.id === activeThread.id ? json.thread : t))
-        )
-      }
-      if (json.message) setMessages((prev) => [...prev, json.message])
-      if (json.action === 'escalated_human') {
-        toast.warning(json.reason || 'AI delegated this chat — tagged Request Human.')
-      } else if (json.action === 'replied') {
-        toast.success('AI Bot replied to the client.')
-      } else {
-        toast.info(json.reason || 'Chat is currently handled by a human.')
-      }
-      fetchThreads(true)
-    } catch {
-      toast.error('Network error calling AI Bot.')
-    } finally {
-      setRunningAi(false)
     }
   }
 
@@ -3075,20 +3036,13 @@ export default function MarketingInboxView({
                     <span>Hand Back to AI</span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={runningAi}
-                    onClick={handleRunAiReply}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/45 text-cyan-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                    title="Ask AI Bot to evaluate & respond (or escalate to Request Human)"
+                  <span
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/10 border border-cyan-400/35 text-cyan-200 text-xs font-bold"
+                    title="AI Bot is standing by and will reply automatically on the customer's next message"
                   >
-                    {runningAi ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-                    )}
-                    <span>{runningAi ? 'AI Thinking...' : 'AI Reply'}</span>
-                  </button>
+                    <Bot className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>AI Active · Waits for reply</span>
+                  </span>
                 )}
 
                 <div className="relative" ref={labelMenuRef}>

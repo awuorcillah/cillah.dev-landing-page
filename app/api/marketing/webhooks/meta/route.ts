@@ -138,6 +138,21 @@ export async function POST(request: NextRequest) {
         const existingMeta = ((existingThread?.metadata || {}) as Record<string, any>)
         const isBotCommand = isEcho && textBody.toLowerCase().includes('#bot')
 
+        let metaAiEnabled = Boolean((conn?.metadata as any)?.ai_auto_reply === true)
+        if (!metaAiEnabled) {
+          const { data: pubRows } = await db
+            .from('marketing_ai_projects')
+            .select('id, published_channels')
+            .eq('organization_slug', orgSlug)
+            .eq('status', 'published')
+            .limit(10)
+          metaAiEnabled = (pubRows || []).some(
+            (p: any) =>
+              Array.isArray(p.published_channels) &&
+              p.published_channels.includes(channel)
+          )
+        }
+
         // If owner replies from their phone (echo), pause AI and tag human unless they typed #bot!
         const nextMeta: Record<string, any> = {
           ...existingMeta,
@@ -149,7 +164,7 @@ export async function POST(request: NextRequest) {
             ? 'ai'
             : isEcho
             ? 'human'
-            : existingMeta.handler_mode || 'human',
+            : existingMeta.handler_mode || (metaAiEnabled ? 'ai' : 'human'),
           ...(isEcho && !isBotCommand
             ? {
                 assigned_to_name: conn?.account_name || 'Account Owner',
@@ -224,9 +239,8 @@ export async function POST(request: NextRequest) {
             }
           )
 
-          // Auto-AI only runs when explicitly enabled via metadata.ai_auto_reply === true
+          // Auto-AI runs when ai_auto_reply === true or a published project covers this channel
           const hInfo = getThreadHandlerInfo(savedThread as InboxThreadRecord)
-          const metaAiEnabled = Boolean((conn?.metadata as any)?.ai_auto_reply === true)
           if (metaAiEnabled && !isEcho && hInfo.mode === 'ai') {
             const { data: recentMsgs } = await db
               .from('marketing_inbox_messages')

@@ -948,12 +948,47 @@ export async function evaluateAndHandleInboxWithAI(params: {
   const latestText = latestInbound?.body || thread.last_message_preview || ''
   const nowIso = new Date().toISOString()
 
+  const prevMeta = (thread.metadata || {}) as Record<string, any>
+
+  // Strictly wait for a NEW inbound customer message (never auto-reply immediately after handback or outbound)
+  if (!latestInbound) {
+    return { action: 'skipped', reason: 'No inbound customer message to reply to', thread }
+  }
+  if (
+    prevMeta.handed_back_to_ai_last_inbound_id &&
+    latestInbound.id &&
+    prevMeta.handed_back_to_ai_last_inbound_id === latestInbound.id
+  ) {
+    return {
+      action: 'skipped',
+      reason: 'Handed back to AI — waiting for the customer’s next message.',
+      thread,
+    }
+  }
+  if (prevMeta.handed_back_to_ai_at && latestInbound.sent_at) {
+    const handedBackMs = new Date(prevMeta.handed_back_to_ai_at).getTime()
+    const inboundMs = new Date(latestInbound.sent_at).getTime()
+    if (Number.isFinite(handedBackMs) && Number.isFinite(inboundMs) && inboundMs <= handedBackMs - 2000) {
+      return {
+        action: 'skipped',
+        reason: 'Handed back to AI — waiting for the customer’s next message.',
+        thread,
+      }
+    }
+  }
+  const latestOverall = recentMessages[recentMessages.length - 1]
+  if (latestOverall && latestOverall.direction === 'outbound') {
+    return {
+      action: 'skipped',
+      reason: 'Already replied — waiting for the customer’s next message.',
+      thread,
+    }
+  }
+
   const [playbook, openaiCfg] = await Promise.all([
     getOrgPlaybook(db, thread.organization_slug),
     getOrgOpenAiConfig(db, thread.organization_slug),
   ])
-
-  const prevMeta = (thread.metadata || {}) as Record<string, any>
 
   // Never entertain threads labeled as Spam (0 AI tokens used!)
   const isSpamLabeled =

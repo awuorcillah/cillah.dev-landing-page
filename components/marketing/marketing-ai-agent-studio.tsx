@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import {
   Bot,
@@ -187,6 +187,12 @@ export default function MarketingAiAgentStudio({
   const [simLabels, setSimLabels] = useState<string[]>([])
   const [simInput, setSimInput] = useState('')
   const [simRunning, setSimRunning] = useState(false)
+  const simEndRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!runOpen) return
+    simEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [simMessages.length, runOpen])
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -2808,8 +2814,8 @@ export default function MarketingAiAgentStudio({
 
       {/* SIDE-BY-SIDE ▶ RUN TEST SIMULATOR DRAWER (no backdrop blur so audience sees glowing nodes live!) */}
       {runOpen && (
-        <div className="fixed inset-y-0 right-0 z-[100] w-full sm:w-[390px] flex shadow-[0_0_50px_rgba(0,0,0,0.65)] pointer-events-auto">
-          <div className="w-full h-[100dvh] bg-[#0B141A] border-l border-cyan-400/35 flex flex-col overflow-hidden">
+        <div className="fixed top-14 sm:top-5 right-2 sm:right-5 bottom-4 sm:bottom-16 z-[100] w-[calc(100vw-16px)] sm:w-[400px] flex pointer-events-auto">
+          <div className="w-full h-full max-h-[calc(100dvh-5rem)] rounded-2xl bg-[#0B141A] border border-cyan-400/40 shadow-[0_12px_50px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
             <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0F1422] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-black text-white">Run &amp; Test Workflow</p>
@@ -2884,7 +2890,7 @@ export default function MarketingAiAgentStudio({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-2.5">
               {simMessages.length === 0 ? (
                 <div className="py-16 text-center space-y-2">
                   <Sparkles className="w-6 h-6 text-cyan-300 mx-auto" />
@@ -2949,26 +2955,33 @@ export default function MarketingAiAgentStudio({
                   </div>
                 ))
               )}
+              <div ref={simEndRef} />
             </div>
 
             <form
               onSubmit={(e) => {
                 e.preventDefault()
-                runSimTurn(simInput)
+                if (simInput.trim() && !simRunning) runSimTurn(simInput)
               }}
-              className="p-2.5 border-t border-white/[0.08] bg-[#0F1422] flex gap-2"
+              className="p-3 pb-3.5 border-t border-cyan-400/20 bg-[#111927] flex items-end gap-2 shrink-0"
             >
-              <input
-                type="text"
+              <textarea
+                rows={2}
                 value={simInput}
                 onChange={(e) => setSimInput(e.target.value)}
-                placeholder="Type as a customer..."
-                className="flex-1 h-9 px-3 rounded-xl bg-[#090B12] border border-white/10 text-xs text-white"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    if (simInput.trim() && !simRunning) runSimTurn(simInput)
+                  }
+                }}
+                placeholder="Type a customer message... (Enter to send)"
+                className="flex-1 min-h-[48px] max-h-28 px-3 py-2 rounded-xl bg-[#090E17] border border-white/20 focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-400/20 focus:outline-none text-sm text-white placeholder:text-slate-400 leading-snug resize-none"
               />
               <button
                 type="submit"
                 disabled={simRunning || !simInput.trim()}
-                className="h-9 px-3 rounded-xl bg-[#C9A66B] text-[#090B12] font-black text-xs inline-flex items-center cursor-pointer disabled:opacity-40"
+                className="h-11 px-3.5 rounded-xl bg-[#C9A66B] hover:bg-[#D9B97E] text-[#090B12] font-black text-xs inline-flex items-center justify-center cursor-pointer disabled:opacity-40 shrink-0"
               >
                 {simRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               </button>

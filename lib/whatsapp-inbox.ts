@@ -282,6 +282,29 @@ export async function processWhatsAppWebhookPayload(
           }
         }
 
+        let hasPublishedWaProject = false
+        if (!aiAutoReplyEnabled) {
+          const { data: pubRows } = await db
+            .from('marketing_ai_projects')
+            .select('id, published_channels')
+            .eq('organization_slug', orgSlug)
+            .eq('status', 'published')
+            .limit(10)
+          hasPublishedWaProject = (pubRows || []).some(
+            (p: any) =>
+              Array.isArray(p.published_channels) &&
+              p.published_channels.includes('whatsapp')
+          )
+        }
+        const playbook =
+          !aiAutoReplyEnabled && !hasPublishedWaProject
+            ? await getOrgPlaybook(db, orgSlug)
+            : null
+        const shouldRunAi =
+          aiAutoReplyEnabled === true ||
+          hasPublishedWaProject ||
+          Boolean(playbook?.enabled && playbook?.channels?.whatsapp)
+
         const messages: any[] = Array.isArray(value?.messages) ? value.messages : []
         for (const msg of messages) {
           if (!msg?.from) continue
@@ -329,7 +352,7 @@ export async function processWhatsAppWebhookPayload(
               resolvedDisplayPhone || existingMeta.display_phone_number || null,
             account_name: accountName,
             last_inbound_at: sentAtIso,
-            handler_mode: existingMeta.handler_mode || 'human',
+            handler_mode: existingMeta.handler_mode || (shouldRunAi ? 'ai' : 'human'),
           }
 
           let savedThread: InboxThreadRecord | null = null
@@ -390,27 +413,32 @@ export async function processWhatsAppWebhookPayload(
           }
 
           if (savedThread?.id) {
-            const { error: msgErr } = await db.from('marketing_inbox_messages').upsert(
-              {
-                thread_id: savedThread.id,
-                organization_slug: orgSlug,
-                channel: 'whatsapp',
-                external_message_id: String(msg.id || `wa-msg-${Date.now()}`),
-                direction: 'inbound',
-                sender_name: contactName,
-                sender_id: fromPhone,
-                body: textBody,
-                sent_at: sentAtIso,
-                delivery_status: 'delivered',
-              },
-              {
-                onConflict: 'organization_slug,channel,external_message_id',
-                ignoreDuplicates: true,
-              }
-            )
+            const { data: insertedMsgRows, error: msgErr } = await db
+              .from('marketing_inbox_messages')
+              .upsert(
+                {
+                  thread_id: savedThread.id,
+                  organization_slug: orgSlug,
+                  channel: 'whatsapp',
+                  external_message_id: String(msg.id || `wa-msg-${Date.now()}`),
+                  direction: 'inbound',
+                  sender_name: contactName,
+                  sender_id: fromPhone,
+                  body: textBody,
+                  sent_at: sentAtIso,
+                  delivery_status: 'delivered',
+                },
+                {
+                  onConflict: 'organization_slug,channel,external_message_id',
+                  ignoreDuplicates: true,
+                }
+              )
+              .select('id')
             if (msgErr) {
               console.error('[WhatsApp Inbox] Message upsert failed:', msgErr.message)
             }
+            const isNewInboundMessage =
+              Array.isArray(insertedMsgRows) && insertedMsgRows.length > 0
 
             const hInfo = getThreadHandlerInfo(savedThread)
             const senderDigits = fromPhone.replace(/\D/g, '')
@@ -475,30 +503,8 @@ export async function processWhatsAppWebhookPayload(
               continue
             }
 
-            let hasPublishedWaProject = false
-            if (!aiAutoReplyEnabled && !isOwnNumber) {
-              const { data: pubRows } = await db
-                .from('marketing_ai_projects')
-                .select('id, published_channels')
-                .eq('organization_slug', orgSlug)
-                .eq('status', 'published')
-                .limit(10)
-              hasPublishedWaProject = (pubRows || []).some(
-                (p: any) =>
-                  Array.isArray(p.published_channels) &&
-                  p.published_channels.includes('whatsapp')
-              )
-            }
-            const playbook =
-              !aiAutoReplyEnabled && !hasPublishedWaProject && !isOwnNumber
-                ? await getOrgPlaybook(db, orgSlug)
-                : null
-            const shouldRunAi =
-              aiAutoReplyEnabled === true ||
-              hasPublishedWaProject ||
-              Boolean(playbook?.enabled && playbook?.channels?.whatsapp)
-
             if (
+              isNewInboundMessage &&
               shouldRunAi &&
               !isOwnNumber &&
               (msg.type === 'text' || msg.type === 'interactive') &&
@@ -581,6 +587,19 @@ export async function processWhatsAppWebhookPayload(
           })
 
           const existingMeta = ((existingThread?.metadata || {}) as Record<string, any>)
+          let lastInboundIdForHandback: string | null = null
+          if (isBotCommand && existingThread?.id) {
+            const { data: latestInboundRow } = await db
+              .from('marketing_inbox_messages')
+              .select('id')
+              .eq('thread_id', existingThread.id)
+              .eq('organization_slug', orgSlug)
+              .eq('direction', 'inbound')
+              .order('sent_at', { ascending: false })
+              .limit(1)
+              .maybeSingle()
+            lastInboundIdForHandback = latestInboundRow?.id || null
+          }
           const nextMeta: Record<string, any> = {
             ...existingMeta,
             phone_number_id: phoneNumberId || existingMeta.phone_number_id || null,
@@ -593,6 +612,8 @@ export async function processWhatsAppWebhookPayload(
                   handler_mode: 'ai',
                   assigned_to_name: null,
                   human_requested_reason: null,
+                  handed_back_to_ai_at: nowIso,
+                  handed_back_to_ai_last_inbound_id: lastInboundIdForHandback,
                 }
               : {
                   handler_mode: 'human',
